@@ -37,6 +37,7 @@ export class WaveDirector {
   private activeBossOpensZone = false;
   private extractionUnlocked = false;
   private zoneTransitionPending = false;
+  private lastEndlessAnnouncementMin = 10;
 
   private readonly arena: VallettaArena;
   private readonly combat: CombatSystem;
@@ -60,6 +61,7 @@ export class WaveDirector {
     this.activeBossOpensZone = false;
     this.extractionUnlocked = false;
     this.zoneTransitionPending = false;
+    this.lastEndlessAnnouncementMin = 10;
     this.arena.setZone(0);
     this.arena.resetBusState();
   }
@@ -83,8 +85,9 @@ export class WaveDirector {
     this.extractionUnlocked = false;
     this.arena.resetBusState();
     this.spawnTimer = 0.5;
-    this.nextEndlessBossAt = run.elapsedSec + BOSS_INTERVAL_SEC;
-    this.callbacks.onAnnouncement('L-Aħħar Linja — Endless Mode', 'Hold out at Valletta Terminus as long as you can!');
+    this.lastEndlessAnnouncementMin = Math.floor(run.elapsedSec / 60);
+    this.nextEndlessBossAt = run.elapsedSec + Math.max(70, BOSS_INTERVAL_SEC - 10);
+    this.callbacks.onAnnouncement('L-Aħħar Linja — Endless Mode', 'Enemies scale exponentially every minute!');
   }
 
   onBossDefeated(bossType: BeggarType, run: RunState): void {
@@ -157,32 +160,50 @@ export class WaveDirector {
         this.spawnBoss(entry.type, run);
       }
     } else if (run.elapsedSec >= this.nextEndlessBossAt && !this.combat.getActiveBoss()) {
-      this.nextEndlessBossAt = run.elapsedSec + BOSS_INTERVAL_SEC;
+      const interval = Math.max(70, BOSS_INTERVAL_SEC - run.endlessWave * 8);
+      this.nextEndlessBossAt = run.elapsedSec + interval;
       const bType = ENDLESS_BOSS_POOL[run.endlessWave % ENDLESS_BOSS_POOL.length];
       this.spawnBoss(bType, run);
+    }
+
+    if (run.endlessMode) {
+      const curMin = Math.floor(run.elapsedSec / 60);
+      if (curMin >= this.lastEndlessAnnouncementMin + 2) {
+        this.lastEndlessAnnouncementMin = curMin;
+        this.callbacks.onAnnouncement(
+          `Endless Minute ${curMin}!`,
+          'Beggar HP, damage & rush speed just escalated exponentially!'
+        );
+      }
     }
 
     this.spawnTimer -= dt;
     this.surgeTimer -= dt;
     const diff = DIFFICULTIES[run.difficultyId];
-    const cap = 48 + run.waveNumber * 5 + run.endlessWave * 8;
+    const enemyMult = Math.max(1, run.stats.enemyCountMult);
+    const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - RUN_DURATION_SEC) / 60) : 0;
+    const cap = Math.min(
+      155,
+      Math.round((48 + run.waveNumber * 5 + run.endlessWave * 8 + endlessMins * 3) * enemyMult)
+    );
     if (this.spawnTimer <= 0 && this.combat.beggars.length < cap) {
       const interval = Math.max(
-        0.22,
-        (0.88 - run.waveNumber * 0.055) / (diff.spawnRateMult * run.nextZoneSpawnMult)
+        0.16,
+        (0.88 - run.waveNumber * 0.055) / (diff.spawnRateMult * run.nextZoneSpawnMult * enemyMult)
       );
       this.spawnTimer = interval;
 
-      const batch = run.waveNumber >= 5 ? 3 : run.waveNumber >= 2 ? 2 : 1;
+      const baseBatch = run.waveNumber >= 5 ? 3 : run.waveNumber >= 2 ? 2 : 1;
+      const batch = Math.max(1, Math.min(8, Math.round(baseBatch * enemyMult)));
       for (let i = 0; i < batch; i++) {
         this.spawnWaveBeggar(run);
       }
     }
 
     // Rush Hour Surge Swarm every 45 seconds!
-    if (this.surgeTimer <= 0 && this.combat.beggars.length < cap + 14) {
-      this.surgeTimer = 45;
-      const ringCount = 10 + Math.min(6, run.waveNumber);
+    if (this.surgeTimer <= 0 && this.combat.beggars.length < cap + 16) {
+      this.surgeTimer = run.endlessMode ? 35 : 45;
+      const ringCount = Math.min(28, Math.round((10 + Math.min(6, run.waveNumber)) * enemyMult));
       for (let i = 0; i < ringCount; i++) {
         const ang = (i / ringCount) * Math.PI * 2;
         const pos = this.arena.constrainPoint(

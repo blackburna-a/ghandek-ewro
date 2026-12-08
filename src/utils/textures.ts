@@ -795,3 +795,51 @@ export function getBurgerKingArcadeSignTexture(): THREE.CanvasTexture {
   tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
+
+/** Crisp Malta BCRS €0.10 bottle refund voucher texture for magnet floor pickups. */
+export function getBcrsTicketTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'bcrs_ticket_v1',
+    256,
+    384,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#f8fbf7';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#18a86b';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(8, 8, w - 16, h - 16);
+
+      ctx.fillStyle = '#118a57';
+      ctx.fillRect(16, 18, w - 32, 76);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 34px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BCRS MALTA', w / 2, 56);
+
+      ctx.fillStyle = '#0e5237';
+      ctx.font = '900 54px Outfit, Segoe UI, sans-serif';
+      ctx.fillText('€0.10', w / 2, 162);
+
+      ctx.fillStyle = '#18a86b';
+      ctx.font = 'bold 22px Outfit, Segoe UI, sans-serif';
+      ctx.fillText('MAGNET VOUCHER', w / 2, 214);
+
+      // Barcode lines
+      ctx.fillStyle = '#1a232a';
+      const bars = [4, 2, 6, 3, 2, 5, 2, 4, 6, 2, 3, 5, 2, 4];
+      let bx = 34;
+      for (let i = 0; i < bars.length; i++) {
+        const bw = bars[i] * 2.1;
+        ctx.fillRect(bx, 254, bw, 88);
+        bx += bw + 6;
+      }
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}

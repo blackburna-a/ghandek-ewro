@@ -12,7 +12,7 @@ import type {
   ShopItem,
   UpgradeOption,
 } from '../types';
-import { META_UPGRADES } from '../data/config';
+import { META_UPGRADES, STUDENT_CLASSES } from '../data/config';
 import { buildKioskShopItems, RELICS, ROUTE_CHOICES } from '../data/upgrades';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
 import { VallettaArena } from '../scene/VallettaArena';
@@ -101,8 +101,8 @@ export class GameEngine {
   private clientInputAccum = 0;
   private endSummaryStipendju = 0;
 
-  // Co-op host tracking for level-up draft barriers & 15s auto-pick timer
-  levelUpTimeLeft = 15.0;
+  // Co-op host tracking for level-up draft barriers & 20s auto-pick timer
+  levelUpTimeLeft = 20.0;
   private pendingLevelUpPeers = new Map<string, UpgradeOption[]>();
   private hostLevelUpPicked = false;
   private teamLevelUpDeadline = 0;
@@ -344,6 +344,9 @@ export class GameEngine {
 
   openPlayMenu(): void {
     this.sound.playMenuClick();
+    if (this.run) {
+      this.run.score += 0;
+    }
     this.setState('MENU');
   }
 
@@ -490,8 +493,18 @@ export class GameEngine {
     } else if (msg.type === 'level_up_offer') {
       if (this.run) this.run.level = msg.level;
       this.waitingForTeammates = false;
-      this.levelUpTimeLeft = 15.0;
+      this.levelUpTimeLeft = 20.0;
       this.currentUpgradeChoices = msg.choices;
+      if (this.saveData.autoPickUpgrades) {
+        const bestIdx = this.pickBestAutoUpgradeIndex(msg.choices);
+        const picked = msg.choices[bestIdx];
+        if (picked) {
+          this.callbacks.onAnnouncement(`Auto-Picked: ${picked.title}`, `Level ${msg.level}`);
+        }
+        this.state = 'LEVEL_UP';
+        this.selectUpgradeChoice(bestIdx);
+        return;
+      }
       this.setState('LEVEL_UP');
       this.callbacks.onLevelUpChoices(msg.choices);
     } else if (msg.type === 'resume_play') {
@@ -529,11 +542,24 @@ export class GameEngine {
     return this.saveData.autoAim;
   }
 
-  toggleGameSpeed(): 1 | 2 {
-    this.saveData.gameSpeed = this.saveData.gameSpeed === 2 ? 1 : 2;
+  setGameSpeed(speed: 1 | 2 | 3 | 4 | 5): 1 | 2 | 3 | 4 | 5 {
+    this.saveData.gameSpeed = speed;
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
     return this.saveData.gameSpeed;
+  }
+
+  toggleGameSpeed(): 1 | 2 | 3 | 4 | 5 {
+    const order: (1 | 2 | 3 | 4 | 5)[] = [1, 2, 3, 4, 5];
+    const next = order[(order.indexOf(this.saveData.gameSpeed) + 1) % order.length];
+    return this.setGameSpeed(next);
+  }
+
+  toggleAutoPickUpgrades(): boolean {
+    this.saveData.autoPickUpgrades = !this.saveData.autoPickUpgrades;
+    saveProgress(this.saveData);
+    this.callbacks.onSaveChanged();
+    return this.saveData.autoPickUpgrades;
   }
 
   toggleRunInBackground(): boolean {
@@ -541,6 +567,19 @@ export class GameEngine {
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
     return this.saveData.runInBackground;
+  }
+
+  unlockClass(id: ClassId): boolean {
+    if (this.saveData.unlockedClasses.includes(id)) return true;
+    const cfg = STUDENT_CLASSES[id];
+    if (this.saveData.stipendju < cfg.unlockCost) return false;
+    this.saveData.stipendju -= cfg.unlockCost;
+    this.saveData.unlockedClasses.push(id);
+    this.setSelectedClass(id);
+    saveProgress(this.saveData);
+    this.sound.playPickupEuro();
+    this.callbacks.onSaveChanged();
+    return true;
   }
 
   buyMetaUpgrade(id: MetaUpgradeId): boolean {
@@ -564,6 +603,31 @@ export class GameEngine {
       this.run.pendingLevelUps -= 1;
     }
 
+    if (this.saveData.autoPickUpgrades && this.net.role === 'solo') {
+      let lastTitle = '';
+      let remaining = 1 + this.run.pendingLevelUps;
+      this.run.pendingLevelUps = 0;
+      while (remaining-- > 0) {
+        const choices = this.run.buildLevelUpChoices(3);
+        const bestIdx = this.pickBestAutoUpgradeIndex(choices);
+        const chosen = choices[bestIdx] ?? choices[0];
+        if (chosen) {
+          this.run.applyUpgradeOption(chosen);
+          if (chosen.weaponId) this.recordDiscoveredWeapon(chosen.weaponId);
+          if (chosen.relicId) this.recordDiscoveredRelic(chosen.relicId);
+          if (chosen.evolutionId && !this.saveData.discoveredEvolutions.includes(chosen.evolutionId)) {
+            this.saveData.discoveredEvolutions.push(chosen.evolutionId);
+            saveProgress(this.saveData);
+          }
+          lastTitle = chosen.title;
+        }
+      }
+      if (lastTitle) {
+        this.callbacks.onAnnouncement(`Auto-Picked: ${lastTitle}`, `Level ${this.run.level} reached!`);
+      }
+      return;
+    }
+
     if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
       this.hostLevelUpPicked = false;
       this.waitingForTeammates = false;
@@ -580,15 +644,23 @@ export class GameEngine {
     }
 
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
-    this.levelUpTimeLeft = 15.0;
-    this.teamLevelUpDeadline = 16.0;
+    this.levelUpTimeLeft = 20.0;
+    this.teamLevelUpDeadline = 21.0;
     this.setState('LEVEL_UP');
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
   }
 
-  private pickBestAutoUpgradeIndex(): number {
-    const evoIdx = this.currentUpgradeChoices.findIndex((c) => c.kind === 'evolution');
-    return evoIdx >= 0 ? evoIdx : 0;
+  private pickBestAutoUpgradeIndex(choices: UpgradeOption[] = this.currentUpgradeChoices): number {
+    const evoIdx = choices.findIndex((c) => c.kind === 'evolution');
+    if (evoIdx >= 0) return evoIdx;
+    if (this.run) {
+      const ownWpnIdx = choices.findIndex((c) => c.kind === 'weapon' && c.weaponId && this.run!.weapons.has(c.weaponId));
+      if (ownWpnIdx >= 0) return ownWpnIdx;
+      const ownRelIdx = choices.findIndex((c) => c.kind === 'relic' && c.relicId && this.run!.hasRelic(c.relicId));
+      if (ownRelIdx >= 0) return ownRelIdx;
+    }
+    const nonStatIdx = choices.findIndex((c) => c.kind !== 'stat');
+    return nonStatIdx >= 0 ? nonStatIdx : 0;
   }
 
   selectUpgradeChoice(index: number): void {
@@ -644,8 +716,11 @@ export class GameEngine {
     if (!this.run || this.state !== 'LEVEL_UP' || this.run.rerollsLeft <= 0 || this.net.role === 'client') return;
     this.sound.playMenuClick();
     this.run.rerollsLeft -= 1;
+    this.levelUpTimeLeft = 20.0;
+    this.teamLevelUpDeadline = Math.max(this.teamLevelUpDeadline, 21.0);
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
+    this.callbacks.onLevelUpTimerTick(this.levelUpTimeLeft);
   }
 
   banishUpgradeChoice(index: number): void {
@@ -713,10 +788,16 @@ export class GameEngine {
         this.run.rerollsLeft += 2;
         break;
       case 'relic':
-        if (item.relicId && !this.run.hasRelic(item.relicId)) {
-          this.run.relics.push(item.relicId);
-          this.run.recalculateStats(false);
-          this.recordDiscoveredRelic(item.relicId);
+        if (item.relicId) {
+          if (!this.run.hasRelic(item.relicId) && this.run.relics.length < this.run.maxAccessorySlots) {
+            this.run.relics.push(item.relicId);
+            this.run.relicLevels.set(item.relicId, 1);
+            this.run.recalculateStats(false);
+            this.recordDiscoveredRelic(item.relicId);
+          } else if (this.run.hasRelic(item.relicId) && this.run.getRelicLevel(item.relicId) < 5) {
+            this.run.relicLevels.set(item.relicId, this.run.getRelicLevel(item.relicId) + 1);
+            this.run.recalculateStats(false);
+          }
         }
         break;
     }
@@ -899,8 +980,8 @@ export class GameEngine {
         return;
       }
 
-      const simTotal = dt * (this.saveData.gameSpeed === 2 ? 2 : 1);
-      const substeps = simTotal > 0.035 ? 2 : 1;
+      const simTotal = dt * this.saveData.gameSpeed;
+      const substeps = Math.max(1, Math.min(8, Math.ceil(simTotal / 0.02)));
       const stepDt = simTotal / substeps;
 
       for (let s = 0; s < substeps; s++) {
@@ -1102,6 +1183,7 @@ export class GameEngine {
           kind: pk.kind,
           x: pk.x,
           z: pk.z,
+          tier: pk.kind === 'xp' ? this.effects.getXpTier(pk.value) : undefined,
         })),
         hazards: this.effects.hazardZones.map((h) => ({
           id: h.id,
@@ -1116,9 +1198,10 @@ export class GameEngine {
   }
 
   private updateTopDownCamera(dt: number, targetX: number, targetZ: number): void {
-    this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
-    const shakeX = (Math.random() - 0.5) * this.cameraShake;
-    const shakeZ = (Math.random() - 0.5) * this.cameraShake;
+    this.cameraShake = Math.max(0, this.cameraShake - dt * 2.1);
+    const shakeX = (Math.random() - 0.5) * this.cameraShake * 1.15;
+    const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.72;
+    const shakeZ = (Math.random() - 0.5) * this.cameraShake * 1.15;
 
     const lookOffsetX = Math.max(-2.2, Math.min(2.2, (this.aimWorldPoint.x - targetX) * 0.12));
     const lookOffsetZ = Math.max(-2.2, Math.min(2.2, (this.aimWorldPoint.z - targetZ) * 0.12));
@@ -1129,7 +1212,7 @@ export class GameEngine {
     const effZoom = this.cameraZoom * portraitBoost;
     const desiredPos = new THREE.Vector3(
       targetX + lookOffsetX + shakeX,
-      21.5 * effZoom,
+      21.5 * effZoom + shakeY,
       targetZ + 12.8 * effZoom + lookOffsetZ + shakeZ
     );
     const desiredLook = new THREE.Vector3(
@@ -1251,8 +1334,118 @@ export class GameEngine {
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);
 
-      if (e.code === 'Escape') {
-        if (this.state === 'PLAYING' || this.state === 'PAUSED') {
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        if (e.code === 'Escape') {
+          (document.activeElement as HTMLElement).blur();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyM') {
+        this.toggleMute();
+        return;
+      }
+
+      if (this.state === 'TITLE') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this.openPlayMenu();
+        }
+        return;
+      }
+
+      if (this.state === 'MENU') {
+        if (e.code === 'Escape') {
+          this.returnToTitle();
+        } else if (e.code === 'Enter' && this.net.role !== 'client') {
+          e.preventDefault();
+          this.startNewRun();
+        }
+        return;
+      }
+
+      if (this.state === 'LEVEL_UP') {
+        const num = e.code.startsWith('Digit')
+          ? Number(e.code.slice(5))
+          : e.code.startsWith('Numpad')
+            ? Number(e.code.slice(6))
+            : NaN;
+        if (num >= 1 && num <= 3) {
+          e.preventDefault();
+          if (e.shiftKey) {
+            this.banishUpgradeChoice(num - 1);
+          } else {
+            this.selectUpgradeChoice(num - 1);
+          }
+        } else if (e.code === 'KeyR') {
+          e.preventDefault();
+          this.rerollUpgradeChoices();
+        }
+        return;
+      }
+
+      if (this.state === 'ROUTE_CHOICE') {
+        const num = e.code.startsWith('Digit')
+          ? Number(e.code.slice(5))
+          : e.code.startsWith('Numpad')
+            ? Number(e.code.slice(6))
+            : NaN;
+        if (num >= 1 && num <= 3) {
+          e.preventDefault();
+          this.selectRouteChoice(num - 1);
+        }
+        return;
+      }
+
+      if (this.state === 'SHOP') {
+        const num = e.code.startsWith('Digit')
+          ? Number(e.code.slice(5))
+          : e.code.startsWith('Numpad')
+            ? Number(e.code.slice(6))
+            : NaN;
+        if (num >= 1 && num <= 6) {
+          e.preventDefault();
+          this.buyShopItem(num - 1);
+        } else if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this.leaveShopToNextZone();
+        }
+        return;
+      }
+
+      if (this.state === 'PAUSED') {
+        if (e.code === 'Escape' || e.code === 'KeyP' || e.code === 'Space') {
+          e.preventDefault();
+          this.togglePause();
+        } else if (e.code === 'KeyS') {
+          this.toggleGameSpeed();
+        } else if (e.code === 'KeyA') {
+          this.toggleAutoPickUpgrades();
+        } else if (e.code === 'KeyU') {
+          this.toggleRunInBackground();
+        } else if (e.code === 'KeyF') {
+          this.toggleAutoFire();
+        } else if (e.code === 'KeyQ') {
+          this.toggleAutoAim();
+        }
+        return;
+      }
+
+      if (this.state === 'VICTORY' || this.state === 'GAME_OVER') {
+        if ((e.code === 'Enter' || e.code === 'KeyR') && this.net.role !== 'client') {
+          e.preventDefault();
+          this.startNewRun(randomSeedCode());
+        } else if (e.code === 'KeyE' && this.state === 'VICTORY' && this.net.role !== 'client') {
+          this.continueEndlessFromVictory();
+        } else if (e.code === 'Escape') {
+          this.abandonRunToMenu();
+        }
+        return;
+      }
+
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (this.state === 'PLAYING') {
           this.togglePause();
         }
         return;
@@ -1280,6 +1473,12 @@ export class GameEngine {
           }
         } else if (e.code === 'KeyQ') {
           this.toggleAutoAim();
+        } else if (e.code === 'KeyF') {
+          this.toggleAutoFire();
+        } else if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+          this.targetCameraZoom = Math.max(0.62, this.targetCameraZoom - 0.14);
+        } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+          this.targetCameraZoom = Math.min(1.85, this.targetCameraZoom + 0.14);
         }
       }
     });

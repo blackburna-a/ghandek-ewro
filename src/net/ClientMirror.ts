@@ -193,7 +193,11 @@ export class ClientMirror {
               ? new THREE.ConeGeometry(0.15 * pr.scale, 0.56 * pr.scale, 10)
               : pr.kind === 'lab_flask'
                 ? new THREE.CylinderGeometry(0.12 * pr.scale, 0.26 * pr.scale, 0.42 * pr.scale, 10)
-                : new THREE.SphereGeometry(0.24 * pr.scale, 10, 8);
+                : pr.kind === 'firework'
+                  ? new THREE.CapsuleGeometry(0.16 * pr.scale, 0.52 * pr.scale, 6, 10)
+                  : pr.kind === 'prickly_pear'
+                    ? new THREE.DodecahedronGeometry(0.28 * pr.scale, 0)
+                    : new THREE.SphereGeometry(0.24 * pr.scale, 10, 8);
         const mat = new THREE.MeshBasicMaterial({ color: pr.color });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.set(pr.x, 1.0, pr.z);
@@ -218,14 +222,27 @@ export class ClientMirror {
       seenPk.add(pk.id);
       let entry = this.pickups.get(pk.id);
       if (!entry) {
-        const color = pk.kind === 'xp' ? 0x39e5c6 : pk.kind === 'euro' ? 0xf7c93d : 0xe8a846;
+        const xpColors = [0x39e5c6, 0x3ef26e, 0xffd644, 0xe55cff];
+        const xpScales = [1.0, 1.24, 1.48, 1.72];
+        const tierIdx = Math.max(0, Math.min(3, (pk.tier ?? 1) - 1));
+        const color =
+          pk.kind === 'xp'
+            ? xpColors[tierIdx]
+            : pk.kind === 'euro'
+              ? 0xf7c93d
+              : pk.kind === 'bcrs_ticket'
+                ? 0x26d97f
+                : 0xe8a846;
         const geo =
           pk.kind === 'xp'
             ? new THREE.OctahedronGeometry(0.24, 1)
             : pk.kind === 'euro'
               ? new THREE.CylinderGeometry(0.22, 0.22, 0.08, 12)
-              : new THREE.SphereGeometry(0.2, 10, 8);
-        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.25 }));
+              : pk.kind === 'bcrs_ticket'
+                ? new THREE.BoxGeometry(0.45, 0.65, 0.06)
+                : new THREE.SphereGeometry(0.2, 10, 8);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 }));
+        if (pk.kind === 'xp') mesh.scale.setScalar(xpScales[tierIdx]);
         mesh.position.set(pk.x, 0.55, pk.z);
         this.root.add(mesh);
         entry = { mesh, tx: pk.x, tz: pk.z, bob: Math.random() * Math.PI * 2 };
@@ -248,9 +265,16 @@ export class ClientMirror {
         const mesh = new THREE.Mesh(
           new THREE.CircleGeometry(hz.radius, 24),
           new THREE.MeshBasicMaterial({
-            color: hz.kind === 'stink' ? 0x76cc24 : hz.kind === 'flask_splash' ? 0x3ef29b : 0x8a9299,
+            color:
+              hz.kind === 'stink'
+                ? 0x76cc24
+                : hz.kind === 'flask_splash'
+                  ? 0x3ef29b
+                  : hz.kind === 'dirt_patch'
+                    ? 0x6b4423
+                    : 0x8a9299,
             transparent: true,
-            opacity: 0.36,
+            opacity: hz.kind === 'dirt_patch' ? 0.72 : 0.36,
             depthWrite: false,
           })
         );
@@ -276,6 +300,12 @@ export class ClientMirror {
         this.effects.spawnBurst(ev.x, ev.y, ev.z, ev.color, ev.count, ev.speed);
       } else if (ev.kind === 'ring') {
         this.effects.spawnRing(ev.x, ev.z, ev.color, ev.startScale, ev.endScale, ev.duration);
+      } else if (ev.kind === 'shockDome') {
+        this.effects.spawnShockDome(ev.x, ev.z, ev.color, ev.maxRadius, ev.duration);
+      } else if (ev.kind === 'pillar') {
+        this.effects.spawnEnergyPillar(ev.x, ev.z, ev.color, ev.radius, ev.height, ev.duration);
+      } else if (ev.kind === 'slash') {
+        this.effects.spawnSlashArc(ev.x, ev.z, ev.facing, ev.radius, ev.color, ev.sweepAngle, ev.duration);
       } else if (ev.kind === 'announcement') {
         onAnnouncement(ev.title, ev.subtitle);
       } else if (ev.kind === 'sfx') {

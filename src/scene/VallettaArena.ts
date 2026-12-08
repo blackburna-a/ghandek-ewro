@@ -83,21 +83,36 @@ export class VallettaArena {
 
   private buildSurroundingGroundAndSea(): void {
     const earthMat = new THREE.MeshStandardMaterial({ color: 0xcab895, roughness: 0.94 });
-    const earth = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), earthMat);
-    earth.rotation.x = -Math.PI / 2;
-    earth.position.set(0, -1.25, -18);
-    earth.receiveShadow = true;
-    this.root.add(earth);
+
+    // Split ground North & South of the Valletta Ditch (z = -73.8..-54.2) so the bridge canyon drops to full depth (-8.2m)!
+    const northEarth = new THREE.Mesh(new THREE.PlaneGeometry(360, 260), earthMat);
+    northEarth.rotation.x = -Math.PI / 2;
+    northEarth.position.set(0, -1.25, -203.8);
+    northEarth.receiveShadow = true;
+
+    const southEarth = new THREE.Mesh(new THREE.PlaneGeometry(360, 320), earthMat);
+    southEarth.rotation.x = -Math.PI / 2;
+    southEarth.position.set(0, -1.25, 105.8);
+    southEarth.receiveShadow = true;
+    this.root.add(northEarth, southEarth);
 
     const seaMat = new THREE.MeshStandardMaterial({
-      color: 0x1e86ad,
-      roughness: 0.35,
-      metalness: 0.12,
+      color: 0x1a86ad,
+      roughness: 0.32,
+      metalness: 0.14,
     });
-    const sea = new THREE.Mesh(new THREE.RingGeometry(185, 720, 48), seaMat);
-    sea.rotation.x = -Math.PI / 2;
-    sea.position.set(0, -1.45, -18);
-    this.root.add(sea);
+    // Marsamxett Harbour (West) & Grand Harbour (East) framing the Valletta/Floriana peninsula
+    const westHarbour = new THREE.Mesh(new THREE.PlaneGeometry(240, 620), seaMat);
+    westHarbour.rotation.x = -Math.PI / 2;
+    westHarbour.position.set(-295, -1.55, -20);
+    const eastHarbour = new THREE.Mesh(new THREE.PlaneGeometry(240, 620), seaMat);
+    eastHarbour.rotation.x = -Math.PI / 2;
+    eastHarbour.position.set(295, -1.55, -20);
+
+    const outerSea = new THREE.Mesh(new THREE.RingGeometry(195, 760, 56), seaMat);
+    outerSea.rotation.x = -Math.PI / 2;
+    outerSea.position.set(0, -1.65, -20);
+    this.root.add(westHarbour, eastHarbour, outerSea);
   }
 
   private buildCircularTritonPlaza(): void {
@@ -368,19 +383,114 @@ export class VallettaArena {
     const blueFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#274c73'), roughness: 0.82 });
     const parliamentMat = new THREE.MeshStandardMaterial({ map: getParliamentFacadeTexture(), roughness: 0.78 });
 
-    // Deep Valletta Ditch (Il-Foss) spanning beneath the bridge at z = -64
-    const ditch = new THREE.Mesh(new THREE.BoxGeometry(220, 0.4, 20), ditchMat);
-    ditch.position.set(0, -7.2, -64);
+    // Deep Valletta Ditch (Il-Foss) canyon beneath the bridge (floor at y = -8.2)
+    const ditch = new THREE.Mesh(new THREE.BoxGeometry(270, 0.5, 22), ditchMat);
+    ditch.position.set(0, -8.2, -64);
     ditch.receiveShadow = true;
     this.root.add(ditch);
 
+    // Retaining canyon walls lining the South (Triton side) and North (Valletta bastion side) edges down to -8.2m
+    const southRetainL = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    southRetainL.position.set(-70.5, -4.1, -54.4);
+    const southRetainR = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    southRetainR.position.set(70.5, -4.1, -54.4);
+    const northRetainL = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    northRetainL.position.set(-70.5, -4.1, -73.4);
+    const northRetainR = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    northRetainR.position.set(70.5, -4.1, -73.4);
+    this.root.add(southRetainL, southRetainR, northRetainL, northRetainR);
+
+    // Sculpted stone bridge piers & deep arch support structure down to ditch floor
+    for (const px of [-5.5, 5.5]) {
+      for (const pz of [-57.5, -64.0, -70.5]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(1.4, 8.0, 2.2), bastionMat);
+        pier.position.set(px, -4.15, pz);
+        pier.castShadow = true;
+        pier.receiveShadow = true;
+        this.root.add(pier);
+      }
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 21), bastionMat);
+      girder.position.set(px, -0.95, -64);
+      this.root.add(girder);
+    }
+
+    // Ġnien il-Foss — Small Sunken Valletta Ditch Garden underneath & flanking the bridge (y = -8.0)
+    const gardenLawnMat = new THREE.MeshStandardMaterial({ color: 0x528836, roughness: 0.9 });
+    const gardenPathMat = new THREE.MeshStandardMaterial({ color: 0xe0cfab, roughness: 0.85 });
+    const gardenWaterMat = new THREE.MeshStandardMaterial({ color: 0x32c8c2, emissive: 0x0b525c, emissiveIntensity: 0.35, roughness: 0.22 });
+    const flowerColors = [0xd6487e, 0xe86b42, 0xf2be38, 0xb84fd6];
+
+    const centerLawn = new THREE.Mesh(new THREE.BoxGeometry(148, 0.16, 15.2), gardenLawnMat);
+    centerLawn.position.set(0, -7.9, -64);
+    centerLawn.receiveShadow = true;
+    const walkway = new THREE.Mesh(new THREE.BoxGeometry(140, 0.2, 3.2), gardenPathMat);
+    walkway.position.set(0, -7.86, -64);
+    walkway.receiveShadow = true;
+    this.root.add(centerLawn, walkway);
+
+    // Twin sunken garden ornamental stone planters/ponds flanking right under/beside the bridge
+    for (const side of [-1, 1]) {
+      const fx = side * 14.5;
+      const curb = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.55, 24), gardenPathMat);
+      curb.position.set(fx, -7.6, -64);
+      const pond = new THREE.Mesh(new THREE.CircleGeometry(2.65, 24), gardenWaterMat);
+      pond.rotation.x = -Math.PI / 2;
+      pond.position.set(fx, -7.31, -64);
+      this.root.add(curb, pond);
+
+      // Garden cross footpaths & benches
+      const crossPath = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.22, 14.5), gardenPathMat);
+      crossPath.position.set(side * 24, -7.85, -64);
+      this.root.add(crossPath);
+    }
+
+    // Colorful oleander/bougainvillea flower beds & miniature warm ditch lamps under the bridge
+    const shrubGeo = new THREE.IcosahedronGeometry(0.65, 1);
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe48d });
+    for (let gx = -56; gx <= 56; gx += 6.5) {
+      if (Math.abs(Math.abs(gx) - 14.5) < 3.6) continue;
+      for (const gz of [-68.8, -59.2]) {
+        const bushMat = new THREE.MeshStandardMaterial({
+          color: flowerColors[Math.abs(Math.round(gx + gz)) % flowerColors.length],
+          roughness: 0.78,
+        });
+        const bush = new THREE.Mesh(shrubGeo, bushMat);
+        bush.position.set(gx, -7.35, gz);
+        bush.scale.set(1.2, 0.85, 1.2);
+        this.root.add(bush);
+      }
+      if (Math.abs(gx) > 8 && Math.abs(Math.round(gx)) % 2 === 0) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.2, 8), darkSteelMat);
+        post.position.set(gx, -6.7, -61.8);
+        const globe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), lampMat);
+        globe.position.set(gx, -5.55, -61.8);
+        this.root.add(post, globe);
+      }
+    }
+
+    // Trees rising from the sunken garden up toward bridge deck level
+    for (const [tx, tz, sc] of [
+      [-10.2, -68.2, 1.35],
+      [10.2, -59.8, 1.35],
+      [-21.5, -60.2, 1.45],
+      [21.5, -67.8, 1.45],
+      [-32.0, -67.6, 1.5],
+      [32.0, -60.4, 1.5],
+      [-44.0, -61.5, 1.45],
+      [44.0, -66.5, 1.45],
+      [-58.0, -64.0, 1.55],
+      [58.0, -64.0, 1.55],
+    ] as [number, number, number][]) {
+      this.addMediterraneanTree(tx, tz, false, sc, false, -7.9);
+    }
+
     // Outer Valletta Bastions flanking City Gate (with wide sloped breach around x in [-16, +16])
-    const leftBastion = new THREE.Mesh(new THREE.BoxGeometry(74, 12.2, 12), bastionMat);
-    leftBastion.position.set(-51, 5.1, -67);
+    const leftBastion = new THREE.Mesh(new THREE.BoxGeometry(108, 12.2, 12), bastionMat);
+    leftBastion.position.set(-68, 5.1, -67);
     leftBastion.castShadow = true;
     leftBastion.receiveShadow = true;
-    const rightBastion = new THREE.Mesh(new THREE.BoxGeometry(74, 12.2, 12), bastionMat);
-    rightBastion.position.set(51, 5.1, -67);
+    const rightBastion = new THREE.Mesh(new THREE.BoxGeometry(108, 12.2, 12), bastionMat);
+    rightBastion.position.set(68, 5.1, -67);
     rightBastion.castShadow = true;
     rightBastion.receiveShadow = true;
     this.root.add(leftBastion, rightBastion);
@@ -930,33 +1040,122 @@ export class VallettaArena {
     viaductDeck.position.set(-68, 9.3, 85);
     this.root.add(viaductDeck);
 
-    // Far North Valletta skyline behind Republic St continuation
-    for (let nx = -68; nx <= 68; nx += 18) {
+    // Far North Valletta skyline & dense Old Town blocks filling zoomed-out North East & West quarters
+    for (let nx = -112; nx <= 112; nx += 18) {
       const bh = 16 + (Math.abs(nx) % 4) * 3;
       const b = new THREE.Mesh(new THREE.BoxGeometry(16, bh, 16), facades[Math.abs(nx) % 3]);
       b.position.set(nx, bh * 0.5, -182);
       this.root.add(b);
     }
 
+    // Valletta East & West Old Town Grid (z = -84..-204, flanking Freedom Square & Republic St)
+    for (const side of [-1, 1]) {
+      for (let gx = 42; gx <= 118; gx += 19) {
+        for (let gz = -86; gz >= -168; gz -= 20) {
+          if (gx < 46 && gz > -126) continue; // keep Parliament & Arcade silhouettes clean
+          const bh = 12 + ((gx + Math.abs(gz)) % 4) * 2.5;
+          const townBldg = new THREE.Mesh(
+            new THREE.BoxGeometry(16, bh, 16),
+            facades[((gx + Math.abs(gz)) / 3 | 0) % 3]
+          );
+          townBldg.position.set(side * gx, bh * 0.5, gz);
+          this.root.add(townBldg);
+        }
+      }
+      // Sea bastion walls framing Valletta Peninsula against Grand Harbour & Marsamxett
+      const harbourBastion = new THREE.Mesh(new THREE.BoxGeometry(14, 11.5, 165), bastionMat);
+      harbourBastion.position.set(side * 134, 4.8, -135);
+      this.root.add(harbourBastion);
+    }
+
+    // Valletta Carmelites & St. Paul's iconic Church Domes on West Valletta skyline
+    const northDome = new THREE.Mesh(
+      new THREE.SphereGeometry(5.8, 18, 12),
+      new THREE.MeshStandardMaterial({ color: 0xb8523d, roughness: 0.62 })
+    );
+    northDome.position.set(-64, 19.5, -124);
+    const northSpire = new THREE.Mesh(new THREE.ConeGeometry(2.2, 11, 10), stoneMat);
+    northSpire.position.set(-82, 22, -136);
+    this.root.add(northDome, northSpire);
+
+    // Floriana Town, Il-Mall Gardens, Circular Granaries (Il-Fosos) & Harbour Edges filling zoomed-out views
+    const mallLawn = new THREE.Mesh(new THREE.BoxGeometry(36, 0.6, 130), lawnMat);
+    mallLawn.position.set(-88, -0.8, 35);
+    mallLawn.receiveShadow = true;
+    const eastLawn = new THREE.Mesh(new THREE.BoxGeometry(46, 0.6, 135), lawnMat);
+    eastLawn.position.set(92, -0.8, 35);
+    eastLawn.receiveShadow = true;
+    this.root.add(mallLawn, eastLawn);
+
+    for (let z = -34; z <= 120; z += 18) {
+      this.addMediterraneanTree(-88 + ((z % 3) - 1) * 6, z, false, 1.45, false);
+      this.addMediterraneanTree(84 + ((z % 3) - 1) * 6, z, false, 1.45, false);
+    }
+
+    // Outer Floriana Limestone Palazzi (x = -118..118, z = -36..170)
+    for (let fz = -38; fz <= 145; fz += 21) {
+      for (const fx of [-114, 114]) {
+        const bh = 13 + (Math.abs(fz) % 4) * 3;
+        const block = new THREE.Mesh(new THREE.BoxGeometry(18, bh, 17), facades[Math.abs(fz + fx) % 3]);
+        block.position.set(fx, bh * 0.5, fz);
+        this.root.add(block);
+      }
+    }
+
+    // Il-Fosos (Malta's famous circular stone Granaries plaza) in front of St. Publius Church
+    const granariesPlaza = new THREE.Mesh(new THREE.BoxGeometry(118, 0.5, 42), stoneMat);
+    granariesPlaza.position.set(0, -1.0, 122);
+    granariesPlaza.receiveShadow = true;
+    this.root.add(granariesPlaza);
+    const granaryGeo = new THREE.CylinderGeometry(1.5, 1.65, 0.35, 14);
+    for (const gx of [-50, -40, -30, 30, 40, 50]) {
+      for (const gz of [112, 124]) {
+        const cap = new THREE.Mesh(granaryGeo, bastionMat);
+        cap.position.set(gx, -0.65, gz);
+        this.root.add(cap);
+      }
+    }
+
     // Far South Floriana skyline & St. Publius Church dome + spires
-    for (let sx = -76; sx <= 76; sx += 17) {
+    for (let sx = -96; sx <= 96; sx += 17) {
       const bh = 13 + (Math.abs(sx) % 4) * 3;
       const b = new THREE.Mesh(new THREE.BoxGeometry(15, bh, 15), facades[Math.abs(sx) % 3]);
-      b.position.set(sx, bh * 0.5, 145);
+      b.position.set(sx, bh * 0.5, 148);
       this.root.add(b);
     }
     const churchBody = new THREE.Mesh(new THREE.BoxGeometry(18, 16, 16), stoneMat);
-    churchBody.position.set(6, 8, 152);
+    churchBody.position.set(6, 8, 154);
     const churchDome = new THREE.Mesh(
       new THREE.SphereGeometry(5.5, 18, 12),
       new THREE.MeshStandardMaterial({ color: 0xb8523d, roughness: 0.65 })
     );
-    churchDome.position.set(6, 18, 152);
+    churchDome.position.set(6, 18, 154);
     const spireL = new THREE.Mesh(new THREE.ConeGeometry(2.0, 9, 8), stoneMat);
-    spireL.position.set(-2, 20, 146);
+    spireL.position.set(-2, 20, 148);
     const spireR = new THREE.Mesh(new THREE.ConeGeometry(2.0, 9, 8), stoneMat);
-    spireR.position.set(14, 20, 146);
+    spireR.position.set(14, 20, 148);
     this.root.add(churchBody, churchDome, spireL, spireR);
+
+    // Moored boats & ferries visible in Grand Harbour (East) & Marsamxett Harbour (West) when zoomed out
+    const boatBlueMat = new THREE.MeshStandardMaterial({ color: 0x165aa6, roughness: 0.55 });
+    const boatWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf7f9fb, roughness: 0.5 });
+    for (const [bx, bz, isWhite] of [
+      [-156, -80, true],
+      [-164, -20, false],
+      [-152, 48, true],
+      [158, -95, false],
+      [168, -30, true],
+      [154, 42, true],
+      [162, 105, false],
+    ] as [number, number, boolean][]) {
+      const boat = new THREE.Mesh(
+        new THREE.CapsuleGeometry(1.4, 5.2, 6, 10),
+        isWhite ? boatWhiteMat : boatBlueMat
+      );
+      boat.rotation.x = Math.PI / 2;
+      boat.position.set(bx, -1.25, bz);
+      this.root.add(boat);
+    }
   }
 
   private addSmoothBench(x: number, z: number, rotY: number): void {
@@ -986,14 +1185,14 @@ export class VallettaArena {
     });
   }
 
-  private addMediterraneanTree(x: number, z: number, withPlanter = true, scale = 1.0, collider = true): void {
+  private addMediterraneanTree(x: number, z: number, withPlanter = true, scale = 1.0, collider = true, y = 0): void {
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd9c297, roughness: 0.84 });
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6e5136, roughness: 0.9 });
     const leafMatA = new THREE.MeshStandardMaterial({ color: 0x567d39, roughness: 0.85 });
     const leafMatB = new THREE.MeshStandardMaterial({ color: 0x6f9448, roughness: 0.85 });
 
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, y, z);
     g.scale.setScalar(scale);
 
     if (withPlanter) {

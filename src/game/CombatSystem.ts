@@ -13,7 +13,7 @@ import type {
   WeaponId,
 } from '../types';
 import { BEGGARS, SHARED_BUS_PHRASES } from '../data/beggars';
-import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES } from '../data/config';
+import { BASE_PLAYER_STATS, DIFFICULTIES, RUN_DURATION_SEC, STUDENT_CLASSES } from '../data/config';
 import { WEAPONS } from '../data/upgrades';
 import { createBeggarMesh, createStudentMesh } from '../scene/CharacterMeshes';
 import { EffectsManager } from '../scene/EffectsManager';
@@ -296,8 +296,8 @@ export class CombatSystem {
         statKey: 'heal_max',
         title: 'Fresh Pastizzi Box',
         subtitle: 'Instant Recovery',
-        description: 'Restore 40% Sabar HP and gain +10 Max Sabar.',
-        statPreview: '+40% Sabar HP • +10 Max Sabar',
+        description: 'Restore 40% Ħajja HP and gain +10 Max Ħajja.',
+        statPreview: '+40% Ħajja HP • +10 Max Ħajja',
         icon: './icons/pastizz.jpg',
         rarity: 'common',
       });
@@ -375,18 +375,46 @@ export class CombatSystem {
     this.emitNetEvent({ kind: 'ring', x, z, color, startScale, endScale, duration });
   }
 
+  private emitShockDome(x: number, z: number, color: number, maxRadius: number, duration = 0.52): void {
+    this.effects.spawnShockDome(x, z, color, maxRadius, duration);
+    this.emitNetEvent({ kind: 'shockDome', x, z, color, maxRadius, duration });
+  }
+
+  private emitPillar(x: number, z: number, color: number, radius = 1.15, height = 8.0, duration = 0.45): void {
+    this.effects.spawnEnergyPillar(x, z, color, radius, height, duration);
+    this.emitNetEvent({ kind: 'pillar', x, z, color, radius, height, duration });
+  }
+
+  private emitSlash(
+    x: number,
+    z: number,
+    facing: number,
+    radius: number,
+    color: number,
+    sweepAngle = 2.4,
+    duration = 0.24
+  ): void {
+    this.effects.spawnSlashArc(x, z, facing, radius, color, sweepAngle, duration);
+    this.emitNetEvent({ kind: 'slash', x, z, facing, radius, color, sweepAngle, duration });
+  }
+
   spawnBeggar(type: BeggarType, x: number, z: number, run: RunState): BeggarEntity {
     const def = BEGGARS[type];
     const diff = DIFFICULTIES[run.difficultyId];
     const coopMult = 1 + this.coopPeers.size * 0.45;
-    const waveScale = 1 + (run.waveNumber - 1) * 0.1 + run.endlessWave * 0.22;
+    const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - RUN_DURATION_SEC) / 60) : 0;
+    const waveScale =
+      (1 + (run.waveNumber - 1) * 0.1) *
+      (run.endlessMode ? Math.pow(1.28, endlessMins) * Math.pow(1.18, run.endlessWave) : 1);
     const visual = createBeggarMesh(type);
     visual.root.position.set(x, 0, z);
     this.actorGroup.add(visual.root);
 
     const maxHp = Math.round(def.maxHp * diff.enemyHpMult * waveScale * coopMult);
-    const speed = def.speed * diff.enemySpeedMult * (def.isBoss ? 1 : run.rng.range(0.93, 1.08));
-    const damage = Math.round(def.contactDamage * diff.enemyDmgMult * (1 + run.endlessWave * 0.14));
+    const speedBoost = run.endlessMode ? Math.min(2.15, 1 + endlessMins * 0.045) : 1;
+    const speed = def.speed * diff.enemySpeedMult * speedBoost * (def.isBoss ? 1 : run.rng.range(0.93, 1.08));
+    const dmgScale = run.endlessMode ? Math.pow(1.16, endlessMins) * (1 + run.endlessWave * 0.16) : 1;
+    const damage = Math.round(def.contactDamage * diff.enemyDmgMult * dmgScale);
 
     const entity: BeggarEntity = {
       id: this.nextBeggarId++,
@@ -477,82 +505,130 @@ export class CombatSystem {
     isHost: boolean,
     peer?: CoopPeerState
   ): void {
+    const areaMult = isHost ? run.stats.areaMult : 1.0;
+
     if (classId === 'ict') {
       this.effects.spawnDecoy(sx, sz, 5.2, false);
       this.emitSpeech(sx, 2.3, sz, '"Iva ma, qiegħed ħdejn il-Funtana!"', true, 2.0);
-      this.emitRing(sx, sz, 0x57d4ff, 0.8, 7.5, 0.4);
+      this.emitShockDome(sx, sz, 0x57d4ff, 7.6 * areaMult, 0.52);
+      this.emitPillar(sx, sz, 0x57d4ff, 0.9, 8.5, 0.55);
+      this.emitRing(sx, sz, 0x57d4ff, 0.8, 8.2, 0.44);
+      this.emitRing(sx, sz, 0xa8f0ff, 0.5, 5.5, 0.32);
+      this.emitBurst(sx, 1.0, sz, 0x57d4ff, 22, 8.5);
+      if (isHost) this.callbacks.onCameraShake(0.45);
+    } else if (classId === 'agriculture') {
+      const radius = 5.8 * areaMult;
+      this.effects.spawnHazardZone('dirt_patch', sx, sz, radius, 34 * dmgMult, 7.5, true);
+      this.emitShockDome(sx, sz, 0x8f5b2e, radius * 1.12, 0.58);
+      this.emitPillar(sx, sz, 0x62d94c, 1.35, 7.8, 0.52);
+      this.emitRing(sx, sz, 0x8f5b2e, 0.9, radius * 1.25, 0.46);
+      this.emitRing(sx, sz, 0x62d94c, 0.6, radius * 0.95, 0.36);
+      this.emitBurst(sx, 0.7, sz, 0x7a4d28, 18, 9.5);
+      this.emitBurst(sx, 1.1, sz, 0x62d94c, 12, 7.5);
+      if (isHost) this.callbacks.onCameraShake(0.72);
+      for (const b of this.beggars) {
+        const dx = b.x - sx;
+        const dz = b.z - sz;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < radius + 1.0) {
+          b.slowTimer = Math.max(b.slowTimer, 2.5);
+          this.damageBeggar(b, 32 * dmgMult, (dx / d) * 11, (dz / d) * 11, run, false);
+        }
+      }
     } else if (classId === 'sports') {
       if (isHost) {
         this.dashDirX = Math.sin(facing);
         this.dashDirZ = Math.cos(facing);
         this.dashTimeLeft = 0.34;
-        this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.6);
+        this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.65);
       } else if (peer) {
         peer.dashDirX = Math.sin(facing);
         peer.dashDirZ = Math.cos(facing);
         peer.dashTimeLeft = 0.34;
-        peer.hitInvuln = Math.max(peer.hitInvuln, 0.6);
+        peer.hitInvuln = Math.max(peer.hitInvuln, 0.65);
       }
-      this.emitRing(sx, sz, 0xffe066, 0.8, 7.2, 0.35);
-      this.emitBurst(sx, 0.8, sz, 0xffe066, 16, 8.0);
+      this.emitShockDome(sx, sz, 0xffe066, 7.8 * areaMult, 0.5);
+      this.emitPillar(sx, sz, 0xffd147, 1.2, 7.2, 0.42);
+      this.emitSlash(sx, sz, facing, 5.2 * areaMult, 0xffe066, 3.1, 0.3);
+      this.emitRing(sx, sz, 0xffe066, 0.8, 7.8, 0.4);
+      this.emitRing(sx, sz, 0xffffff, 0.5, 5.2, 0.28);
+      this.emitBurst(sx, 0.9, sz, 0xffe066, 26, 10.0);
+      if (isHost) this.callbacks.onCameraShake(0.68);
       for (const b of this.beggars) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
-        if (d < 7.2) {
-          this.damageBeggar(b, 42 * dmgMult, (dx / d) * 16, (dz / d) * 16, run, true);
+        if (d < 7.6) {
+          this.damageBeggar(b, 44 * dmgMult, (dx / d) * 17, (dz / d) * 17, run, true);
         }
       }
     } else if (classId === 'engineering') {
-      this.emitRing(sx, sz, 0xff9f2e, 0.8, 8.2, 0.4);
-      this.emitBurst(sx, 1.0, sz, 0xffa630, 18, 9.0);
-      if (isHost) this.callbacks.onCameraShake(0.35);
+      this.emitShockDome(sx, sz, 0xff9f2e, 8.6 * areaMult, 0.55);
+      this.emitPillar(sx, sz, 0xffc857, 1.4, 8.8, 0.48);
+      this.emitRing(sx, sz, 0xff9f2e, 0.8, 9.0, 0.44);
+      this.emitRing(sx, sz, 0xffe094, 0.6, 6.0, 0.32);
+      this.emitBurst(sx, 1.0, sz, 0xffa630, 28, 10.5);
+      if (isHost) this.callbacks.onCameraShake(0.7);
       for (const b of this.beggars) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
-        if (d < 8.4) {
-          this.damageBeggar(b, 36 * dmgMult, (dx / d) * 14, (dz / d) * 14, run, false);
+        if (d < 8.6) {
+          this.damageBeggar(b, 38 * dmgMult, (dx / d) * 15, (dz / d) * 15, run, false);
           b.slowTimer = Math.max(b.slowTimer, 3.0);
         }
       }
     } else if (classId === 'science') {
-      this.effects.spawnHazardZone('flask_splash', sx, sz, 5.2, 26 * dmgMult, 6.0, true);
-      this.emitRing(sx, sz, 0x52f7a2, 0.8, 6.5, 0.4);
+      const r = 5.6 * areaMult;
+      this.effects.spawnHazardZone('flask_splash', sx, sz, r, 28 * dmgMult, 6.2, true);
+      this.emitShockDome(sx, sz, 0x52f7a2, r * 1.15, 0.55);
+      this.emitPillar(sx, sz, 0x3cf296, 1.25, 8.0, 0.48);
+      this.emitRing(sx, sz, 0x52f7a2, 0.8, r * 1.2, 0.44);
+      this.emitRing(sx, sz, 0xa8ffcf, 0.5, r * 0.85, 0.32);
+      this.emitBurst(sx, 1.0, sz, 0x52f7a2, 26, 9.0);
+      if (isHost) this.callbacks.onCameraShake(0.6);
       for (const b of this.beggars) {
-        if (Math.hypot(b.x - sx, b.z - sz) < 5.5) {
-          b.confuseTimer = Math.max(b.confuseTimer, 2.2);
+        if (Math.hypot(b.x - sx, b.z - sz) < r + 0.5) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.4);
         }
       }
     } else if (classId === 'maritime') {
-      this.emitRing(sx, sz, 0xf5c644, 1.0, 9.2, 0.45);
-      this.emitBurst(sx, 1.0, sz, 0x57d4ff, 18, 9.0);
-      if (isHost) this.callbacks.onCameraShake(0.4);
+      this.emitShockDome(sx, sz, 0x3fc9f5, 9.4 * areaMult, 0.58);
+      this.emitPillar(sx, sz, 0xf5c644, 1.5, 9.5, 0.5);
+      this.emitRing(sx, sz, 0xf5c644, 1.0, 9.8, 0.48);
+      this.emitRing(sx, sz, 0x57d4ff, 0.8, 7.2, 0.38);
+      this.emitBurst(sx, 1.0, sz, 0x57d4ff, 28, 10.5);
+      if (isHost) this.callbacks.onCameraShake(0.76);
       for (const b of this.beggars) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
-        if (d < 9.2) {
-          b.confuseTimer = Math.max(b.confuseTimer, 2.4);
-          this.damageBeggar(b, 34 * dmgMult, (dx / d) * 15, (dz / d) * 15, run, false);
+        if (d < 9.4) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.6);
+          this.damageBeggar(b, 36 * dmgMult, (dx / d) * 16, (dz / d) * 16, run, false);
         }
       }
     } else if (classId === 'health') {
       if (isHost) {
         const healed = run.heal(35);
-        this.emitFloatText(sx, 2.3, sz, `+${healed} Sabar`, 'heal');
+        this.emitFloatText(sx, 2.3, sz, `+${healed} Ħajja`, 'heal');
       } else if (peer) {
         const before = peer.hp;
         peer.hp = Math.min(peer.maxHp, peer.hp + 35);
-        this.emitFloatText(sx, 2.3, sz, `+${Math.round(peer.hp - before)} Sabar`, 'heal');
+        this.emitFloatText(sx, 2.3, sz, `+${Math.round(peer.hp - before)} Ħajja`, 'heal');
       }
-      this.emitRing(sx, sz, 0xff70a6, 0.8, 6.8, 0.36);
+      this.emitShockDome(sx, sz, 0x4af29d, 7.2 * areaMult, 0.52);
+      this.emitPillar(sx, sz, 0xff70a6, 1.2, 9.2, 0.54);
+      this.emitRing(sx, sz, 0xff70a6, 0.8, 7.4, 0.4);
+      this.emitRing(sx, sz, 0x4af29d, 0.5, 5.4, 0.32);
+      this.emitBurst(sx, 1.0, sz, 0x4af29d, 24, 9.0);
+      if (isHost) this.callbacks.onCameraShake(0.54);
       for (const b of this.beggars) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
-        if (d < 6.8) {
-          this.damageBeggar(b, 26 * dmgMult, (dx / d) * 13, (dz / d) * 13, run, false);
+        if (d < 7.2) {
+          this.damageBeggar(b, 28 * dmgMult, (dx / d) * 14, (dz / d) * 14, run, false);
         }
       }
     } else if (classId === 'art') {
@@ -567,22 +643,30 @@ export class CombatSystem {
         peer.dashTimeLeft = 0.34;
         peer.hitInvuln = Math.max(peer.hitInvuln, 0.65);
       }
-      this.emitRing(sx, sz, 0xff70a6, 0.8, 6.5, 0.35);
-      this.emitBurst(sx, 0.8, sz, 0xff70a6, 16, 7.5);
+      this.emitShockDome(sx, sz, 0xff70a6, 7.2 * areaMult, 0.5);
+      this.emitPillar(sx, sz, 0xc75cff, 1.15, 8.2, 0.45);
+      this.emitRing(sx, sz, 0xff70a6, 0.8, 7.4, 0.38);
+      this.emitRing(sx, sz, 0xffe066, 0.5, 5.2, 0.3);
+      this.emitBurst(sx, 0.9, sz, 0xff70a6, 26, 9.5);
+      if (isHost) this.callbacks.onCameraShake(0.6);
       for (const b of this.beggars) {
-        if (Math.hypot(b.x - sx, b.z - sz) < 6.8) {
+        if (Math.hypot(b.x - sx, b.z - sz) < 7.2) {
           b.confuseTimer = Math.max(b.confuseTimer, 2.5);
-          this.damageBeggar(b, 28 * dmgMult, 0, 0, run, true);
+          this.damageBeggar(b, 30 * dmgMult, 0, 0, run, true);
         }
       }
     } else {
-      this.effects.spawnDecoy(sx, sz, 4.5, true);
-      this.emitRing(sx, sz, 0xf4c842, 0.8, 7.8, 0.4);
-      this.emitBurst(sx, 1.0, sz, 0xf4c842, 16, 8.0);
+      this.effects.spawnDecoy(sx, sz, 4.8, true);
+      this.emitShockDome(sx, sz, 0xf4c842, 8.2 * areaMult, 0.54);
+      this.emitPillar(sx, sz, 0xffe066, 1.25, 8.5, 0.5);
+      this.emitRing(sx, sz, 0xf4c842, 0.8, 8.4, 0.42);
+      this.emitRing(sx, sz, 0xffffff, 0.5, 5.8, 0.32);
+      this.emitBurst(sx, 1.0, sz, 0xf4c842, 28, 10.0);
+      if (isHost) this.callbacks.onCameraShake(0.6);
       for (const b of this.beggars) {
-        if (Math.hypot(b.x - sx, b.z - sz) < 8.0) {
-          b.confuseTimer = Math.max(b.confuseTimer, 2.2);
-          this.damageBeggar(b, 26 * dmgMult, 0, 0, run, false);
+        if (Math.hypot(b.x - sx, b.z - sz) < 8.2) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.4);
+          this.damageBeggar(b, 28 * dmgMult, 0, 0, run, false);
         }
       }
     }
@@ -603,8 +687,8 @@ export class CombatSystem {
     if (run.dashCooldownTimer > 0) run.dashCooldownTimer = Math.max(0, run.dashCooldownTimer - dt);
     if (this.playerHitInvuln > 0) this.playerHitInvuln = Math.max(0, this.playerHitInvuln - dt);
 
-    if (!this.playerDowned && run.hasRelic('pastizzi_pouch') && run.stats.hp < run.stats.maxHp) {
-      this.regenAccum += dt * 1.25;
+    if (!this.playerDowned && run.stats.hpRegen > 0 && run.stats.hp < run.stats.maxHp) {
+      this.regenAccum += dt * run.stats.hpRegen;
       if (this.regenAccum >= 1) {
         const healAmt = Math.floor(this.regenAccum);
         this.regenAccum -= healAmt;
@@ -948,8 +1032,12 @@ export class CombatSystem {
       const evoSling = allowEvos && wId === 'slingshot' && run.hasEvolution('railgun_slingshot');
       const evoFlask = allowEvos && wId === 'lab_flask' && run.hasEvolution('valletta_lab_spill');
       const evoHook = allowEvos && wId === 'maritime_hook' && run.hasEvolution('harbour_anchor');
+      const evoHoe = allowEvos && wId === 'hoe' && run.hasEvolution('golden_harvest');
+      const evoFirework = allowEvos && wId === 'festa_petard' && run.hasEvolution('grand_festa_finale');
+      const evoPear = allowEvos && wId === 'prickly_pear' && run.hasEvolution('honey_thorn_storm');
 
-      const hasEvo = evoBrush || evoKinnie || evoCoin || evoBat || evoSling || evoFlask || evoHook;
+      const hasEvo =
+        evoBrush || evoKinnie || evoCoin || evoBat || evoSling || evoFlask || evoHook || evoHoe || evoFirework || evoPear;
       const cdScale = hasEvo ? 0.72 : 1.0;
       timers.set(wId, spec.cooldown * cooldownMult * cdScale);
 
@@ -958,10 +1046,43 @@ export class CombatSystem {
       const projSpeedMult = run.stats.projSpeedMult;
       const bonusPierce = run.stats.bonusPierce;
 
-      if (wId === 'baseball_bat' || wId === 'maritime_hook') {
+      if (wId === 'hoe') {
+        this.sound.playBackpackSwing();
+        const radius = spec.range * areaScale;
+        const slashColor = evoHoe ? 0xffd147 : 0x8de052;
+        this.emitSlash(ox, oz, facingAngle, radius, slashColor, evoHoe ? Math.PI * 1.9 : 2.5, 0.25);
+        this.emitRing(ox, oz, slashColor, 0.65, radius * 0.9, 0.24);
+        if (evoHoe) {
+          const px = ox + Math.sin(facingAngle) * 2.4;
+          const pz = oz + Math.cos(facingAngle) * 2.4;
+          this.effects.spawnHazardZone('dirt_patch', px, pz, 3.0 * run.stats.areaMult, dmg * 0.45, 3.4, true);
+        }
+        for (const b of this.beggars) {
+          const dx = b.x - ox;
+          const dz = b.z - oz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= radius + b.radius) {
+            const angTo = Math.atan2(dx, dz);
+            const diffAng = Math.abs(Math.atan2(Math.sin(angTo - facingAngle), Math.cos(angTo - facingAngle)));
+            if (evoHoe || diffAng < 1.35) {
+              this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false);
+              if (spec.count >= 2) b.slowTimer = Math.max(b.slowTimer, 1.0);
+            }
+          }
+        }
+      } else if (wId === 'baseball_bat' || wId === 'maritime_hook') {
         this.sound.playBackpackSwing();
         const radius = spec.range * areaScale;
         const ringColor = evoBat ? 0xffd147 : evoHook ? 0x6ee7ff : wId === 'baseball_bat' ? 0xffe066 : 0x57d4ff;
+        this.emitSlash(
+          ox,
+          oz,
+          facingAngle,
+          radius,
+          ringColor,
+          hasEvo || spec.count >= 2 ? Math.PI * 1.9 : 2.4,
+          0.25
+        );
         this.emitRing(ox, oz, ringColor, 0.7, radius, 0.25);
         for (const b of this.beggars) {
           const dx = b.x - ox;
@@ -1075,6 +1196,7 @@ export class CombatSystem {
       } else if (wId === 'backpack_swing') {
         this.sound.playBackpackSwing();
         const radius = spec.range * areaScale;
+        this.emitSlash(ox, oz, facingAngle, radius, 0xffaa44, spec.count >= 2 ? Math.PI * 1.85 : 2.2, 0.25);
         this.emitRing(ox, oz, 0xffaa44, 0.7, radius, 0.26);
         for (const b of this.beggars) {
           const dx = b.x - ox;
@@ -1122,6 +1244,52 @@ export class CombatSystem {
           if (d <= radius + b.radius) {
             this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false);
           }
+        }
+      } else if (wId === 'festa_petard') {
+        this.sound.playKinnieSpray();
+        const count = evoFirework ? spec.count + 2 : spec.count;
+        for (let i = 0; i < count; i++) {
+          const target = this.findNearestBeggar(ox, oz);
+          const baseAng = target ? Math.atan2(target.x - ox, target.z - oz) : facingAngle;
+          const ang = baseAng + (i - (count - 1) / 2) * 0.28;
+          const speed = 18 * projSpeedMult;
+          this.effects.spawnProjectile({
+            kind: 'firework',
+            x: ox + Math.sin(ang) * 0.7,
+            z: oz + Math.cos(ang) * 0.7,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.55 * areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: 1,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: evoFirework ? 0xffd94a : 0xff4858,
+            scale: areaScale,
+          });
+        }
+      } else if (wId === 'prickly_pear') {
+        this.sound.playCoinToss();
+        const count = evoPear ? spec.count + 2 : spec.count;
+        for (let i = 0; i < count; i++) {
+          const ang = facingAngle + (i - (count - 1) / 2) * 0.26;
+          const speed = 17 * projSpeedMult;
+          this.effects.spawnProjectile({
+            kind: 'prickly_pear',
+            x: ox + Math.sin(ang) * 0.7,
+            z: oz + Math.cos(ang) * 0.7,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.52 * areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: 1,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: evoPear ? 0xffb830 : 0xf27d24,
+            scale: areaScale,
+          });
         }
       } else if (wId === 'phone_decoy') {
         const count = spec.count;
@@ -1284,6 +1452,40 @@ export class CombatSystem {
           if (p.kind === 'lab_flask') {
             this.effects.spawnHazardZone('flask_splash', p.x, p.z, 2.7 * p.scale, p.damage * 0.85, 4.2, true);
             this.emitBurst(p.x, 0.6, p.z, 0x3cf296, 8, 4.5);
+          } else if (p.kind === 'firework') {
+            const blastR = 3.8 * p.scale;
+            this.emitRing(p.x, p.z, p.color, 0.6, blastR, 0.34);
+            this.emitBurst(p.x, 0.8, p.z, p.color, 14, 7.5);
+            for (const other of [...this.beggars]) {
+              if (other.id === b.id) continue;
+              const odx = other.x - p.x;
+              const odz = other.z - p.z;
+              const od = Math.hypot(odx, odz) || 0.01;
+              if (od <= blastR + other.radius) {
+                this.damageBeggar(other, p.damage * 0.85, (odx / od) * p.knockback, (odz / od) * p.knockback, run, false);
+              }
+            }
+          } else if (p.kind === 'prickly_pear') {
+            const thornCount = p.scale >= 1.45 ? 7 : 4;
+            this.emitBurst(p.x, 0.8, p.z, p.color, 10, 6.0);
+            for (let t = 0; t < thornCount; t++) {
+              const ta = (t / thornCount) * Math.PI * 2;
+              this.effects.spawnProjectile({
+                kind: 'slingshot_bolt',
+                x: p.x,
+                z: p.z,
+                vx: Math.sin(ta) * 24,
+                vz: Math.cos(ta) * 24,
+                radius: 0.36,
+                damage: Math.round(p.damage * 0.65),
+                knockback: 3.5,
+                pierceLeft: 2,
+                life: 0.45,
+                fromEnemy: false,
+                color: 0x9be846,
+                scale: 0.85,
+              });
+            }
           }
           if (p.slowAmount) b.slowTimer = Math.max(b.slowTimer, p.slowAmount);
           if (p.confuseDuration) b.confuseTimer = Math.max(b.confuseTimer, p.confuseDuration);
@@ -1634,11 +1836,16 @@ export class CombatSystem {
     }
 
     this.effects.spawnPickup('xp', b.x, b.z, b.def.xpValue);
+    this.effects.coalesceXpPickups(45);
     if (run.rng.chance(b.def.euroChance + run.stats.luck * 0.35)) {
       this.effects.spawnPickup('euro', b.x + run.rng.range(-0.6, 0.6), b.z + run.rng.range(-0.6, 0.6), b.def.euroAmount);
     }
     if (b.def.isBoss || run.rng.chance(0.045 + run.stats.luck * 0.08)) {
       this.effects.spawnPickup('pastizzi', b.x + 0.4, b.z - 0.4, 24);
+    }
+    const bcrsCount = this.effects.pickups.filter((pk) => pk.kind === 'bcrs_ticket').length;
+    if (bcrsCount < 2 && run.rng.chance(b.def.isBoss ? 0.45 : 0.015 + run.stats.luck * 0.025)) {
+      this.effects.spawnPickup('bcrs_ticket', b.x - 0.4, b.z + 0.4, 1);
     }
 
     if (b.def.isBoss) {
@@ -1659,6 +1866,29 @@ export class CombatSystem {
     this.emitFloatText(this.playerX, 2.3, this.playerZ, `-${finalDmg}`, 'crit');
 
     if (run.stats.hp <= 0) {
+      if (run.revivalsLeft > 0) {
+        run.revivalsLeft -= 1;
+        run.stats.hp = Math.round(run.stats.maxHp * 0.5);
+        this.playerHitInvuln = 2.6;
+        this.sound.playLevelUp();
+        this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+        this.emitShockDome(this.playerX, this.playerZ, 0xffd94a, 9.5, 0.62);
+        this.emitPillar(this.playerX, this.playerZ, 0x3ef29b, 1.5, 10.0, 0.6);
+        this.emitRing(this.playerX, this.playerZ, 0xffd94a, 1.0, 10.0, 0.5);
+        this.emitBurst(this.playerX, 1.0, this.playerZ, 0xffd94a, 30, 11.0);
+        this.callbacks.onCameraShake(0.85);
+        this.emitFloatText(this.playerX, 2.5, this.playerZ, 'SECOND BUS! REVIVED!', 'heal');
+        this.emitSpeech(this.playerX, 2.4, this.playerZ, 'Il-linja li jmiss — għadni hawn!', true, 2.4);
+        for (const b of this.beggars) {
+          const dx = b.x - this.playerX;
+          const dz = b.z - this.playerZ;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d < 9.5) {
+            this.damageBeggar(b, 45 * run.stats.damageMult, (dx / d) * 18, (dz / d) * 18, run, true);
+          }
+        }
+        return;
+      }
       if (this.coopPeers.size > 0) {
         this.playerDowned = true;
         this.playerReviveProgress = 0;
@@ -1716,8 +1946,8 @@ export class CombatSystem {
       const dz = nearest.z - pk.z;
       const dist = Math.hypot(dx, dz) || 0.001;
 
-      if (dist < run.stats.pickupRadius) {
-        const pull = 14 + (run.stats.pickupRadius - dist) * 2.5;
+      if (pk.magnetized || dist < run.stats.pickupRadius) {
+        const pull = pk.magnetized ? 34 : 14 + (run.stats.pickupRadius - dist) * 2.5;
         pk.x += (dx / dist) * pull * dt;
         pk.z += (dz / dist) * pull * dt;
         pk.mesh.position.x = pk.x;
@@ -1742,16 +1972,31 @@ export class CombatSystem {
           run.addEuros(pk.value);
           run.score += 15;
           this.emitFloatText(nearest.x, 2.2, nearest.z, `+€${pk.value}`, 'euro');
+        } else if (pk.kind === 'bcrs_ticket') {
+          this.sound.playLevelUp();
+          this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+          run.addEuros(1);
+          run.score += 50;
+          for (const other of this.effects.pickups) {
+            if (other.kind === 'xp' || other.kind === 'euro') {
+              other.magnetized = true;
+            }
+          }
+          this.emitShockDome(nearest.x, nearest.z, 0x26d97f, 8.5, 0.52);
+          this.emitRing(nearest.x, nearest.z, 0x26d97f, 0.8, 9.0, 0.45);
+          this.emitBurst(nearest.x, 1.0, nearest.z, 0x3ef29b, 24, 9.5);
+          this.callbacks.onCameraShake(0.4);
+          this.emitFloatText(nearest.x, 2.4, nearest.z, 'BCRS TICKET! MAGNET!', 'heal');
         } else {
           this.sound.playHeal();
           this.emitNetEvent({ kind: 'sfx', sound: 'heal' });
           if (nearest.kind === 'host') {
             const healed = run.heal(pk.value);
-            this.emitFloatText(this.playerX, 2.2, this.playerZ, `+${healed} Sabar`, 'heal');
+            this.emitFloatText(this.playerX, 2.2, this.playerZ, `+${healed} Ħajja`, 'heal');
           } else if (nearest.peer) {
             const before = nearest.peer.hp;
             nearest.peer.hp = Math.min(nearest.peer.maxHp, nearest.peer.hp + pk.value);
-            this.emitFloatText(nearest.x, 2.2, nearest.z, `+${Math.round(nearest.peer.hp - before)} Sabar`, 'heal');
+            this.emitFloatText(nearest.x, 2.2, nearest.z, `+${Math.round(nearest.peer.hp - before)} Ħajja`, 'heal');
           }
         }
       }

@@ -18,6 +18,7 @@ export type ClassId =
   | 'sports'
   | 'engineering'
   | 'ict'
+  | 'agriculture'
   | 'science'
   | 'art'
   | 'maritime'
@@ -27,6 +28,9 @@ export type ClassId =
 export type WeaponId =
   | 'baseball_bat'
   | 'slingshot'
+  | 'hoe'
+  | 'festa_petard'
+  | 'prickly_pear'
   | 'brush_off'
   | 'lab_flask'
   | 'kinnie_spray'
@@ -44,7 +48,10 @@ export type EvolutionId =
   | 'grand_slam'
   | 'railgun_slingshot'
   | 'valletta_lab_spill'
-  | 'harbour_anchor';
+  | 'harbour_anchor'
+  | 'golden_harvest'
+  | 'grand_festa_finale'
+  | 'honey_thorn_storm';
 
 export type RelicId =
   | 'tallinja_card'
@@ -60,7 +67,15 @@ export type RelicId =
   | 'grip_tape'
   | 'steel_bearings'
   | 'bunsen_catalyst'
-  | 'harbour_rope';
+  | 'harbour_rope'
+  | 'fertile_soil'
+  | 'qaghaq_ghasel'
+  | 'bcrs_pass'
+  | 'festa_murtali'
+  | 'valletta_megaphone'
+  | 'maltese_cross'
+  | 'hobz_zejt'
+  | 'twistees_pack';
 
 export type BeggarType =
   | 'classic'
@@ -78,9 +93,21 @@ export type BeggarType =
 export type MetaUpgradeId =
   | 'max_hp'
   | 'move_speed'
-  | 'stipendju_bonus'
-  | 'starting_euro'
+  | 'damage'
+  | 'attack_speed'
+  | 'area_size'
+  | 'armor'
+  | 'hp_regen'
+  | 'pickup_radius'
+  | 'xp_gain'
+  | 'weapon_slots'
+  | 'accessory_slots'
   | 'rerolls'
+  | 'banishes'
+  | 'revival'
+  | 'crowd_curse'
+  | 'starting_euro'
+  | 'stipendju_bonus'
   | 'luck';
 
 export interface DifficultyConfig {
@@ -115,6 +142,7 @@ export interface StudentClassConfig {
   activeName: string;
   activeDesc: string;
   activeCooldown: number;
+  unlockCost: number;
 }
 
 export interface MetaUpgradeConfig {
@@ -263,6 +291,7 @@ export interface RunRecord {
 
 export interface SaveData {
   stipendju: number;
+  unlockedClasses: ClassId[];
   metaUpgrades: Record<MetaUpgradeId, number>;
   discoveredBeggars: BeggarType[];
   discoveredWeapons: WeaponId[];
@@ -276,7 +305,8 @@ export interface SaveData {
   autoFire: boolean;
   autoAim: boolean;
   runInBackground: boolean;
-  gameSpeed: 1 | 2;
+  autoPickUpgrades: boolean;
+  gameSpeed: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface CircleCollider {
@@ -351,6 +381,9 @@ export interface PlayerStats {
   areaMult: number;
   projSpeedMult: number;
   bonusPierce: number;
+  hpRegen: number;
+  xpMult: number;
+  enemyCountMult: number;
 }
 
 export type NetRole = 'solo' | 'host' | 'client';
@@ -377,6 +410,9 @@ export type NetEvent =
   | { kind: 'floatText'; x: number; y: number; z: number; text: string; variant: 'dmg' | 'crit' | 'heal' | 'euro' }
   | { kind: 'burst'; x: number; y: number; z: number; color: number; count: number; speed: number }
   | { kind: 'ring'; x: number; z: number; color: number; startScale: number; endScale: number; duration: number }
+  | { kind: 'shockDome'; x: number; z: number; color: number; maxRadius: number; duration: number }
+  | { kind: 'pillar'; x: number; z: number; color: number; radius: number; height: number; duration: number }
+  | { kind: 'slash'; x: number; z: number; facing: number; radius: number; color: number; sweepAngle: number; duration: number }
   | { kind: 'announcement'; title: string; subtitle: string }
   | { kind: 'sfx'; sound: 'hit' | 'playerHit' | 'pickupXp' | 'pickupEuro' | 'heal' | 'levelUp' | 'bossHorn' | 'bus' | 'dash' | 'skill' };
 
@@ -424,7 +460,9 @@ export interface SnapshotProjectile {
     | 'smoke_puff'
     | 'two_euro_coin'
     | 'slingshot_bolt'
-    | 'lab_flask';
+    | 'lab_flask'
+    | 'firework'
+    | 'prickly_pear';
   x: number;
   z: number;
   vx: number;
@@ -435,14 +473,15 @@ export interface SnapshotProjectile {
 
 export interface SnapshotPickup {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi';
+  kind: 'xp' | 'euro' | 'pastizzi' | 'bcrs_ticket';
   x: number;
   z: number;
+  tier?: number;
 }
 
 export interface SnapshotHazard {
   id: number;
-  kind: 'stink' | 'smoke' | 'flask_splash';
+  kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch';
   x: number;
   z: number;
   radius: number;

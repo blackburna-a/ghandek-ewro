@@ -69,6 +69,20 @@ function attachClassWeaponProp(rightArm: THREE.Group, classId: ClassId): void {
     const briefcase = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.26, 0.34), makeMat(0x4a311e));
     briefcase.position.set(0.05, -0.58, 0.04);
     rightArm.add(briefcase);
+  } else if (classId === 'agriculture') {
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.035, 1.12, 7),
+      makeMat(0x9a6230, { roughness: 0.72 })
+    );
+    shaft.rotation.x = Math.PI / 2 - 0.3;
+    shaft.position.set(0.02, -0.45, 0.42);
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.045, 0.16),
+      makeMat(0xc8d2dc, { metalness: 0.75, roughness: 0.3 })
+    );
+    blade.position.set(0.02, -0.32, 0.94);
+    blade.rotation.x = 0.55;
+    rightArm.add(shaft, blade);
   } else if (classId === 'health') {
     const kit = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.28), makeMat(0xf5f5f5));
     kit.position.set(0.05, -0.56, 0.04);
@@ -209,6 +223,15 @@ export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.035, 8, 1, false, -0.9, 1.8), makeMat(0x162436));
     brim.position.set(0, 1.79, 0.14);
     bodyGroup.add(cap, brim);
+  } else if (classId === 'agriculture') {
+    const strawMat = makeMat(0xe5c375, { roughness: 0.85 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.045, 10), strawMat);
+    brim.position.set(0, 1.82, 0);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.16, 10), strawMat);
+    crown.position.set(0, 1.91, 0);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.275, 0.275, 0.05, 10), makeMat(0x5a7d32));
+    band.position.set(0, 1.86, 0);
+    bodyGroup.add(brim, crown, band);
   } else if (classId === 'health') {
     const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.04), makeMat(0xffffff));
     crossH.position.set(-0.1, 1.06, 0.22);

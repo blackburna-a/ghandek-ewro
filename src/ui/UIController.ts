@@ -136,14 +136,14 @@ export class UIController {
       </div>
 
       <div class="title-actions">
-        <button class="btn-primary ui-interactive" id="btn-title-play">PLAY</button>
+        <button class="btn-primary ui-interactive" id="btn-title-play">PLAY <span class="key-badge">Enter</span></button>
         ${
           this.engine.joinRoomInput
             ? `<button class="btn-gold ui-interactive" id="btn-title-join-room">JOIN ROOM ${this.esc(this.engine.joinRoomInput)}</button>`
             : ''
         }
         <div style="font-size:12px;color:rgba(255,255,255,0.78);text-shadow:0 2px 6px rgba(0,0,0,0.8)">
-          WASD / Arrows to Move • Mouse / Auto-Aim • Space to Dash • P2P Co-op
+          WASD Move • Space Dash • E Skill • Q Aim • F Auto-Fire • 1–3 Draft Cards • M Mute • P/Esc Pause
         </div>
       </div>
     `;
@@ -267,12 +267,14 @@ export class UIController {
     const classCards = (Object.keys(STUDENT_CLASSES) as ClassId[])
       .map((id) => {
         const c = STUDENT_CLASSES[id];
-        const sel = this.engine.selectedClass === id ? 'selected' : '';
+        const unlocked = this.engine.saveData.unlockedClasses.includes(id);
+        const sel = unlocked && this.engine.selectedClass === id ? 'selected' : '';
         const wDef = WEAPONS[c.startingWeapon];
+        const canAfford = this.engine.saveData.stipendju >= c.unlockCost;
         return `
-          <div class="select-card ${sel}" data-class="${id}">
+          <div class="select-card ${sel} ${unlocked ? '' : 'locked-class'}" data-class="${id}" data-unlocked="${unlocked ? '1' : '0'}">
             <div class="card-title-row">
-              <span class="card-title">${c.name}</span>
+              <span class="card-title">${unlocked ? '' : '🔒 '}${c.name}</span>
               <img class="shop-icon-img" style="width:30px;height:30px" src="${wDef.icon}" alt="${this.esc(wDef.name)}" />
             </div>
             <div class="card-sub">${c.institute}</div>
@@ -280,6 +282,15 @@ export class UIController {
             <div style="font-size:11px;color:#ffd94a;margin-top:4px">
               Active (E/RMB): <strong>${c.activeName}</strong>
             </div>
+            ${
+              unlocked
+                ? ''
+                : `<div style="margin-top:8px">
+                    <button class="btn-gold" data-unlock-class="${id}" style="width:100%;padding:7px 10px;font-size:12px" ${canAfford ? '' : 'disabled'}>
+                      Unlock Class (${c.unlockCost} 🎓)
+                    </button>
+                  </div>`
+            }
           </div>
         `;
       })
@@ -288,8 +299,8 @@ export class UIController {
     container.innerHTML = `
       <div class="section-label">1. Select Difficulty ${isClient ? '(Controlled by Host)' : '(Diffikultà)'}</div>
       <div class="grid-4">${diffCards}</div>
-      <div class="section-label">2. Select MCAST Student Course (8 Institutes)</div>
-      <div class="grid-4">${classCards}</div>
+      <div class="section-label">2. Select MCAST Student Course (${Object.keys(STUDENT_CLASSES).length} Institutes • Stipendju: 🎓 ${this.engine.saveData.stipendju})</div>
+      <div class="grid-3">${classCards}</div>
     `;
 
     if (!isClient) {
@@ -302,10 +313,22 @@ export class UIController {
       });
     }
     container.querySelectorAll('[data-class]').forEach((el) => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('[data-unlock-class]')) return;
+        const card = el as HTMLElement;
+        if (card.dataset.unlocked !== '1') return;
         this.engine.sound.playMenuClick();
-        this.engine.setSelectedClass((el as HTMLElement).dataset.class as ClassId);
+        this.engine.setSelectedClass(card.dataset.class as ClassId);
         this.renderState('MENU');
+      });
+    });
+    container.querySelectorAll('[data-unlock-class]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = (btn as HTMLElement).dataset.unlockClass as ClassId;
+        if (this.engine.unlockClass(cid)) {
+          this.renderState('MENU');
+        }
       });
     });
   }
@@ -535,12 +558,12 @@ export class UIController {
         <div class="hud-left-col" style="display:flex;flex-direction:column;gap:6px">
           <div class="hud-panel hud-left">
             <div>
-              <div class="bar-row"><span>Sabar (HP)</span><span id="hud-hp-txt">100/100</span></div>
+              <div class="bar-row"><span>Ħajja (HP)</span><span id="hud-hp-txt">100/100</span></div>
               <div class="progress-track"><div class="progress-fill-hp" id="hud-hp-fill"></div></div>
             </div>
-            <div>
-              <div class="bar-row"><span class="level-pill" id="hud-lvl-txt">LEVEL 1</span><span id="hud-euro-txt" style="color:#ffd94a">€5</span></div>
-              <div class="progress-track"><div class="progress-fill-xp" id="hud-xp-fill"></div></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:800">
+              <span style="color:#b6c7d9">Wallet</span>
+              <span id="hud-euro-txt" style="color:#ffd94a">€5</span>
             </div>
             <div class="hud-stat-chips">
               <span class="stat-chip" id="hud-dash-txt">Dash: Ready</span>
@@ -568,18 +591,26 @@ export class UIController {
             <canvas class="minimap-canvas" id="hud-minimap" width="124" height="156"></canvas>
           </div>
           <div class="hud-toggles ui-interactive">
-            <button class="icon-btn" id="btn-hud-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
+            <button class="icon-btn" id="btn-hud-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire (F): ON' : 'Auto-Fire (F): OFF'}</button>
             <button class="icon-btn" id="btn-hud-autoaim">${this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)'}</button>
-            <button class="icon-btn" id="btn-hud-pause">⏸ Esc</button>
+            <button class="icon-btn" id="btn-hud-pause">⏸ P / Esc</button>
           </div>
         </div>
       </div>
 
       <div class="hud-bottom">
         <div class="controls-hint">
-          WASD Move • Space Dash • E / RMB Skill • Q Toggle Aim • Scroll Zoom • Seed: <strong>${this.esc(run.seed)}</strong>
+          WASD Move • Space Dash • E / RMB Skill • Q Aim • F Auto-Fire • P/Esc Pause • M Mute • +/- Zoom • Seed: <strong>${this.esc(run.seed)}</strong>
         </div>
         <div class="loadout-bar ui-interactive" id="hud-loadout"></div>
+      </div>
+
+      <div class="hud-xp-bar-wrap">
+        <div class="hud-xp-track">
+          <div class="hud-xp-fill" id="hud-xp-fill"></div>
+          <div class="hud-xp-level-badge" id="hud-lvl-txt">LEVEL 1</div>
+          <div class="hud-xp-numbers" id="hud-xp-txt">0 / 38 EXP</div>
+        </div>
       </div>
 
       <div class="touch-controls">
@@ -621,18 +652,27 @@ export class UIController {
     this.refreshToastDom();
 
     hud.querySelector('#btn-hud-autofire')?.addEventListener('click', () => {
-      const val = this.engine.toggleAutoFire();
-      (hud.querySelector('#btn-hud-autofire') as HTMLButtonElement).textContent =
-        val ? 'Auto-Fire: ON' : 'Auto-Fire: OFF';
+      this.engine.toggleAutoFire();
+      this.syncHudToggles();
     });
     hud.querySelector('#btn-hud-autoaim')?.addEventListener('click', () => {
-      const val = this.engine.toggleAutoAim();
-      (hud.querySelector('#btn-hud-autoaim') as HTMLButtonElement).textContent =
-        val ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)';
+      this.engine.toggleAutoAim();
+      this.syncHudToggles();
     });
     hud.querySelector('#btn-hud-pause')?.addEventListener('click', () => {
       this.engine.togglePause();
     });
+  }
+
+  syncHudToggles(): void {
+    const fireBtn = document.getElementById('btn-hud-autofire');
+    if (fireBtn) {
+      fireBtn.textContent = this.engine.saveData.autoFire ? 'Auto-Fire (F): ON' : 'Auto-Fire (F): OFF';
+    }
+    const aimBtn = document.getElementById('btn-hud-autoaim');
+    if (aimBtn) {
+      aimBtn.textContent = this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)';
+    }
   }
 
   updateHud(dt = 0.08): void {
@@ -653,7 +693,11 @@ export class UIController {
     if (this.hudXpFill && this.hudLvlText && this.hudEuroText) {
       const xpPct = Math.max(0, Math.min(100, (run.xp / run.xpToNext) * 100));
       this.hudXpFill.style.width = `${xpPct.toFixed(1)}%`;
-      this.hudLvlText.textContent = `LEVEL ${run.level} • ${run.xp}/${run.xpToNext} XP`;
+      this.hudLvlText.textContent = `LVL ${run.level}`;
+      const xpTxtEl = document.getElementById('hud-xp-txt');
+      if (xpTxtEl) {
+        xpTxtEl.textContent = `${run.xp} / ${run.xpToNext} EXP`;
+      }
       this.hudEuroText.textContent = `€${run.euros}`;
     }
 
@@ -745,7 +789,8 @@ export class UIController {
     }
 
     if (this.hudLoadout) {
-      const sig = `${Array.from(run.weapons.entries()).map(([k, v]) => `${k}:${v}`).join(',')}|${run.relics.join(',')}|${run.evolutions.join(',')}`;
+      const rSig = run.relics.map((r) => `${r}:${run.getRelicLevel(r)}`).join(',');
+      const sig = `${Array.from(run.weapons.entries()).map(([k, v]) => `${k}:${v}`).join(',')}|${rSig}|${run.evolutions.join(',')}|${run.maxWeaponSlots}:${run.maxAccessorySlots}`;
       if (sig !== this.lastLoadoutSignature) {
         this.lastLoadoutSignature = sig;
         const wPills = Array.from(run.weapons.entries())
@@ -770,14 +815,19 @@ export class UIController {
             `;
           })
           .join('');
+        const emptyWeaponCount = Math.max(0, run.maxWeaponSlots - run.weapons.size);
+        const wEmpties = '<div class="slot-pill empty-slot" title="Open Weapon Slot">+</div>'.repeat(emptyWeaponCount);
+
         const rPills = run.relics
           .map((r: RelicId) => {
             const rel = RELICS[r];
+            const rLv = run.getRelicLevel(r);
             return `
-              <div class="slot-pill" tabindex="0">
+              <div class="slot-pill accessory-pill" tabindex="0">
                 <img class="slot-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
+                <span>Lv.${rLv}</span>
                 <div class="slot-tooltip">
-                  <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(rel.name)}</div>
+                  <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(rel.name)} (Lv.${rLv}/5)</div>
                   <div style="font-size:11px;color:#34d6c4;margin:2px 0">${this.esc(rel.malteseTag)}</div>
                   <div style="font-size:11px;color:#d8e6f2;line-height:1.35">${this.esc(rel.description)}</div>
                 </div>
@@ -785,7 +835,20 @@ export class UIController {
             `;
           })
           .join('');
-        this.hudLoadout.innerHTML = wPills + rPills;
+        const emptyAccCount = Math.max(0, run.maxAccessorySlots - run.relics.length);
+        const rEmpties = '<div class="slot-pill empty-slot" title="Open Accessory Slot">+</div>'.repeat(emptyAccCount);
+
+        this.hudLoadout.innerHTML = `
+          <div class="loadout-group">
+            <span class="loadout-group-label">Weapons (${run.weapons.size}/${run.maxWeaponSlots})</span>
+            ${wPills}${wEmpties}
+          </div>
+          <div class="loadout-divider"></div>
+          <div class="loadout-group">
+            <span class="loadout-group-label">Accessories (${run.relics.length}/${run.maxAccessorySlots})</span>
+            ${rPills}${rEmpties}
+          </div>
+        `;
       }
     }
 
@@ -913,7 +976,8 @@ export class UIController {
     const cardsHtml = choices
       .map(
         (c, idx) => `
-        <div class="upgrade-card rarity-${c.rarity}" data-upg-idx="${idx}">
+        <div class="upgrade-card rarity-${c.rarity}" data-upg-idx="${idx}" style="position:relative">
+          <span class="key-badge" style="position:absolute;top:10px;left:10px">[${idx + 1}]</span>
           <div style="width:100%">
             <div class="card-icon-frame">
               <img class="card-icon-img" src="${c.icon}" alt="${this.esc(c.title)}" />
@@ -926,7 +990,7 @@ export class UIController {
           </div>
           ${
             c.kind !== 'stat' && c.kind !== 'evolution' && run.banishesLeft > 0
-              ? `<button class="btn-secondary" data-banish-idx="${idx}" style="font-size:11px;padding:6px 12px;margin-top:6px">Banish (${run.banishesLeft})</button>`
+              ? `<button class="btn-secondary" data-banish-idx="${idx}" style="font-size:11px;padding:6px 12px;margin-top:6px">Banish (${run.banishesLeft}) <span class="key-badge">Shift+${idx + 1}</span></button>`
               : '<div style="height:8px"></div>'
           }
         </div>
@@ -945,14 +1009,14 @@ export class UIController {
             ${
               isWaiting
                 ? 'Choice locked in! Waiting for your Valletta teammates to pick...'
-                : 'Level Up Bonus Active: +4 Max Sabar & +3% Damage per level • Pick an upgrade'
+                : 'Level Up Bonus Active: +4 Max Ħajja & +3% Damage per level • Pick an upgrade'
             }
           </div>
           ${
             !isWaiting
               ? `<div class="levelup-timer-wrap">
                   <div class="levelup-timer-label" id="levelup-timer-text">Auto-pick in ${Math.ceil(this.engine.levelUpTimeLeft)}s</div>
-                  <div class="progress-track"><div class="levelup-timer-fill" id="levelup-timer-fill" style="width:${((this.engine.levelUpTimeLeft / 15) * 100).toFixed(1)}%"></div></div>
+                  <div class="progress-track"><div class="levelup-timer-fill" id="levelup-timer-fill" style="width:${((this.engine.levelUpTimeLeft / 20) * 100).toFixed(1)}%"></div></div>
                 </div>`
               : ''
           }
@@ -961,7 +1025,7 @@ export class UIController {
         <div class="modal-footer">
           ${
             !isClient && !isWaiting
-              ? `<button class="btn-secondary" id="btn-reroll" ${run.rerollsLeft <= 0 ? 'disabled' : ''}>Reroll Cards (${run.rerollsLeft} left)</button>`
+              ? `<button class="btn-secondary" id="btn-reroll" ${run.rerollsLeft <= 0 ? 'disabled' : ''}>Reroll Cards (${run.rerollsLeft} left) <span class="key-badge">R</span></button>`
               : ''
           }
         </div>
@@ -995,7 +1059,7 @@ export class UIController {
       this.levelUpTimerText.textContent = `Auto-pick in ${Math.max(0, Math.ceil(secondsLeft))}s`;
     }
     if (this.levelUpTimerFill) {
-      const pct = Math.max(0, Math.min(100, (secondsLeft / 15) * 100));
+      const pct = Math.max(0, Math.min(100, (secondsLeft / 20) * 100));
       this.levelUpTimerFill.style.width = `${pct.toFixed(1)}%`;
       this.levelUpTimerFill.classList.toggle('urgent', secondsLeft <= 5);
     }
@@ -1007,7 +1071,8 @@ export class UIController {
     const cardsHtml = choices
       .map(
         (r, idx) => `
-        <div class="upgrade-card rarity-rare" data-route-idx="${idx}">
+        <div class="upgrade-card rarity-rare" data-route-idx="${idx}" style="position:relative">
+          <span class="key-badge" style="position:absolute;top:10px;left:10px">[${idx + 1}]</span>
           <div style="width:100%">
             <div class="card-icon-frame">
               <img class="card-icon-img" src="${r.icon}" alt="${this.esc(r.title)}" />
@@ -1063,7 +1128,7 @@ export class UIController {
             <div class="card-desc">${this.esc(item.description)}</div>
             <div style="margin-top:8px">
               <button class="btn-secondary" data-shop-idx="${idx}" ${disabled ? 'disabled' : ''}>
-                ${item.sold ? 'SOLD' : `Buy €${item.cost}`}
+                ${item.sold ? 'SOLD' : `Buy €${item.cost}`} <span class="key-badge">${idx + 1}</span>
               </button>
             </div>
           </div>
@@ -1079,7 +1144,7 @@ export class UIController {
         </div>
         <div class="grid-3">${itemsHtml}</div>
         <div class="modal-footer">
-          <button class="btn-gold" id="btn-shop-continue">Continue Down Toward Terminus →</button>
+          <button class="btn-gold" id="btn-shop-continue">Continue Down Toward Terminus → <span class="key-badge">Enter</span></button>
         </div>
       </div>
     `;
@@ -1127,11 +1192,12 @@ export class UIController {
       ? run.relics
           .map((r) => {
             const rel = RELICS[r];
+            const rLv = run.getRelicLevel(r);
             return `
               <div class="pause-skill-row">
                 <img class="shop-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
                 <div>
-                  <div style="font-weight:800;font-size:13px;color:#f5c644">${this.esc(rel.name)}</div>
+                  <div style="font-weight:800;font-size:13px;color:#f5c644">${this.esc(rel.name)} <span style="color:#34d6c4">Lv.${rLv}/5</span></div>
                   <div style="font-size:11px;color:#b6c7d9">${this.esc(rel.description)}</div>
                 </div>
               </div>
@@ -1141,29 +1207,40 @@ export class UIController {
       : '';
 
     const statsLine = run
-      ? `Sabar ${Math.ceil(run.stats.hp)}/${run.stats.maxHp} • DMG ${Math.round(run.stats.damageMult * 100)}% • Speed ${run.stats.speed.toFixed(1)} • Crit ${Math.round(run.stats.critChance * 100)}%`
+      ? `Ħajja ${Math.ceil(run.stats.hp)}/${run.stats.maxHp} • DMG ${Math.round(run.stats.damageMult * 100)}% • EXP ${Math.round(run.stats.xpMult * 100)}% • Enemies ${Math.round(run.stats.enemyCountMult * 100)}%`
       : '';
 
+    const speedButtonsHtml = ([1, 2, 3, 4, 5] as const)
+      .map(
+        (spd) =>
+          `<button class="speed-pill-btn ${this.engine.saveData.gameSpeed === spd ? 'active' : ''}" data-set-speed="${spd}">${spd}x</button>`
+      )
+      .join('');
+
     modal.innerHTML = `
-      <div class="modal-box" style="max-width:760px;text-align:center">
+      <div class="modal-box" style="max-width:780px;text-align:center">
         <div class="modal-header">
           <div class="modal-title">Commute Paused</div>
           <div class="modal-sub">${this.esc(statsLine)}</div>
         </div>
         <div class="pause-grid">
-          <div style="display:flex;flex-direction:column;gap:10px">
-            <button class="btn-primary" id="btn-pause-resume">Resume</button>
-            <button class="btn-secondary" id="btn-pause-speed" style="${this.engine.saveData.gameSpeed === 2 ? 'border-color:#ffd94a;color:#ffd94a;background:rgba(48,72,32,0.72)' : ''}">Run Speed: ${this.engine.saveData.gameSpeed === 2 ? '2x (Fast)' : '1x (Normal)'}</button>
-            <button class="btn-secondary" id="btn-pause-bg" style="${this.engine.saveData.runInBackground ? 'border-color:#34d6c4;color:#8ff7ea;background:rgba(16,86,94,0.68)' : ''}">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
-            <button class="btn-secondary" id="btn-pause-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
-            <button class="btn-secondary" id="btn-pause-autoaim">${this.engine.saveData.autoAim ? 'Auto-Aim: ON' : 'Auto-Aim: OFF'}</button>
-            <button class="btn-secondary" id="btn-pause-mute">${this.engine.saveData.muted ? '🔇 Unmute Audio' : '🔊 Mute Audio'}</button>
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <button class="btn-primary" id="btn-pause-resume">Resume <span class="key-badge">Esc</span></button>
+            <div class="speed-selector-box">
+              <div style="font-size:11px;font-weight:800;color:#b6c7d9;margin-bottom:5px">Run Speed <span class="key-badge">S</span></div>
+              <div class="speed-pill-row">${speedButtonsHtml}</div>
+            </div>
+            <button class="btn-secondary" id="btn-pause-autopick" style="${this.engine.saveData.autoPickUpgrades ? 'border-color:#ffd94a;color:#ffd94a;background:rgba(48,72,32,0.72)' : ''}">Auto-Pick Level-Ups: ${this.engine.saveData.autoPickUpgrades ? 'ON' : 'OFF'} <span class="key-badge">A</span></button>
+            <button class="btn-secondary" id="btn-pause-bg" style="${this.engine.saveData.runInBackground ? 'border-color:#34d6c4;color:#8ff7ea;background:rgba(16,86,94,0.68)' : ''}">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'} <span class="key-badge">U</span></button>
+            <button class="btn-secondary" id="btn-pause-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'} <span class="key-badge">F</span></button>
+            <button class="btn-secondary" id="btn-pause-autoaim">${this.engine.saveData.autoAim ? 'Auto-Aim: ON' : 'Auto-Aim: OFF'} <span class="key-badge">Q</span></button>
+            <button class="btn-secondary" id="btn-pause-mute">${this.engine.saveData.muted ? '🔇 Unmute Audio' : '🔊 Mute Audio'} <span class="key-badge">M</span></button>
             <button class="btn-secondary" id="btn-pause-quit" style="border-color:#d63c3c;color:#ff9494">Abandon Run</button>
           </div>
           <div class="pause-skills-panel">
-            <div class="section-label" style="margin-bottom:4px">Current Skills & Gear</div>
+            <div class="section-label" style="margin-bottom:4px">Weapons (${run?.weapons.size ?? 0}/${run?.maxWeaponSlots ?? 4})</div>
             ${weaponsHtml}
-            ${relicsHtml ? `<div class="section-label" style="margin:10px 0 4px">Relics & Items</div>${relicsHtml}` : ''}
+            ${relicsHtml ? `<div class="section-label" style="margin:10px 0 4px">Accessories (${run?.relics.length ?? 0}/${run?.maxAccessorySlots ?? 4})</div>${relicsHtml}` : ''}
           </div>
         </div>
       </div>
@@ -1173,8 +1250,15 @@ export class UIController {
     this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelector('#btn-pause-resume')?.addEventListener('click', () => this.engine.togglePause());
-    modal.querySelector('#btn-pause-speed')?.addEventListener('click', () => {
-      this.engine.toggleGameSpeed();
+    modal.querySelectorAll('[data-set-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const spd = Number((btn as HTMLElement).dataset.setSpeed) as 1 | 2 | 3 | 4 | 5;
+        this.engine.setGameSpeed(spd);
+        this.renderState('PAUSED');
+      });
+    });
+    modal.querySelector('#btn-pause-autopick')?.addEventListener('click', () => {
+      this.engine.toggleAutoPickUpgrades();
       this.renderState('PAUSED');
     });
     modal.querySelector('#btn-pause-bg')?.addEventListener('click', () => {
@@ -1210,7 +1294,7 @@ export class UIController {
             ${
               victory
                 ? 'You survived Valletta from Triton Fountain to Bay A4 and boarded Route 82!'
-                : 'Too many "Have 1 euro for the bus?" guilt-trips wore down your Sabar!'
+                : 'Too many "Have 1 euro for the bus?" guilt-trips wore down your Ħajja!'
             }
           </div>
         </div>
@@ -1221,9 +1305,9 @@ export class UIController {
           <div class="select-card"><div class="card-sub">Time / Seed</div><div class="card-title">${Math.round(run?.elapsedSec ?? 0)}s • ${this.esc(run?.seed ?? '')}</div></div>
         </div>
         <div class="modal-footer">
-          ${victory && this.engine.net.role !== 'client' ? `<button class="btn-gold" id="btn-endless">Endless Mode (L-Aħħar Linja)</button>` : ''}
-          ${this.engine.net.role !== 'client' ? `<button class="btn-primary" id="btn-play-again">Play Again</button>` : ''}
-          <button class="btn-secondary" id="btn-to-menu">Main Menu</button>
+          ${victory && this.engine.net.role !== 'client' ? `<button class="btn-gold" id="btn-endless">Endless Mode (L-Aħħar Linja) <span class="key-badge">E</span></button>` : ''}
+          ${this.engine.net.role !== 'client' ? `<button class="btn-primary" id="btn-play-again">Play Again <span class="key-badge">Enter</span></button>` : ''}
+          <button class="btn-secondary" id="btn-to-menu">Main Menu <span class="key-badge">Esc</span></button>
         </div>
       </div>
     `;
