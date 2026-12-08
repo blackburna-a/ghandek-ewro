@@ -1,0 +1,21 @@
+{
+  "name": "ghandek-ewro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Għandek Ewro? — Top-down Valletta rogue-like survival game",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

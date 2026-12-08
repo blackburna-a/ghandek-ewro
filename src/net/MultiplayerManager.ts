@@ -1,0 +1,335 @@
+import Peer, { type DataConnection } from 'peerjs';
+import type { ClassId, DifficultyId, LobbyMember, NetMessage, NetRole } from '../types';
+
+const ROOM_PREFIX = 'ghandek-ewro-v1-';
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const ICE_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ],
+};
+
+export interface MultiplayerCallbacks {
+  onLobbyUpdated: () => void;
+  onMessage: (fromPeerId: string, msg: NetMessage) => void;
+  onPeerDisconnected: (peerId: string) => void;
+  onHostDisconnected: (reason: string) => void;
+}
+
+export class MultiplayerManager {
+  role: NetRole = 'solo';
+  roomCode = '';
+  localPeerId = 'host';
+  statusText = '';
+  isConnecting = false;
+  members: LobbyMember[] = [];
+  hostDifficulty: DifficultyId = 'rush_hour';
+  hostSeed = '';
+
+  private peer: Peer | null = null;
+  private hostConnections = new Map<string, DataConnection>();
+  private clientConn: DataConnection | null = null;
+  private connectTimeoutId: number | null = null;
+
+  private localName = 'Student';
+  private localClassId: ClassId = 'ict';
+  private readonly callbacks: MultiplayerCallbacks;
+
+  constructor(callbacks: MultiplayerCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  private generateCode(): string {
+    let out = '';
+    for (let i = 0; i < 5; i++) {
+      out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    }
+    return out;
+  }
+
+  getConnectedPeerIds(): string[] {
+    return Array.from(this.hostConnections.keys());
+  }
+
+  getInviteUrl(): string {
+    if (!this.roomCode || typeof window === 'undefined') return '';
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', this.roomCode);
+    return url.toString();
+  }
+
+  hostRoom(playerName: string, classId: ClassId, difficulty: DifficultyId, seed: string): void {
+    this.leaveRoom(false);
+
+    this.localName = playerName.trim() || 'MCAST Host';
+    this.localClassId = classId;
+    this.hostDifficulty = difficulty;
+    this.hostSeed = seed;
+    this.role = 'host';
+    this.isConnecting = true;
+    this.roomCode = this.generateCode();
+    this.statusText = `Opening room ${this.roomCode}...`;
+    this.callbacks.onLobbyUpdated();
+
+    const fullId = `${ROOM_PREFIX}${this.roomCode}`;
+    const peer = new Peer(fullId, { config: ICE_CONFIG });
+    this.peer = peer;
+
+    peer.on('open', (id) => {
+      if (this.peer !== peer) return;
+      this.isConnecting = false;
+      this.localPeerId = id;
+      this.members = [{ id, name: this.localName, classId: this.localClassId, isHost: true }];
+      this.statusText = `Room ${this.roomCode} ready — Share code with friends!`;
+      this.callbacks.onLobbyUpdated();
+    });
+
+    peer.on('connection', (conn) => {
+      if (this.peer !== peer) return;
+      if (this.hostConnections.size >= 3) {
+        conn.on('open', () => {
+          conn.close();
+        });
+        return;
+      }
+
+      conn.on('open', () => {
+        this.hostConnections.set(conn.peer, conn);
+        this.broadcastLobbyState();
+      });
+
+      conn.on('data', (raw) => {
+        const msg = raw as NetMessage;
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'hello' || msg.type === 'update_profile') {
+          const cleanName = (msg.name || 'Student').slice(0, 18);
+          const existing = this.members.find((m) => m.id === conn.peer);
+          if (existing) {
+            existing.name = cleanName;
+            existing.classId = msg.classId;
+          } else {
+            this.members.push({
+              id: conn.peer,
+              name: cleanName,
+              classId: msg.classId,
+              isHost: false,
+            });
+          }
+          this.broadcastLobbyState();
+          this.callbacks.onLobbyUpdated();
+        } else {
+          this.callbacks.onMessage(conn.peer, msg);
+        }
+      });
+
+      const handleDrop = () => {
+        if (!this.hostConnections.has(conn.peer)) return;
+        this.hostConnections.delete(conn.peer);
+        this.members = this.members.filter((m) => m.id !== conn.peer);
+        this.broadcastLobbyState();
+        this.callbacks.onPeerDisconnected(conn.peer);
+        this.callbacks.onLobbyUpdated();
+      };
+
+      conn.on('close', handleDrop);
+      conn.on('error', handleDrop);
+    });
+
+    peer.on('error', (err) => {
+      if (this.peer !== peer) return;
+      this.isConnecting = false;
+      this.statusText = `P2P Error: ${err.type || err.message}`;
+      this.callbacks.onLobbyUpdated();
+    });
+  }
+
+  joinRoom(code: string, playerName: string, classId: ClassId): void {
+    const cleanCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleanCode.length < 4) {
+      this.statusText = 'Enter a valid 5-character room code.';
+      this.callbacks.onLobbyUpdated();
+      return;
+    }
+
+    this.leaveRoom(false);
+    this.localName = playerName.trim() || 'MCAST Friend';
+    this.localClassId = classId;
+    this.role = 'client';
+    this.roomCode = cleanCode;
+    this.isConnecting = true;
+    this.statusText = `Connecting to room ${cleanCode}...`;
+    this.callbacks.onLobbyUpdated();
+
+    const peer = new Peer({ config: ICE_CONFIG });
+    this.peer = peer;
+
+    this.connectTimeoutId = window.setTimeout(() => {
+      if (this.isConnecting && this.peer === peer) {
+        this.leaveRoom(false);
+        this.statusText = `Could not reach room ${cleanCode} (check code or NAT).`;
+        this.callbacks.onLobbyUpdated();
+      }
+    }, 12000);
+
+    peer.on('open', (id) => {
+      if (this.peer !== peer) return;
+      this.localPeerId = id;
+      const conn = peer.connect(`${ROOM_PREFIX}${cleanCode}`, { reliable: true });
+      this.clientConn = conn;
+
+      conn.on('open', () => {
+        if (this.connectTimeoutId !== null) {
+          clearTimeout(this.connectTimeoutId);
+          this.connectTimeoutId = null;
+        }
+        this.isConnecting = false;
+        this.statusText = `Connected to ${cleanCode}!`;
+        this.sendToHost({
+          type: 'hello',
+          name: this.localName,
+          classId: this.localClassId,
+        });
+        this.callbacks.onLobbyUpdated();
+      });
+
+      conn.on('data', (raw) => {
+        const msg = raw as NetMessage;
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'lobby_state') {
+          this.members = msg.members;
+          this.hostDifficulty = msg.difficulty;
+          this.hostSeed = msg.seed;
+          this.callbacks.onLobbyUpdated();
+        } else {
+          this.callbacks.onMessage('host', msg);
+        }
+      });
+
+      const handleDisconnect = () => {
+        if (this.peer !== peer) return;
+        this.leaveRoom(false);
+        this.statusText = 'Disconnected from host.';
+        this.callbacks.onHostDisconnected('Host closed the room.');
+        this.callbacks.onLobbyUpdated();
+      };
+
+      conn.on('close', handleDisconnect);
+      conn.on('error', handleDisconnect);
+    });
+
+    peer.on('error', (err) => {
+      if (this.peer !== peer) return;
+      if (this.connectTimeoutId !== null) {
+        clearTimeout(this.connectTimeoutId);
+        this.connectTimeoutId = null;
+      }
+      this.leaveRoom(false);
+      this.statusText = `Join failed: ${err.type === 'peer-unavailable' ? 'Room not found' : err.message}`;
+      this.callbacks.onLobbyUpdated();
+    });
+  }
+
+  updateHostSettings(difficulty: DifficultyId, seed: string): void {
+    if (this.role !== 'host') return;
+    this.hostDifficulty = difficulty;
+    this.hostSeed = seed;
+    this.broadcastLobbyState();
+  }
+
+  updateLocalProfile(name: string, classId: ClassId): void {
+    this.localName = name.trim() || 'Student';
+    this.localClassId = classId;
+    if (this.role === 'host') {
+      const me = this.members.find((m) => m.id === this.localPeerId);
+      if (me) {
+        me.name = this.localName;
+        me.classId = classId;
+      }
+      this.broadcastLobbyState();
+      this.callbacks.onLobbyUpdated();
+    } else if (this.role === 'client' && this.clientConn?.open) {
+      this.sendToHost({
+        type: 'update_profile',
+        name: this.localName,
+        classId,
+      });
+    }
+  }
+
+  broadcastLobbyState(): void {
+    if (this.role !== 'host') return;
+    this.broadcast({
+      type: 'lobby_state',
+      roomCode: this.roomCode,
+      difficulty: this.hostDifficulty,
+      seed: this.hostSeed,
+      members: this.members,
+    });
+  }
+
+  broadcast(msg: NetMessage): void {
+    for (const conn of this.hostConnections.values()) {
+      if (conn.open) {
+        conn.send(msg);
+      }
+    }
+  }
+
+  sendTo(peerId: string, msg: NetMessage): void {
+    const conn = this.hostConnections.get(peerId);
+    if (conn?.open) {
+      conn.send(msg);
+    }
+  }
+
+  sendToHost(msg: NetMessage): void {
+    if (this.clientConn?.open) {
+      this.clientConn.send(msg);
+    }
+  }
+
+  leaveRoom(notify = true): void {
+    if (this.connectTimeoutId !== null) {
+      clearTimeout(this.connectTimeoutId);
+      this.connectTimeoutId = null;
+    }
+    for (const conn of this.hostConnections.values()) {
+      try {
+        conn.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.hostConnections.clear();
+
+    if (this.clientConn) {
+      try {
+        this.clientConn.close();
+      } catch {
+        // ignore
+      }
+      this.clientConn = null;
+    }
+
+    if (this.peer) {
+      try {
+        this.peer.destroy();
+      } catch {
+        // ignore
+      }
+      this.peer = null;
+    }
+
+    this.role = 'solo';
+    this.roomCode = '';
+    this.isConnecting = false;
+    this.members = [];
+    this.statusText = '';
+    if (notify) {
+      this.callbacks.onLobbyUpdated();
+    }
+  }
+}

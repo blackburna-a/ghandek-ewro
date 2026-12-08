@@ -1,0 +1,445 @@
+import type * as THREE from 'three';
+
+export type GameState =
+  | 'TITLE'
+  | 'MENU'
+  | 'ZOOMING'
+  | 'PLAYING'
+  | 'LEVEL_UP'
+  | 'ROUTE_CHOICE'
+  | 'SHOP'
+  | 'PAUSED'
+  | 'VICTORY'
+  | 'GAME_OVER';
+
+export type DifficultyId = 'festa' | 'rush_hour' | 'xirokk' | 'stipendju_day';
+
+export type ClassId = 'ict' | 'engineering' | 'art' | 'business';
+
+export type WeaponId =
+  | 'brush_off'
+  | 'coin_toss'
+  | 'backpack_swing'
+  | 'kinnie_spray'
+  | 'noise_pulse'
+  | 'tallinja_orbit'
+  | 'phone_decoy';
+
+export type EvolutionId = 'total_ghost_mode' | 'festa_sugar_rush' | 'golden_euro_rain';
+
+export type RelicId =
+  | 'tallinja_card'
+  | 'pastizzi_pouch'
+  | 'kinnie_bottle'
+  | 'cisk_can'
+  | 'ftira'
+  | 'earphones'
+  | 'mcast_id'
+  | 'luzzu_eye'
+  | 'bus_schedule'
+  | 'xemxija';
+
+export type BeggarType =
+  | 'classic'
+  | 'hustler'
+  | 'nanna'
+  | 'blocker'
+  | 'swarmer'
+  | 'boss_stinky'
+  | 'boss_smoker'
+  | 'boss_two_euro'
+  | 'boss_triton'
+  | 'boss_kiosk'
+  | 'boss_terminus';
+
+export type MetaUpgradeId =
+  | 'max_hp'
+  | 'move_speed'
+  | 'stipendju_bonus'
+  | 'starting_euro'
+  | 'rerolls'
+  | 'luck';
+
+export interface DifficultyConfig {
+  id: DifficultyId;
+  name: string;
+  malteseName: string;
+  badge: string;
+  description: string;
+  enemyHpMult: number;
+  enemyDmgMult: number;
+  enemySpeedMult: number;
+  spawnRateMult: number;
+  stipendjuMult: number;
+  color: string;
+}
+
+export interface StudentClassConfig {
+  id: ClassId;
+  name: string;
+  institute: string;
+  subtitle: string;
+  description: string;
+  primaryColor: number;
+  accentColor: number;
+  hpBonus: number;
+  speedBonus: number;
+  critBonus: number;
+  dashCdrBonus: number;
+  startingEuros: number;
+  startingWeapon: WeaponId;
+  startingRelic: RelicId;
+  activeName: string;
+  activeDesc: string;
+  activeCooldown: number;
+}
+
+export interface MetaUpgradeConfig {
+  id: MetaUpgradeId;
+  name: string;
+  subtitle: string;
+  description: string;
+  maxRank: number;
+  baseCost: number;
+  costStep: number;
+  perRankValue: number;
+}
+
+export interface ZoneConfig {
+  index: number;
+  name: string;
+  subtitle: string;
+  waves: number[];
+  bossType: BeggarType;
+  bossName: string;
+  zMin: number;
+  zMax: number;
+}
+
+export interface WeaponLevelSpec {
+  damage: number;
+  cooldown: number;
+  count: number;
+  range: number;
+  knockback: number;
+  pierce: number;
+  areaScale: number;
+}
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  malteseTag: string;
+  icon: string;
+  description: string;
+  maxLevel: number;
+  evolutionId?: EvolutionId;
+  evolutionRelic?: RelicId;
+  levels: WeaponLevelSpec[];
+}
+
+export interface EvolutionDef {
+  id: EvolutionId;
+  name: string;
+  weaponId: WeaponId;
+  relicId: RelicId;
+  icon: string;
+  description: string;
+}
+
+export interface RelicDef {
+  id: RelicId;
+  name: string;
+  malteseTag: string;
+  icon: string;
+  description: string;
+}
+
+export interface BeggarDef {
+  type: BeggarType;
+  name: string;
+  title: string;
+  isBoss: boolean;
+  maxHp: number;
+  speed: number;
+  contactDamage: number;
+  radius: number;
+  xpValue: number;
+  euroChance: number;
+  euroAmount: number;
+  scoreValue: number;
+  attireDesc: string;
+  codexLore: string;
+  phrases: string[];
+  defeatPhrases: string[];
+  accentColor: number;
+}
+
+export type UpgradeCardKind = 'weapon' | 'relic' | 'evolution' | 'stat';
+
+export interface UpgradeOption {
+  id: string;
+  kind: UpgradeCardKind;
+  weaponId?: WeaponId;
+  relicId?: RelicId;
+  evolutionId?: EvolutionId;
+  statKey?: 'heal_max' | 'euro_stash' | 'speed_up' | 'damage_up';
+  title: string;
+  subtitle: string;
+  description: string;
+  statPreview?: string;
+  icon: string;
+  rarity: 'common' | 'rare' | 'evolution';
+  nextLevel?: number;
+}
+
+export interface RouteOption {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  modifierLabel: string;
+  icon: string;
+  applyEffect: (run: RunSnapshotMutator) => void;
+}
+
+export interface RunSnapshotMutator {
+  healPercent: (pct: number) => void;
+  addEuros: (amount: number) => void;
+  addTempDamageBonus: (amount: number) => void;
+  addTempSpeedBonus: (amount: number) => void;
+  addNextZoneSpawnMult: (mult: number) => void;
+  grantRandomRelic: () => string | null;
+}
+
+export interface ShopItem {
+  id: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  statPreview?: string;
+  icon: string;
+  cost: number;
+  sold: boolean;
+  kind: 'heal' | 'max_hp' | 'speed' | 'damage' | 'relic' | 'reroll';
+  relicId?: RelicId;
+}
+
+export interface RunRecord {
+  dateIso: string;
+  seed: string;
+  difficulty: DifficultyId;
+  classId: ClassId;
+  victory: boolean;
+  endlessWave: number;
+  kills: number;
+  score: number;
+  stipendjuEarned: number;
+  durationSec: number;
+}
+
+export interface SaveData {
+  stipendju: number;
+  metaUpgrades: Record<MetaUpgradeId, number>;
+  discoveredBeggars: BeggarType[];
+  discoveredWeapons: WeaponId[];
+  discoveredRelics: RelicId[];
+  discoveredEvolutions: EvolutionId[];
+  runHistory: RunRecord[];
+  bestScore: number;
+  totalRuns: number;
+  totalVictories: number;
+  muted: boolean;
+  autoFire: boolean;
+  autoAim: boolean;
+}
+
+export interface CircleCollider {
+  kind: 'circle';
+  x: number;
+  z: number;
+  radius: number;
+  label?: string;
+}
+
+export interface BoxCollider {
+  kind: 'box';
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  label?: string;
+}
+
+export type ArenaObstacle = CircleCollider | BoxCollider;
+
+export interface CharacterVisualHandle {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  leftArm: THREE.Object3D;
+  rightArm: THREE.Object3D;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
+  aimIndicator?: THREE.Object3D;
+  bossRing?: THREE.Object3D;
+  flashMaterials: THREE.MeshStandardMaterial[];
+  baseEmissives: number[];
+}
+
+export interface BeggarEntity {
+  id: number;
+  type: BeggarType;
+  def: BeggarDef;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  knockVx: number;
+  knockVz: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  radius: number;
+  hitFlashTimer: number;
+  attackCooldown: number;
+  specialTimer: number;
+  confuseTimer: number;
+  slowTimer: number;
+  speechTimer: number;
+  walkPhase: number;
+  visual: CharacterVisualHandle;
+  lureTarget: { x: number; z: number } | null;
+}
+
+export interface PlayerStats {
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damageMult: number;
+  cooldownMult: number;
+  critChance: number;
+  pickupRadius: number;
+  luck: number;
+  armor: number;
+  dashCooldown: number;
+}
+
+export type NetRole = 'solo' | 'host' | 'client';
+
+export interface LobbyMember {
+  id: string;
+  name: string;
+  classId: ClassId;
+  isHost: boolean;
+}
+
+export interface ClientInputPacket {
+  mx: number;
+  mz: number;
+  aimX: number;
+  aimZ: number;
+  firing: boolean;
+  dash: boolean;
+  skill: boolean;
+}
+
+export type NetEvent =
+  | { kind: 'speech'; x: number; y: number; z: number; text: string; isStudent: boolean; duration: number }
+  | { kind: 'floatText'; x: number; y: number; z: number; text: string; variant: 'dmg' | 'crit' | 'heal' | 'euro' }
+  | { kind: 'burst'; x: number; y: number; z: number; color: number; count: number; speed: number }
+  | { kind: 'ring'; x: number; z: number; color: number; startScale: number; endScale: number; duration: number }
+  | { kind: 'announcement'; title: string; subtitle: string }
+  | { kind: 'sfx'; sound: 'hit' | 'playerHit' | 'pickupXp' | 'pickupEuro' | 'heal' | 'levelUp' | 'bossHorn' | 'bus' | 'dash' | 'skill' };
+
+export interface SnapshotPlayer {
+  id: string;
+  name: string;
+  classId: ClassId;
+  x: number;
+  z: number;
+  facing: number;
+  moving: boolean;
+  hp: number;
+  maxHp: number;
+  downed: boolean;
+  reviveProgress: number;
+  flash: boolean;
+  dashCd: number;
+  skillCd: number;
+}
+
+export interface SnapshotBeggar {
+  id: number;
+  type: BeggarType;
+  x: number;
+  z: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  flash: boolean;
+}
+
+export interface SnapshotProjectile {
+  id: number;
+  kind: 'brush_wave' | 'coin' | 'kinnie_orb' | 'phone_beam' | 'guilt_orb' | 'cane_wave' | 'smoke_puff' | 'two_euro_coin';
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  color: number;
+  scale: number;
+}
+
+export interface SnapshotPickup {
+  id: number;
+  kind: 'xp' | 'euro' | 'pastizzi';
+  x: number;
+  z: number;
+}
+
+export interface SnapshotHazard {
+  id: number;
+  kind: 'stink' | 'smoke';
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface WorldSnapshot {
+  elapsedSec: number;
+  zoneIndex: number;
+  waveNumber: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  euros: number;
+  kills: number;
+  score: number;
+  endlessMode: boolean;
+  endlessWave: number;
+  nextBossSec: number;
+  busTriggered: boolean;
+  busReady: boolean;
+  busDeparting: boolean;
+  players: SnapshotPlayer[];
+  beggars: SnapshotBeggar[];
+  projectiles: SnapshotProjectile[];
+  pickups: SnapshotPickup[];
+  hazards: SnapshotHazard[];
+  events: NetEvent[];
+}
+
+export type NetMessage =
+  | { type: 'hello'; name: string; classId: ClassId }
+  | { type: 'update_profile'; name: string; classId: ClassId }
+  | { type: 'lobby_state'; roomCode: string; difficulty: DifficultyId; seed: string; members: LobbyMember[] }
+  | { type: 'start_game'; seed: string; difficulty: DifficultyId; members: LobbyMember[] }
+  | { type: 'client_input'; input: ClientInputPacket }
+  | { type: 'world_snapshot'; snapshot: WorldSnapshot }
+  | { type: 'level_up_offer'; level: number; choices: UpgradeOption[] }
+  | { type: 'level_up_pick'; optionIndex: number }
+  | { type: 'resume_play' }
+  | { type: 'route_offer'; choices: RouteOption[] }
+  | { type: 'route_selected'; zoneIndex: number }
+  | { type: 'run_ended'; victory: boolean; score: number; kills: number; stipendju: number };

@@ -1,0 +1,1628 @@
+import * as THREE from 'three';
+import type {
+  ArenaObstacle,
+  BeggarEntity,
+  BeggarType,
+  CharacterVisualHandle,
+  ClassId,
+  ClientInputPacket,
+  LobbyMember,
+  NetEvent,
+  SnapshotPlayer,
+  UpgradeOption,
+  WeaponId,
+} from '../types';
+import { BEGGARS, SHARED_BUS_PHRASES } from '../data/beggars';
+import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES } from '../data/config';
+import { WEAPONS } from '../data/upgrades';
+import { createBeggarMesh, createStudentMesh } from '../scene/CharacterMeshes';
+import { EffectsManager } from '../scene/EffectsManager';
+import { SoundEngine } from '../audio/sound';
+import { RunState } from './RunState';
+
+export interface CombatCallbacks {
+  onLevelUp: () => void;
+  onPlayerDied: () => void;
+  onBossDefeated: (type: BeggarType) => void;
+  onBeggarEncountered: (type: BeggarType) => void;
+  onCameraShake: (amount: number) => void;
+}
+
+export interface CoopPeerState {
+  id: string;
+  name: string;
+  classId: ClassId;
+  x: number;
+  z: number;
+  facingAngle: number;
+  moving: boolean;
+  walkPhase: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damageMult: number;
+  cooldownMult: number;
+  downed: boolean;
+  reviveProgress: number;
+  hitInvuln: number;
+  dashCooldownTimer: number;
+  dashTimeLeft: number;
+  dashDirX: number;
+  dashDirZ: number;
+  activeSkillCooldown: number;
+  hazardDmgAccum: number;
+  weapons: Map<WeaponId, number>;
+  weaponTimers: Map<WeaponId, number>;
+  input: ClientInputPacket;
+  visual: CharacterVisualHandle;
+  reviveRing: THREE.Mesh;
+}
+
+const STUDENT_DASH_QUIPS = [
+  'Skużani, tard għall-MCAST!',
+  'M’għandix change!',
+  'Bil-Tallinja card biss!',
+  'Qed nitlef it-82!',
+];
+
+export class CombatSystem {
+  readonly actorGroup = new THREE.Group();
+  readonly beggars: BeggarEntity[] = [];
+  readonly coopPeers = new Map<string, CoopPeerState>();
+  readonly netEvents: NetEvent[] = [];
+  recordNetEvents = false;
+
+  playerVisual!: CharacterVisualHandle;
+  playerX = 0;
+  playerZ = -8.5;
+  playerFacingAngle = 0;
+  playerDowned = false;
+  playerReviveProgress = 0;
+  hostName = 'Host';
+
+  private hostMoving = false;
+  private hostReviveRing!: THREE.Mesh;
+  private playerWalkPhase = 0;
+  private playerHitInvuln = 0;
+  private dashTimeLeft = 0;
+  private dashDirX = 0;
+  private dashDirZ = 1;
+  private regenAccum = 0;
+  private hazardDmgAccum = 0;
+  private ambientBossParticleTimer = 0;
+
+  private weaponTimers = new Map<WeaponId, number>();
+  private orbitCards: THREE.Mesh[] = [];
+  private orbitAngle = 0;
+  private orbitHitTimers = new Map<number, number>();
+  private nextBeggarId = 1;
+
+  private readonly effects: EffectsManager;
+  private readonly sound: SoundEngine;
+  private readonly callbacks: CombatCallbacks;
+
+  constructor(effects: EffectsManager, sound: SoundEngine, callbacks: CombatCallbacks) {
+    this.effects = effects;
+    this.sound = sound;
+    this.callbacks = callbacks;
+  }
+
+  initRun(run: RunState, coopMembers: LobbyMember[] = [], hostId = 'host'): void {
+    this.clearEntities();
+    this.netEvents.length = 0;
+
+    const hostMember = coopMembers.find((m) => m.id === hostId || m.isHost);
+    this.hostName = hostMember?.name ?? 'You';
+
+    this.playerVisual = createStudentMesh(run.classId);
+    this.playerX = coopMembers.length > 1 ? -1.8 : 0;
+    this.playerZ = -12.5;
+    this.playerVisual.root.position.set(this.playerX, 0, this.playerZ);
+    this.actorGroup.add(this.playerVisual.root);
+
+    this.hostReviveRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.25, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    this.hostReviveRing.rotation.x = -Math.PI / 2;
+    this.hostReviveRing.position.y = 0.05;
+    this.hostReviveRing.visible = false;
+    this.playerVisual.root.add(this.hostReviveRing);
+
+    this.playerDowned = false;
+    this.playerReviveProgress = 0;
+    this.playerHitInvuln = 0;
+    this.dashTimeLeft = 0;
+    this.regenAccum = 0;
+    this.hazardDmgAccum = 0;
+    this.weaponTimers.clear();
+    this.orbitHitTimers.clear();
+
+    // Spawn remote co-op students beside Triton Fountain
+    const remoteMembers = coopMembers.filter((m) => m.id !== hostId && !m.isHost);
+    remoteMembers.forEach((m, idx) => {
+      const cls = STUDENT_CLASSES[m.classId];
+      const visual = createStudentMesh(m.classId);
+      const sx = idx === 0 ? 1.8 : idx === 1 ? -3.4 : 3.4;
+      const sz = -12.5 + (idx >= 2 ? 1.4 : 0);
+      visual.root.position.set(sx, 0, sz);
+      this.actorGroup.add(visual.root);
+
+      const reviveRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.9, 1.25, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      );
+      reviveRing.rotation.x = -Math.PI / 2;
+      reviveRing.position.y = 0.05;
+      reviveRing.visible = false;
+      visual.root.add(reviveRing);
+
+      const maxHp = BASE_PLAYER_STATS.maxHp + cls.hpBonus;
+      const weapons = new Map<WeaponId, number>();
+      weapons.set(cls.startingWeapon, 1);
+
+      this.coopPeers.set(m.id, {
+        id: m.id,
+        name: m.name,
+        classId: m.classId,
+        x: sx,
+        z: sz,
+        facingAngle: 0,
+        moving: false,
+        walkPhase: 0,
+        hp: maxHp,
+        maxHp,
+        speed: BASE_PLAYER_STATS.speed + cls.speedBonus,
+        damageMult: 1,
+        cooldownMult: 1,
+        downed: false,
+        reviveProgress: 0,
+        hitInvuln: 0,
+        dashCooldownTimer: 0,
+        dashTimeLeft: 0,
+        dashDirX: 0,
+        dashDirZ: 1,
+        activeSkillCooldown: 0,
+        hazardDmgAccum: 0,
+        weapons,
+        weaponTimers: new Map(),
+        input: { mx: 0, mz: 0, aimX: sx, aimZ: sz + 5, firing: false, dash: false, skill: false },
+        visual,
+        reviveRing,
+      });
+    });
+  }
+
+  clearEntities(): void {
+    for (const b of this.beggars) {
+      this.actorGroup.remove(b.visual.root);
+    }
+    this.beggars.length = 0;
+
+    for (const p of this.coopPeers.values()) {
+      this.actorGroup.remove(p.visual.root);
+    }
+    this.coopPeers.clear();
+
+    for (const c of this.orbitCards) {
+      this.actorGroup.remove(c);
+    }
+    this.orbitCards.length = 0;
+
+    if (this.playerVisual) {
+      this.actorGroup.remove(this.playerVisual.root);
+    }
+  }
+
+  removePeer(peerId: string): void {
+    const peer = this.coopPeers.get(peerId);
+    if (!peer) return;
+    this.actorGroup.remove(peer.visual.root);
+    this.coopPeers.delete(peerId);
+    this.checkAllDowned();
+  }
+
+  setPeerInput(peerId: string, input: ClientInputPacket): void {
+    const peer = this.coopPeers.get(peerId);
+    if (!peer) return;
+    peer.input = {
+      ...input,
+      dash: peer.input.dash || input.dash,
+      skill: peer.input.skill || input.skill,
+    };
+  }
+
+  applyPeerUpgrade(peerId: string, opt: UpgradeOption): void {
+    const peer = this.coopPeers.get(peerId);
+    if (!peer) return;
+    if (opt.kind === 'weapon' && opt.weaponId) {
+      const cur = peer.weapons.get(opt.weaponId) ?? 0;
+      peer.weapons.set(opt.weaponId, Math.min(WEAPONS[opt.weaponId].maxLevel, cur + 1));
+    } else if (opt.kind === 'stat') {
+      if (opt.statKey === 'heal_max') {
+        peer.maxHp += 10;
+        peer.hp = Math.min(peer.maxHp, peer.hp + Math.round(peer.maxHp * 0.4));
+      } else if (opt.statKey === 'damage_up') {
+        peer.damageMult += 0.12;
+      } else if (opt.statKey === 'speed_up') {
+        peer.speed *= 1.08;
+      }
+    } else if (opt.kind === 'relic') {
+      peer.damageMult += 0.1;
+      peer.cooldownMult = Math.max(0.65, peer.cooldownMult * 0.92);
+      peer.maxHp += 12;
+      peer.hp = Math.min(peer.maxHp, peer.hp + 12);
+    }
+  }
+
+  buildPeerLevelUpChoices(peerId: string, run: RunState): UpgradeOption[] {
+    const peer = this.coopPeers.get(peerId);
+    if (!peer) return run.buildLevelUpChoices(3);
+    const list: UpgradeOption[] = [];
+    for (const def of Object.values(WEAPONS)) {
+      const lv = peer.weapons.get(def.id) ?? 0;
+      if (lv >= def.maxLevel) continue;
+      if (lv === 0 && peer.weapons.size >= 4) continue;
+      const nextSpec = def.levels[Math.min(lv, def.levels.length - 1)];
+      list.push({
+        id: `wpn_${def.id}`,
+        kind: 'weapon',
+        weaponId: def.id,
+        title: def.name,
+        subtitle: lv === 0 ? `New Weapon • ${def.malteseTag}` : `Lv.${lv} → Lv.${lv + 1}`,
+        description: def.description,
+        statPreview: `DMG ${nextSpec.damage} • Shots ${nextSpec.count}`,
+        icon: def.icon,
+        rarity: lv === 0 ? 'rare' : 'common',
+        nextLevel: lv + 1,
+      });
+    }
+    run.rng.shuffle(list);
+    const chosen = list.slice(0, 3);
+    if (chosen.length < 3) {
+      chosen.push({
+        id: 'stat_heal',
+        kind: 'stat',
+        statKey: 'heal_max',
+        title: 'Fresh Pastizzi Box',
+        subtitle: 'Instant Recovery',
+        description: 'Restore 40% Sabar HP and gain +10 Max Sabar.',
+        statPreview: '+40% Sabar HP • +10 Max Sabar',
+        icon: './icons/pastizz.jpg',
+        rarity: 'common',
+      });
+    }
+    return chosen.slice(0, 3);
+  }
+
+  getSnapshotPlayers(run: RunState, hostId: string): SnapshotPlayer[] {
+    const list: SnapshotPlayer[] = [
+      {
+        id: hostId,
+        name: this.hostName,
+        classId: run.classId,
+        x: this.playerX,
+        z: this.playerZ,
+        facing: this.playerFacingAngle,
+        moving: this.hostMoving,
+        hp: run.stats.hp,
+        maxHp: run.stats.maxHp,
+        downed: this.playerDowned,
+        reviveProgress: this.playerReviveProgress,
+        flash: this.playerHitInvuln > 0 && Math.floor(this.playerHitInvuln * 20) % 2 === 0,
+        dashCd: run.dashCooldownTimer,
+        skillCd: run.activeSkillCooldown,
+      },
+    ];
+    for (const p of this.coopPeers.values()) {
+      list.push({
+        id: p.id,
+        name: p.name,
+        classId: p.classId,
+        x: p.x,
+        z: p.z,
+        facing: p.facingAngle,
+        moving: p.moving,
+        hp: p.hp,
+        maxHp: p.maxHp,
+        downed: p.downed,
+        reviveProgress: p.reviveProgress,
+        flash: p.hitInvuln > 0 && Math.floor(p.hitInvuln * 20) % 2 === 0,
+        dashCd: p.dashCooldownTimer,
+        skillCd: p.activeSkillCooldown,
+      });
+    }
+    return list;
+  }
+
+  private emitNetEvent(ev: NetEvent): void {
+    if (this.recordNetEvents) {
+      this.netEvents.push(ev);
+    }
+  }
+
+  private emitSpeech(x: number, y: number, z: number, text: string, isStudent = false, duration = 2.2): void {
+    this.effects.spawnSpeechBubble(x, y, z, text, isStudent, duration);
+    this.emitNetEvent({ kind: 'speech', x, y, z, text, isStudent, duration });
+  }
+
+  private emitFloatText(x: number, y: number, z: number, text: string, variant: 'dmg' | 'crit' | 'heal' | 'euro'): void {
+    this.effects.spawnFloatingText(x, y, z, text, variant);
+    this.emitNetEvent({ kind: 'floatText', x, y, z, text, variant });
+  }
+
+  private emitBurst(x: number, y: number, z: number, color: number, count = 8, speed = 5): void {
+    this.effects.spawnBurst(x, y, z, color, count, speed);
+    this.emitNetEvent({ kind: 'burst', x, y, z, color, count, speed });
+  }
+
+  private emitRing(x: number, z: number, color: number, startScale: number, endScale: number, duration = 0.34): void {
+    this.effects.spawnRing(x, z, color, startScale, endScale, duration);
+    this.emitNetEvent({ kind: 'ring', x, z, color, startScale, endScale, duration });
+  }
+
+  spawnBeggar(type: BeggarType, x: number, z: number, run: RunState): BeggarEntity {
+    const def = BEGGARS[type];
+    const diff = DIFFICULTIES[run.difficultyId];
+    const coopMult = 1 + this.coopPeers.size * 0.45;
+    const waveScale = 1 + (run.waveNumber - 1) * 0.1 + run.endlessWave * 0.22;
+    const visual = createBeggarMesh(type);
+    visual.root.position.set(x, 0, z);
+    this.actorGroup.add(visual.root);
+
+    const maxHp = Math.round(def.maxHp * diff.enemyHpMult * waveScale * coopMult);
+    const speed = def.speed * diff.enemySpeedMult * (def.isBoss ? 1 : run.rng.range(0.93, 1.08));
+    const damage = Math.round(def.contactDamage * diff.enemyDmgMult * (1 + run.endlessWave * 0.14));
+
+    const entity: BeggarEntity = {
+      id: this.nextBeggarId++,
+      type,
+      def,
+      x,
+      z,
+      vx: 0,
+      vz: 0,
+      knockVx: 0,
+      knockVz: 0,
+      hp: maxHp,
+      maxHp,
+      speed,
+      damage,
+      radius: def.radius,
+      hitFlashTimer: 0,
+      attackCooldown: 0.4,
+      specialTimer: def.isBoss ? 2.4 : run.rng.range(1.5, 3.2),
+      confuseTimer: 0,
+      slowTimer: 0,
+      speechTimer: def.isBoss ? 0.4 : run.rng.range(0.6, 2.8),
+      walkPhase: run.rng.range(0, Math.PI * 2),
+      visual,
+      lureTarget: null,
+    };
+
+    this.beggars.push(entity);
+    if (!run.encounteredBeggars.has(type)) {
+      run.encounteredBeggars.add(type);
+      this.callbacks.onBeggarEncountered(type);
+    }
+
+    if (def.isBoss) {
+      this.sound.playBossHorn();
+      this.emitNetEvent({ kind: 'sfx', sound: 'bossHorn' });
+      this.emitSpeech(x, 2.8, z, def.phrases[0], false, 3.4);
+    }
+    return entity;
+  }
+
+  triggerDash(run: RunState, moveX: number, moveZ: number): boolean {
+    if (this.playerDowned || run.dashCooldownTimer > 0 || this.dashTimeLeft > 0) return false;
+    let dx = moveX;
+    let dz = moveZ;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) {
+      dx = Math.sin(this.playerFacingAngle);
+      dz = Math.cos(this.playerFacingAngle);
+    } else {
+      dx /= len;
+      dz /= len;
+    }
+
+    this.dashDirX = dx;
+    this.dashDirZ = dz;
+    this.dashTimeLeft = 0.22;
+    this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.34);
+    run.dashCooldownTimer = run.stats.dashCooldown;
+    this.sound.playDash();
+    this.emitNetEvent({ kind: 'sfx', sound: 'dash' });
+    this.emitBurst(this.playerX, 0.4, this.playerZ, 0xfff0c2, 8, 4.5);
+
+    if (run.rng.chance(0.35)) {
+      const quip = run.rng.pick(STUDENT_DASH_QUIPS);
+      this.emitSpeech(this.playerX, 2.3, this.playerZ, quip, true, 1.5);
+    }
+    return true;
+  }
+
+  triggerActiveSkill(run: RunState): boolean {
+    if (this.playerDowned || run.activeSkillCooldown > 0) return false;
+    const cls = STUDENT_CLASSES[run.classId];
+    run.activeSkillCooldown = cls.activeCooldown * run.stats.cooldownMult;
+    this.sound.playActiveSkill();
+    this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
+    this.executeClassSkill(run.classId, this.playerX, this.playerZ, this.playerFacingAngle, run.stats.damageMult, run, true);
+    return true;
+  }
+
+  private executeClassSkill(
+    classId: ClassId,
+    sx: number,
+    sz: number,
+    facing: number,
+    dmgMult: number,
+    run: RunState,
+    isHost: boolean,
+    peer?: CoopPeerState
+  ): void {
+    if (classId === 'ict') {
+      this.effects.spawnDecoy(sx, sz, 5.2, false);
+      this.emitSpeech(sx, 2.3, sz, '"Iva ma, qiegħed ħdejn il-Funtana!"', true, 2.0);
+      this.emitRing(sx, sz, 0x57d4ff, 0.8, 7.5, 0.4);
+    } else if (classId === 'engineering') {
+      this.emitRing(sx, sz, 0xff9f2e, 0.8, 8.2, 0.4);
+      this.emitBurst(sx, 1.0, sz, 0xffa630, 18, 9.0);
+      if (isHost) this.callbacks.onCameraShake(0.35);
+      for (const b of this.beggars) {
+        const dx = b.x - sx;
+        const dz = b.z - sz;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < 8.4) {
+          this.damageBeggar(b, 36 * dmgMult, (dx / d) * 14, (dz / d) * 14, run, false);
+          b.slowTimer = Math.max(b.slowTimer, 3.0);
+        }
+      }
+    } else if (classId === 'art') {
+      if (isHost) {
+        this.dashDirX = Math.sin(facing);
+        this.dashDirZ = Math.cos(facing);
+        this.dashTimeLeft = 0.34;
+        this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.65);
+      } else if (peer) {
+        peer.dashDirX = Math.sin(facing);
+        peer.dashDirZ = Math.cos(facing);
+        peer.dashTimeLeft = 0.34;
+        peer.hitInvuln = Math.max(peer.hitInvuln, 0.65);
+      }
+      this.emitRing(sx, sz, 0xff70a6, 0.8, 6.5, 0.35);
+      this.emitBurst(sx, 0.8, sz, 0xff70a6, 16, 7.5);
+      for (const b of this.beggars) {
+        if (Math.hypot(b.x - sx, b.z - sz) < 6.8) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.5);
+          this.damageBeggar(b, 28 * dmgMult, 0, 0, run, true);
+        }
+      }
+    } else {
+      this.effects.spawnDecoy(sx, sz, 4.5, true);
+      this.emitRing(sx, sz, 0xf4c842, 0.8, 7.8, 0.4);
+      this.emitBurst(sx, 1.0, sz, 0xf4c842, 16, 8.0);
+      for (const b of this.beggars) {
+        if (Math.hypot(b.x - sx, b.z - sz) < 8.0) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.2);
+          this.damageBeggar(b, 26 * dmgMult, 0, 0, run, false);
+        }
+      }
+    }
+  }
+
+  getActiveBoss(): BeggarEntity | null {
+    return this.beggars.find((b) => b.def.isBoss) ?? null;
+  }
+
+  update(
+    dt: number,
+    run: RunState,
+    input: { moveX: number; moveZ: number; aimX: number; aimZ: number; firing: boolean; autoFire: boolean; autoAim: boolean },
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    if (run.activeSkillCooldown > 0) run.activeSkillCooldown = Math.max(0, run.activeSkillCooldown - dt);
+    if (run.dashCooldownTimer > 0) run.dashCooldownTimer = Math.max(0, run.dashCooldownTimer - dt);
+    if (this.playerHitInvuln > 0) this.playerHitInvuln = Math.max(0, this.playerHitInvuln - dt);
+
+    if (!this.playerDowned && run.hasRelic('pastizzi_pouch') && run.stats.hp < run.stats.maxHp) {
+      this.regenAccum += dt * 1.25;
+      if (this.regenAccum >= 1) {
+        const healAmt = Math.floor(this.regenAccum);
+        this.regenAccum -= healAmt;
+        run.heal(healAmt);
+      }
+    }
+
+    // Host movement & hazard check
+    let hazardSlow = 1.0;
+    if (!this.playerDowned) {
+      for (const h of this.effects.hazardZones) {
+        if (Math.hypot(this.playerX - h.x, this.playerZ - h.z) <= h.radius) {
+          hazardSlow = Math.min(hazardSlow, h.slowFactor);
+          this.hazardDmgAccum += dt * h.dps;
+        }
+      }
+      if (this.hazardDmgAccum >= 4) {
+        const dmg = Math.floor(this.hazardDmgAccum);
+        this.hazardDmgAccum -= dmg;
+        this.damagePlayer(dmg, run, true);
+      }
+    }
+
+    let vx = 0;
+    let vz = 0;
+    if (!this.playerDowned) {
+      if (this.dashTimeLeft > 0) {
+        this.dashTimeLeft -= dt;
+        const dashSpeed = run.stats.speed * 2.75;
+        vx = this.dashDirX * dashSpeed;
+        vz = this.dashDirZ * dashSpeed;
+      } else {
+        const mLen = Math.hypot(input.moveX, input.moveZ);
+        if (mLen > 0.01) {
+          vx = (input.moveX / mLen) * run.stats.speed * hazardSlow;
+          vz = (input.moveZ / mLen) * run.stats.speed * hazardSlow;
+        }
+      }
+    }
+
+    const nextPos = this.resolveCollisions(
+      this.playerX + vx * dt,
+      this.playerZ + vz * dt,
+      0.56,
+      bounds,
+      obstacles
+    );
+    this.playerX = nextPos.x;
+    this.playerZ = nextPos.z;
+
+    let targetAngle = Math.atan2(input.aimX - this.playerX, input.aimZ - this.playerZ);
+    if (input.autoAim && this.beggars.length > 0) {
+      const nearest = this.findNearestBeggar(this.playerX, this.playerZ);
+      if (nearest) {
+        targetAngle = Math.atan2(nearest.x - this.playerX, nearest.z - this.playerZ);
+      }
+    }
+    this.playerFacingAngle = targetAngle;
+
+    this.hostMoving = !this.playerDowned && Math.hypot(vx, vz) > 0.25;
+    if (this.hostMoving) {
+      this.playerWalkPhase += dt * (this.dashTimeLeft > 0 ? 22 : 12);
+    } else {
+      this.playerWalkPhase = 0;
+    }
+    this.animateCharacter(
+      this.playerVisual,
+      this.playerWalkPhase,
+      this.playerFacingAngle,
+      this.playerHitInvuln > 0 && Math.floor(this.playerHitInvuln * 20) % 2 === 0,
+      this.playerDowned
+    );
+    this.playerVisual.root.position.set(this.playerX, 0, this.playerZ);
+    if (this.playerVisual.aimIndicator) {
+      this.playerVisual.aimIndicator.visible = !this.playerDowned;
+      this.playerVisual.aimIndicator.rotation.y = this.playerFacingAngle;
+    }
+    this.hostReviveRing.visible = this.playerDowned;
+
+    if (!this.playerDowned && (input.autoFire || input.firing)) {
+      this.updateWeapons(dt, run);
+    }
+
+    // Update Co-op remote students
+    this.updateCoopPeers(dt, run, bounds, obstacles);
+    this.updateRevives(dt, run);
+
+    this.updateTallinjaOrbit(dt, run);
+    this.updateProjectiles(dt, run, bounds, obstacles);
+    this.updateBeggars(dt, run, bounds, obstacles);
+    this.updatePickups(dt, run);
+  }
+
+  private updateCoopPeers(
+    dt: number,
+    run: RunState,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    for (const p of this.coopPeers.values()) {
+      if (p.dashCooldownTimer > 0) p.dashCooldownTimer = Math.max(0, p.dashCooldownTimer - dt);
+      if (p.activeSkillCooldown > 0) p.activeSkillCooldown = Math.max(0, p.activeSkillCooldown - dt);
+      if (p.hitInvuln > 0) p.hitInvuln = Math.max(0, p.hitInvuln - dt);
+
+      if (!p.downed) {
+        if (p.input.dash && p.dashCooldownTimer <= 0 && p.dashTimeLeft <= 0) {
+          let dx = p.input.mx;
+          let dz = p.input.mz;
+          const len = Math.hypot(dx, dz);
+          if (len < 0.05) {
+            dx = Math.sin(p.facingAngle);
+            dz = Math.cos(p.facingAngle);
+          } else {
+            dx /= len;
+            dz /= len;
+          }
+          p.dashDirX = dx;
+          p.dashDirZ = dz;
+          p.dashTimeLeft = 0.22;
+          p.hitInvuln = Math.max(p.hitInvuln, 0.34);
+          p.dashCooldownTimer = run.stats.dashCooldown;
+          this.emitBurst(p.x, 0.4, p.z, 0xfff0c2, 8, 4.5);
+        }
+        p.input.dash = false;
+
+        if (p.input.skill && p.activeSkillCooldown <= 0) {
+          const cls = STUDENT_CLASSES[p.classId];
+          p.activeSkillCooldown = cls.activeCooldown * p.cooldownMult;
+          this.executeClassSkill(p.classId, p.x, p.z, p.facingAngle, p.damageMult, run, false, p);
+        }
+        p.input.skill = false;
+
+        let pHazardSlow = 1.0;
+        for (const h of this.effects.hazardZones) {
+          if (Math.hypot(p.x - h.x, p.z - h.z) <= h.radius) {
+            pHazardSlow = Math.min(pHazardSlow, h.slowFactor);
+            p.hazardDmgAccum += dt * h.dps;
+          }
+        }
+        if (p.hazardDmgAccum >= 4) {
+          const dmg = Math.floor(p.hazardDmgAccum);
+          p.hazardDmgAccum -= dmg;
+          this.damagePeer(p, dmg, true);
+        }
+
+        let vx = 0;
+        let vz = 0;
+        if (p.dashTimeLeft > 0) {
+          p.dashTimeLeft -= dt;
+          vx = p.dashDirX * p.speed * 2.75;
+          vz = p.dashDirZ * p.speed * 2.75;
+        } else {
+          const mLen = Math.hypot(p.input.mx, p.input.mz);
+          if (mLen > 0.01) {
+            vx = (p.input.mx / mLen) * p.speed * pHazardSlow;
+            vz = (p.input.mz / mLen) * p.speed * pHazardSlow;
+          }
+        }
+
+        const resolved = this.resolveCollisions(p.x + vx * dt, p.z + vz * dt, 0.56, bounds, obstacles);
+        p.x = resolved.x;
+        p.z = resolved.z;
+        p.moving = Math.hypot(vx, vz) > 0.25;
+        if (p.moving) p.walkPhase += dt * (p.dashTimeLeft > 0 ? 22 : 12);
+        else p.walkPhase = 0;
+
+        const nearest = this.findNearestBeggar(p.x, p.z);
+        p.facingAngle = nearest
+          ? Math.atan2(nearest.x - p.x, nearest.z - p.z)
+          : Math.atan2(p.input.aimX - p.x, p.input.aimZ - p.z);
+
+        // Fire peer's weapons
+        if (p.input.firing) {
+          this.fireWeaponSet(dt, p.weapons, p.weaponTimers, p.x, p.z, p.facingAngle, p.damageMult, p.cooldownMult, run);
+        }
+      } else {
+        p.input.dash = false;
+        p.input.skill = false;
+        p.moving = false;
+      }
+
+      this.animateCharacter(
+        p.visual,
+        p.walkPhase,
+        p.facingAngle,
+        p.hitInvuln > 0 && Math.floor(p.hitInvuln * 20) % 2 === 0,
+        p.downed
+      );
+      p.visual.root.position.set(p.x, 0, p.z);
+      if (p.visual.aimIndicator) {
+        p.visual.aimIndicator.visible = !p.downed;
+        p.visual.aimIndicator.rotation.y = p.facingAngle;
+      }
+      p.reviveRing.visible = p.downed;
+    }
+  }
+
+  private updateRevives(dt: number, run: RunState): void {
+    if (this.coopPeers.size === 0) return;
+
+    const standing: { x: number; z: number }[] = [];
+    if (!this.playerDowned) standing.push({ x: this.playerX, z: this.playerZ });
+    for (const p of this.coopPeers.values()) {
+      if (!p.downed) standing.push({ x: p.x, z: p.z });
+    }
+
+    if (this.playerDowned) {
+      const helper = standing.some((s) => Math.hypot(s.x - this.playerX, s.z - this.playerZ) <= 2.7);
+      if (helper) {
+        this.playerReviveProgress = Math.min(1, this.playerReviveProgress + dt / 3.0);
+        if (this.playerReviveProgress >= 1) {
+          this.playerDowned = false;
+          this.playerReviveProgress = 0;
+          run.stats.hp = Math.round(run.stats.maxHp * 0.45);
+          this.playerHitInvuln = 1.5;
+          this.emitSpeech(this.playerX, 2.3, this.playerZ, 'Grazzi ħi, it-82 ġejja!', true, 2.0);
+        }
+      } else {
+        this.playerReviveProgress = Math.max(0, this.playerReviveProgress - dt * 0.25);
+      }
+    }
+
+    for (const p of this.coopPeers.values()) {
+      if (!p.downed) continue;
+      const helper = standing.some((s) => Math.hypot(s.x - p.x, s.z - p.z) <= 2.7);
+      if (helper) {
+        p.reviveProgress = Math.min(1, p.reviveProgress + dt / 3.0);
+        if (p.reviveProgress >= 1) {
+          p.downed = false;
+          p.reviveProgress = 0;
+          p.hp = Math.round(p.maxHp * 0.45);
+          p.hitInvuln = 1.5;
+          this.emitSpeech(p.x, 2.3, p.z, 'Grazzi ħi, nimxu!', true, 2.0);
+        }
+      } else {
+        p.reviveProgress = Math.max(0, p.reviveProgress - dt * 0.25);
+      }
+    }
+  }
+
+  private getNearestStandingStudent(x: number, z: number): { kind: 'host' | 'peer'; peer?: CoopPeerState; x: number; z: number } {
+    let bestX = this.playerX;
+    let bestZ = this.playerZ;
+    let bestD2 = this.playerDowned ? Infinity : (x - this.playerX) ** 2 + (z - this.playerZ) ** 2;
+    let bestKind: 'host' | 'peer' = 'host';
+    let bestPeer: CoopPeerState | undefined;
+
+    for (const p of this.coopPeers.values()) {
+      if (p.downed) continue;
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestX = p.x;
+        bestZ = p.z;
+        bestKind = 'peer';
+        bestPeer = p;
+      }
+    }
+    return { kind: bestKind, peer: bestPeer, x: bestX, z: bestZ };
+  }
+
+  private findNearestBeggar(x: number, z: number, excludeIds?: Set<number>): BeggarEntity | null {
+    let best: BeggarEntity | null = null;
+    let bestD2 = Infinity;
+    for (const b of this.beggars) {
+      if (excludeIds?.has(b.id)) continue;
+      const d2 = (b.x - x) ** 2 + (b.z - z) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  private updateWeapons(dt: number, run: RunState): void {
+    this.fireWeaponSet(
+      dt,
+      run.weapons,
+      this.weaponTimers,
+      this.playerX,
+      this.playerZ,
+      this.playerFacingAngle,
+      run.stats.damageMult,
+      run.stats.cooldownMult,
+      run,
+      true
+    );
+  }
+
+  private fireWeaponSet(
+    dt: number,
+    weapons: Map<WeaponId, number>,
+    timers: Map<WeaponId, number>,
+    ox: number,
+    oz: number,
+    facingAngle: number,
+    damageMult: number,
+    cooldownMult: number,
+    run: RunState,
+    allowEvos = false
+  ): void {
+    for (const [wId, lv] of weapons.entries()) {
+      if (wId === 'tallinja_orbit') continue;
+
+      const def = WEAPONS[wId];
+      const spec = def.levels[Math.min(lv - 1, def.levels.length - 1)];
+      const timer = (timers.get(wId) ?? 0) - dt;
+      if (timer > 0) {
+        timers.set(wId, timer);
+        continue;
+      }
+
+      const evoBrush = allowEvos && wId === 'brush_off' && run.hasEvolution('total_ghost_mode');
+      const evoKinnie = allowEvos && wId === 'kinnie_spray' && run.hasEvolution('festa_sugar_rush');
+      const evoCoin = allowEvos && wId === 'coin_toss' && run.hasEvolution('golden_euro_rain');
+
+      const cdScale = evoBrush || evoKinnie || evoCoin ? 0.72 : 1.0;
+      timers.set(wId, spec.cooldown * cooldownMult * cdScale);
+
+      const dmg = spec.damage * damageMult * (evoBrush || evoKinnie || evoCoin ? 1.35 : 1);
+
+      if (wId === 'brush_off') {
+        const count = evoBrush ? 5 : spec.count;
+        const spread = 0.22;
+        this.sound.playBrushOff();
+        for (let i = 0; i < count; i++) {
+          const offset = (i - (count - 1) / 2) * spread;
+          const ang = facingAngle + offset;
+          const speed = 22;
+          this.effects.spawnProjectile({
+            kind: 'brush_wave',
+            x: ox + Math.sin(ang) * 0.8,
+            z: oz + Math.cos(ang) * 0.8,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.72 * spec.areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: evoBrush ? 6 : spec.pierce,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: evoBrush ? 0x9ef7ff : 0x57d4ff,
+            scale: spec.areaScale,
+          });
+        }
+      } else if (wId === 'coin_toss') {
+        const count = evoCoin ? spec.count + 2 : spec.count;
+        this.sound.playCoinToss();
+        for (let i = 0; i < count; i++) {
+          const nearest = this.findNearestBeggar(ox, oz);
+          const baseAng = nearest ? Math.atan2(nearest.x - ox, nearest.z - oz) : facingAngle;
+          const ang = baseAng + (i - (count - 1) / 2) * 0.25;
+          const speed = 24;
+          this.effects.spawnProjectile({
+            kind: 'coin',
+            x: ox,
+            z: oz,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.45 * spec.areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: evoCoin ? 5 : spec.pierce,
+            ricochetLeft: evoCoin ? 5 : spec.pierce,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: evoCoin ? 0xffe45e : 0xf4c842,
+            scale: spec.areaScale,
+          });
+        }
+      } else if (wId === 'backpack_swing') {
+        this.sound.playBackpackSwing();
+        const radius = spec.range * spec.areaScale;
+        this.emitRing(ox, oz, 0xffaa44, 0.7, radius, 0.26);
+        for (const b of this.beggars) {
+          const dx = b.x - ox;
+          const dz = b.z - oz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= radius + b.radius) {
+            const angTo = Math.atan2(dx, dz);
+            const diffAng = Math.abs(Math.atan2(Math.sin(angTo - facingAngle), Math.cos(angTo - facingAngle)));
+            if (spec.count >= 2 || diffAng < 1.75) {
+              this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false);
+            }
+          }
+        }
+      } else if (wId === 'kinnie_spray') {
+        const count = evoKinnie ? spec.count + 3 : spec.count;
+        this.sound.playKinnieSpray();
+        for (let i = 0; i < count; i++) {
+          const ang = facingAngle + (i - (count - 1) / 2) * (evoKinnie ? 0.16 : 0.2);
+          const speed = 17.5;
+          this.effects.spawnProjectile({
+            kind: 'kinnie_orb',
+            x: ox + Math.sin(ang) * 0.7,
+            z: oz + Math.cos(ang) * 0.7,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.48 * spec.areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: evoKinnie ? 3 : spec.pierce,
+            slowAmount: evoKinnie ? 2.5 : 1.5,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: evoKinnie ? 0xff4d94 : 0xf27d24,
+            scale: spec.areaScale,
+          });
+        }
+      } else if (wId === 'noise_pulse') {
+        this.sound.playNoisePulse();
+        const radius = spec.range * spec.areaScale;
+        this.emitRing(ox, oz, 0x8a7dff, 0.8, radius, 0.38);
+        for (const b of this.beggars) {
+          const dx = b.x - ox;
+          const dz = b.z - oz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= radius + b.radius) {
+            this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false);
+          }
+        }
+      } else if (wId === 'phone_decoy') {
+        const count = spec.count;
+        for (let i = 0; i < count; i++) {
+          const target = this.findNearestBeggar(ox, oz);
+          if (!target) break;
+          const ang = Math.atan2(target.x - ox, target.z - oz) + i * 0.12;
+          const speed = 26;
+          this.effects.spawnProjectile({
+            kind: 'phone_beam',
+            x: ox,
+            z: oz,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.45 * spec.areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: spec.pierce,
+            confuseDuration: 1.1,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: 0x3bf09c,
+            scale: spec.areaScale,
+          });
+        }
+      }
+    }
+  }
+
+  private updateTallinjaOrbit(dt: number, run: RunState): void {
+    const lv = run.weapons.get('tallinja_orbit') ?? 0;
+    if (lv <= 0 || this.playerDowned) return;
+
+    const spec = WEAPONS.tallinja_orbit.levels[lv - 1];
+    while (this.orbitCards.length < spec.count) {
+      const card = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.08, 0.65),
+        new THREE.MeshStandardMaterial({
+          color: 0x10b8a8,
+          emissive: 0x064f48,
+          roughness: 0.4,
+        })
+      );
+      this.actorGroup.add(card);
+      this.orbitCards.push(card);
+    }
+
+    this.orbitAngle += dt * (3.6 + lv * 0.35);
+
+    for (const [id, t] of this.orbitHitTimers.entries()) {
+      if (t - dt <= 0) this.orbitHitTimers.delete(id);
+      else this.orbitHitTimers.set(id, t - dt);
+    }
+
+    for (let i = 0; i < this.orbitCards.length; i++) {
+      const ang = this.orbitAngle + (i / this.orbitCards.length) * Math.PI * 2;
+      const cx = this.playerX + Math.cos(ang) * spec.range;
+      const cz = this.playerZ + Math.sin(ang) * spec.range;
+      const card = this.orbitCards[i];
+      card.position.set(cx, 1.0, cz);
+      card.rotation.y = -ang;
+
+      for (const b of this.beggars) {
+        if (this.orbitHitTimers.has(b.id)) continue;
+        const d = Math.hypot(b.x - cx, b.z - cz);
+        if (d <= b.radius + 0.55) {
+          this.orbitHitTimers.set(b.id, spec.cooldown * run.stats.cooldownMult);
+          const kLen = Math.hypot(b.x - this.playerX, b.z - this.playerZ) || 1;
+          this.damageBeggar(
+            b,
+            spec.damage * run.stats.damageMult,
+            ((b.x - this.playerX) / kLen) * spec.knockback,
+            ((b.z - this.playerZ) / kLen) * spec.knockback,
+            run,
+            false
+          );
+        }
+      }
+    }
+  }
+
+  private updateProjectiles(
+    dt: number,
+    run: RunState,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    const projs = this.effects.projectiles;
+    for (let i = projs.length - 1; i >= 0; i--) {
+      const p = projs[i];
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
+      p.mesh.position.set(p.x, 1.0, p.z);
+      if (p.kind === 'coin' || p.kind === 'two_euro_coin') p.mesh.rotation.y += dt * 16;
+      if (p.kind === 'smoke_puff') {
+        const growth = 1 + (1 - p.life / p.maxLife) * 1.1;
+        p.mesh.scale.setScalar(growth);
+      }
+      if (p.kind === 'kinnie_orb' || p.kind === 'guilt_orb') {
+        p.mesh.rotation.x += dt * 7;
+        p.mesh.rotation.y += dt * 8;
+      }
+
+      if (
+        p.life <= 0 ||
+        p.x < bounds.minX - 2 ||
+        p.x > bounds.maxX + 2 ||
+        p.z < bounds.minZ - 2 ||
+        p.z > bounds.maxZ + 2 ||
+        this.pointHitsObstacle(p.x, p.z, obstacles)
+      ) {
+        this.effects.root.remove(p.mesh);
+        projs.splice(i, 1);
+        continue;
+      }
+
+      if (p.fromEnemy) {
+        let hitStudent = false;
+        if (!this.playerDowned && Math.hypot(p.x - this.playerX, p.z - this.playerZ) <= p.radius + 0.52) {
+          this.damagePlayer(p.damage, run);
+          if (p.stealEuros && run.euros > 0) {
+            const stolen = Math.min(run.euros, p.stealEuros);
+            run.euros -= stolen;
+            this.emitFloatText(this.playerX, 2.5, this.playerZ, `-€${stolen}!`, 'euro');
+          }
+          hitStudent = true;
+        } else {
+          for (const cp of this.coopPeers.values()) {
+            if (!cp.downed && Math.hypot(p.x - cp.x, p.z - cp.z) <= p.radius + 0.52) {
+              this.damagePeer(cp, p.damage);
+              hitStudent = true;
+              break;
+            }
+          }
+        }
+        if (hitStudent) {
+          this.effects.root.remove(p.mesh);
+          projs.splice(i, 1);
+        }
+        continue;
+      }
+
+      let removed = false;
+      for (let j = this.beggars.length - 1; j >= 0; j--) {
+        const b = this.beggars[j];
+        if (p.hitIds.has(b.id)) continue;
+        const d = Math.hypot(p.x - b.x, p.z - b.z);
+        if (d <= p.radius + b.radius) {
+          p.hitIds.add(b.id);
+          const vLen = Math.hypot(p.vx, p.vz) || 1;
+          this.damageBeggar(
+            b,
+            p.damage,
+            (p.vx / vLen) * p.knockback,
+            (p.vz / vLen) * p.knockback,
+            run,
+            false
+          );
+          if (p.slowAmount) b.slowTimer = Math.max(b.slowTimer, p.slowAmount);
+          if (p.confuseDuration) b.confuseTimer = Math.max(b.confuseTimer, p.confuseDuration);
+
+          if (p.ricochetLeft && p.ricochetLeft > 0) {
+            p.ricochetLeft--;
+            const nextTarget = this.findNearestBeggar(p.x, p.z, p.hitIds);
+            if (nextTarget) {
+              const spd = Math.hypot(p.vx, p.vz);
+              const ang = Math.atan2(nextTarget.x - p.x, nextTarget.z - p.z);
+              p.vx = Math.sin(ang) * spd;
+              p.vz = Math.cos(ang) * spd;
+              continue;
+            }
+          }
+
+          p.pierceLeft--;
+          if (p.pierceLeft <= 0) {
+            this.effects.root.remove(p.mesh);
+            projs.splice(i, 1);
+            removed = true;
+            break;
+          }
+        }
+      }
+      if (removed) continue;
+    }
+  }
+
+  private updateBeggars(
+    dt: number,
+    run: RunState,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    const decoy = this.effects.decoys[0] ?? null;
+    this.ambientBossParticleTimer -= dt;
+    const emitAmbient = this.ambientBossParticleTimer <= 0;
+    if (emitAmbient) this.ambientBossParticleTimer = 0.3;
+
+    for (let i = this.beggars.length - 1; i >= 0; i--) {
+      const b = this.beggars[i];
+
+      if (emitAmbient && b.type === 'boss_stinky') {
+        this.emitBurst(b.x, 1.4, b.z, 0x8be336, 3, 1.8);
+      } else if (emitAmbient && b.type === 'boss_smoker') {
+        this.emitBurst(b.x, 2.2, b.z, 0xb8c0c7, 3, 1.6);
+      }
+
+      if (b.hitFlashTimer > 0) b.hitFlashTimer -= dt;
+      if (b.attackCooldown > 0) b.attackCooldown -= dt;
+      if (b.confuseTimer > 0) b.confuseTimer -= dt;
+      if (b.slowTimer > 0) b.slowTimer -= dt;
+
+      const nearestTarget = this.getNearestStandingStudent(b.x, b.z);
+
+      b.speechTimer -= dt;
+      if (b.speechTimer <= 0) {
+        b.speechTimer = b.def.isBoss ? run.rng.range(4.2, 6.2) : run.rng.range(5.0, 9.5);
+        const dist = Math.hypot(b.x - nearestTarget.x, b.z - nearestTarget.z);
+        if (dist < 22) {
+          const phrase = run.rng.chance(0.45)
+            ? run.rng.pick(SHARED_BUS_PHRASES)
+            : run.rng.pick(b.def.phrases);
+          this.emitSpeech(b.x, b.def.isBoss ? 3.2 : 2.25, b.z, phrase, false, 2.2);
+          if (run.rng.chance(0.45)) this.sound.playBeggarMutter();
+        }
+      }
+
+      let targetX = nearestTarget.x;
+      let targetZ = nearestTarget.z;
+      if (decoy && !b.def.isBoss && Math.hypot(decoy.x - b.x, decoy.z - b.z) < 12) {
+        targetX = decoy.x;
+        targetZ = decoy.z;
+      }
+
+      const dx = targetX - b.x;
+      const dz = targetZ - b.z;
+      const dist = Math.hypot(dx, dz) || 0.001;
+
+      const speedMult = (b.slowTimer > 0 ? 0.5 : 1.0) * (b.confuseTimer > 0 ? 0.45 : 1.0);
+      let moveSpd = b.speed * speedMult;
+
+      let dirX = dx / dist;
+      let dirZ = dz / dist;
+
+      if (b.confuseTimer > 0) {
+        dirX = -dirX;
+        dirZ = -dirZ;
+      } else if (b.type === 'hustler' && dist < 8) {
+        const strafe = Math.sin(run.elapsedSec * 4 + b.id) * 0.65;
+        dirX += -dirZ * strafe;
+        dirZ += (dx / dist) * strafe;
+      } else if (b.type === 'nanna' && dist < 8.5) {
+        moveSpd *= dist < 6.0 ? -0.45 : 0.2;
+      }
+
+      b.specialTimer -= dt;
+      if (b.specialTimer <= 0 && b.confuseTimer <= 0) {
+        if (b.type === 'nanna' && dist < 16) {
+          b.specialTimer = 2.6;
+          this.effects.spawnProjectile({
+            kind: 'guilt_orb',
+            x: b.x,
+            z: b.z,
+            vx: (dx / dist) * 9.5,
+            vz: (dz / dist) * 9.5,
+            radius: 0.42,
+            damage: b.damage,
+            knockback: 0,
+            pierceLeft: 1,
+            life: 2.0,
+            fromEnemy: true,
+            color: 0xd9468f,
+          });
+        } else if (b.type === 'blocker' && dist < 5.2) {
+          b.specialTimer = 3.2;
+          this.emitRing(b.x, b.z, 0xc97b3e, 0.6, 4.4, 0.35);
+          if (dist < 4.4) {
+            if (nearestTarget.kind === 'host') this.damagePlayer(Math.round(b.damage * 0.85), run);
+            else if (nearestTarget.peer) this.damagePeer(nearestTarget.peer, Math.round(b.damage * 0.85));
+          }
+        } else if (b.def.isBoss) {
+          if (b.type === 'boss_stinky') {
+            b.specialTimer = 2.8;
+            this.effects.spawnHazardZone('stink', b.x, b.z, 3.6, 8, 7.0);
+            this.emitRing(b.x, b.z, 0x7cd926, 0.8, 4.5, 0.4);
+            if (dist < 4.5) {
+              if (nearestTarget.kind === 'host') this.damagePlayer(Math.round(b.damage * 0.7), run);
+              else if (nearestTarget.peer) this.damagePeer(nearestTarget.peer, Math.round(b.damage * 0.7));
+            }
+          } else if (b.type === 'boss_smoker') {
+            b.specialTimer = 2.4;
+            const aimAng = Math.atan2(dx, dz);
+            for (let k = -2; k <= 2; k++) {
+              const ang = aimAng + k * 0.22;
+              this.effects.spawnProjectile({
+                kind: 'smoke_puff',
+                x: b.x + Math.sin(ang) * 0.8,
+                z: b.z + Math.cos(ang) * 0.8,
+                vx: Math.sin(ang) * 8.4,
+                vz: Math.cos(ang) * 8.4,
+                radius: 0.62,
+                damage: Math.round(b.damage * 0.65),
+                knockback: 0,
+                pierceLeft: 1,
+                life: 1.8,
+                fromEnemy: true,
+                color: 0x9aa3ab,
+                scale: 1.1,
+              });
+            }
+            this.effects.spawnHazardZone('smoke', b.x, b.z, 3.2, 6.5, 5.5);
+          } else if (b.type === 'boss_two_euro') {
+            b.specialTimer = 2.2;
+            const spokes = 8;
+            for (let s = 0; s < spokes; s++) {
+              const ang = (s / spokes) * Math.PI * 2 + run.elapsedSec;
+              this.effects.spawnProjectile({
+                kind: 'two_euro_coin',
+                x: b.x,
+                z: b.z,
+                vx: Math.sin(ang) * 10.8,
+                vz: Math.cos(ang) * 10.8,
+                radius: 0.52,
+                damage: Math.round(b.damage * 0.82),
+                knockback: 0,
+                pierceLeft: 1,
+                life: 2.2,
+                fromEnemy: true,
+                stealEuros: 2,
+                color: 0xf7c93d,
+              });
+            }
+            b.knockVx += (dx / dist) * 8.5;
+            b.knockVz += (dz / dist) * 8.5;
+          } else {
+            b.specialTimer = b.type === 'boss_terminus' ? 2.1 : 2.6;
+            const spokes = b.type === 'boss_terminus' ? 10 : 7;
+            for (let s = 0; s < spokes; s++) {
+              const ang = (s / spokes) * Math.PI * 2 + run.elapsedSec;
+              this.effects.spawnProjectile({
+                kind: 'guilt_orb',
+                x: b.x,
+                z: b.z,
+                vx: Math.sin(ang) * 9.8,
+                vz: Math.cos(ang) * 9.8,
+                radius: 0.48,
+                damage: Math.round(b.damage * 0.78),
+                knockback: 0,
+                pierceLeft: 1,
+                life: 2.1,
+                fromEnemy: true,
+                color: 0xff5e42,
+              });
+            }
+            b.knockVx += (dx / dist) * 9.5;
+            b.knockVz += (dz / dist) * 9.5;
+          }
+        } else {
+          b.specialTimer = 3.0;
+        }
+      }
+
+      let sepX = 0;
+      let sepZ = 0;
+      for (let j = 0; j < this.beggars.length; j++) {
+        if (i === j) continue;
+        const other = this.beggars[j];
+        const sx = b.x - other.x;
+        const sz = b.z - other.z;
+        const sd = Math.hypot(sx, sz);
+        const minSep = b.radius + other.radius + 0.12;
+        if (sd > 0.001 && sd < minSep) {
+          const push = (minSep - sd) / minSep;
+          sepX += (sx / sd) * push * 5.0;
+          sepZ += (sz / sd) * push * 5.0;
+        }
+      }
+
+      const totalVx = dirX * moveSpd + b.knockVx + sepX;
+      const totalVz = dirZ * moveSpd + b.knockVz + sepZ;
+      b.knockVx *= Math.pow(0.02, dt);
+      b.knockVz *= Math.pow(0.02, dt);
+
+      const resolved = this.resolveCollisions(
+        b.x + totalVx * dt,
+        b.z + totalVz * dt,
+        b.radius,
+        bounds,
+        obstacles
+      );
+      b.x = resolved.x;
+      b.z = resolved.z;
+
+      b.walkPhase += dt * (moveSpd * 2.2);
+      const faceAng = Math.atan2(dx, dz);
+      this.animateCharacter(b.visual, b.walkPhase, faceAng, b.hitFlashTimer > 0, false);
+      b.visual.root.position.set(b.x, 0, b.z);
+      if (b.visual.bossRing) {
+        b.visual.bossRing.rotation.z += dt * 1.6;
+      }
+
+      if (b.attackCooldown <= 0 && b.confuseTimer <= 0) {
+        if (!this.playerDowned && Math.hypot(b.x - this.playerX, b.z - this.playerZ) < b.radius + 0.56) {
+          b.attackCooldown = 0.72;
+          this.damagePlayer(b.damage, run);
+          if (b.type === 'boss_two_euro' && run.euros > 0) {
+            const stolen = Math.min(run.euros, 2);
+            run.euros -= stolen;
+            this.emitFloatText(this.playerX, 2.5, this.playerZ, `-€${stolen}!`, 'euro');
+          }
+        } else {
+          for (const cp of this.coopPeers.values()) {
+            if (!cp.downed && Math.hypot(b.x - cp.x, b.z - cp.z) < b.radius + 0.56) {
+              b.attackCooldown = 0.72;
+              this.damagePeer(cp, b.damage);
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private damageBeggar(
+    b: BeggarEntity,
+    rawDmg: number,
+    kx: number,
+    kz: number,
+    run: RunState,
+    forceCrit: boolean
+  ): void {
+    const isCrit = forceCrit || run.rng.chance(run.stats.critChance);
+    const dmg = Math.max(1, Math.round(rawDmg * (isCrit ? 1.75 : 1)));
+    b.hp -= dmg;
+    b.hitFlashTimer = 0.1;
+
+    const kbResist = b.def.isBoss ? 0.2 : b.type === 'blocker' ? 0.45 : 1.0;
+    b.knockVx += kx * kbResist;
+    b.knockVz += kz * kbResist;
+
+    this.sound.playHitEnemy();
+    this.emitFloatText(
+      b.x,
+      b.def.isBoss ? 2.9 : 2.1,
+      b.z,
+      isCrit ? `${dmg}!` : `${dmg}`,
+      isCrit ? 'crit' : 'dmg'
+    );
+
+    if (b.hp <= 0) {
+      this.handleBeggarDefeated(b, run);
+    }
+  }
+
+  private handleBeggarDefeated(b: BeggarEntity, run: RunState): void {
+    const idx = this.beggars.indexOf(b);
+    if (idx !== -1) {
+      this.beggars.splice(idx, 1);
+    }
+    this.actorGroup.remove(b.visual.root);
+
+    run.kills += 1;
+    run.score += b.def.scoreValue;
+    this.emitBurst(b.x, 1.0, b.z, b.def.accentColor, b.def.isBoss ? 22 : 9, 6.5);
+
+    if (b.def.isBoss || run.rng.chance(0.24)) {
+      const quip = run.rng.pick(b.def.defeatPhrases);
+      this.emitSpeech(b.x, 2.0, b.z, quip, false, 1.6);
+    }
+
+    this.effects.spawnPickup('xp', b.x, b.z, b.def.xpValue);
+    if (run.rng.chance(b.def.euroChance + run.stats.luck * 0.35)) {
+      this.effects.spawnPickup('euro', b.x + run.rng.range(-0.6, 0.6), b.z + run.rng.range(-0.6, 0.6), b.def.euroAmount);
+    }
+    if (b.def.isBoss || run.rng.chance(0.045 + run.stats.luck * 0.08)) {
+      this.effects.spawnPickup('pastizzi', b.x + 0.4, b.z - 0.4, 24);
+    }
+
+    if (b.def.isBoss) {
+      this.callbacks.onCameraShake(0.5);
+      this.callbacks.onBossDefeated(b.type);
+    }
+  }
+
+  private damagePlayer(rawDmg: number, run: RunState, ignoreInvuln = false): void {
+    if (this.playerDowned) return;
+    if (!ignoreInvuln && this.playerHitInvuln > 0) return;
+    const finalDmg = Math.max(ignoreInvuln ? 1 : 2, Math.round(rawDmg - (ignoreInvuln ? 0 : run.stats.armor)));
+    run.stats.hp = Math.max(0, run.stats.hp - finalDmg);
+    if (!ignoreInvuln) this.playerHitInvuln = 0.55;
+    this.sound.playPlayerHit();
+    this.emitNetEvent({ kind: 'sfx', sound: 'playerHit' });
+    if (!ignoreInvuln) this.callbacks.onCameraShake(0.32);
+    this.emitFloatText(this.playerX, 2.3, this.playerZ, `-${finalDmg}`, 'crit');
+
+    if (run.stats.hp <= 0) {
+      if (this.coopPeers.size > 0) {
+        this.playerDowned = true;
+        this.playerReviveProgress = 0;
+        this.emitSpeech(this.playerX, 2.3, this.playerZ, 'Għajnuna! Qabżuni!', true, 2.5);
+        this.checkAllDowned();
+      } else {
+        this.callbacks.onPlayerDied();
+      }
+    }
+  }
+
+  private damagePeer(peer: CoopPeerState, rawDmg: number, ignoreInvuln = false): void {
+    if (peer.downed) return;
+    if (!ignoreInvuln && peer.hitInvuln > 0) return;
+    const finalDmg = Math.max(1, Math.round(rawDmg));
+    peer.hp = Math.max(0, peer.hp - finalDmg);
+    if (!ignoreInvuln) peer.hitInvuln = 0.55;
+    this.emitNetEvent({ kind: 'sfx', sound: 'playerHit' });
+    this.emitFloatText(peer.x, 2.3, peer.z, `-${finalDmg}`, 'crit');
+
+    if (peer.hp <= 0) {
+      peer.downed = true;
+      peer.reviveProgress = 0;
+      this.emitSpeech(peer.x, 2.3, peer.z, 'Għajnuna! Qabżuni!', true, 2.5);
+      this.checkAllDowned();
+    }
+  }
+
+  private checkAllDowned(): void {
+    if (this.coopPeers.size === 0) {
+      if (this.playerDowned) this.callbacks.onPlayerDied();
+      return;
+    }
+    if (!this.playerDowned) return;
+    for (const p of this.coopPeers.values()) {
+      if (!p.downed) return;
+    }
+    this.callbacks.onPlayerDied();
+  }
+
+  private updatePickups(dt: number, run: RunState): void {
+    const pickups = this.effects.pickups;
+    for (let i = pickups.length - 1; i >= 0; i--) {
+      const pk = pickups[i];
+      pk.life -= dt;
+      if (pk.life <= 0) {
+        this.effects.root.remove(pk.mesh);
+        pickups.splice(i, 1);
+        continue;
+      }
+
+      // Check closest standing student (host or peer)
+      const nearest = this.getNearestStandingStudent(pk.x, pk.z);
+      const dx = nearest.x - pk.x;
+      const dz = nearest.z - pk.z;
+      const dist = Math.hypot(dx, dz) || 0.001;
+
+      if (dist < run.stats.pickupRadius) {
+        const pull = 14 + (run.stats.pickupRadius - dist) * 2.5;
+        pk.x += (dx / dist) * pull * dt;
+        pk.z += (dz / dist) * pull * dt;
+        pk.mesh.position.x = pk.x;
+        pk.mesh.position.z = pk.z;
+      }
+
+      if (dist < 0.95) {
+        this.effects.root.remove(pk.mesh);
+        pickups.splice(i, 1);
+        if (pk.kind === 'xp') {
+          this.sound.playPickupXp();
+          this.emitNetEvent({ kind: 'sfx', sound: 'pickupXp' });
+          run.score += 5;
+          if (run.addXp(pk.value)) {
+            this.sound.playLevelUp();
+            this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+            this.callbacks.onLevelUp();
+          }
+        } else if (pk.kind === 'euro') {
+          this.sound.playPickupEuro();
+          this.emitNetEvent({ kind: 'sfx', sound: 'pickupEuro' });
+          run.addEuros(pk.value);
+          run.score += 15;
+          this.emitFloatText(nearest.x, 2.2, nearest.z, `+€${pk.value}`, 'euro');
+        } else {
+          this.sound.playHeal();
+          this.emitNetEvent({ kind: 'sfx', sound: 'heal' });
+          if (nearest.kind === 'host') {
+            const healed = run.heal(pk.value);
+            this.emitFloatText(this.playerX, 2.2, this.playerZ, `+${healed} Sabar`, 'heal');
+          } else if (nearest.peer) {
+            const before = nearest.peer.hp;
+            nearest.peer.hp = Math.min(nearest.peer.maxHp, nearest.peer.hp + pk.value);
+            this.emitFloatText(nearest.x, 2.2, nearest.z, `+${Math.round(nearest.peer.hp - before)} Sabar`, 'heal');
+          }
+        }
+      }
+    }
+  }
+
+  private animateCharacter(
+    vis: CharacterVisualHandle,
+    walkPhase: number,
+    facingAngle: number,
+    flash: boolean,
+    downed: boolean
+  ): void {
+    vis.bodyGroup.rotation.y = facingAngle;
+    if (downed) {
+      vis.bodyGroup.rotation.x = 0.65;
+      vis.bodyGroup.position.y = -0.35;
+      vis.leftLeg.rotation.x = 0;
+      vis.rightLeg.rotation.x = 0;
+    } else {
+      vis.bodyGroup.rotation.x = 0;
+      const swing = Math.sin(walkPhase) * 0.45;
+      vis.leftLeg.rotation.x = swing;
+      vis.rightLeg.rotation.x = -swing;
+      vis.leftArm.rotation.x = -swing * 0.7;
+      vis.bodyGroup.position.y = Math.abs(Math.sin(walkPhase)) * 0.08;
+    }
+
+    for (let i = 0; i < vis.flashMaterials.length; i++) {
+      vis.flashMaterials[i].emissive.setHex(flash ? 0xffffff : vis.baseEmissives[i]);
+    }
+  }
+
+  private pointHitsObstacle(x: number, z: number, obstacles: readonly ArenaObstacle[]): boolean {
+    for (const obs of obstacles) {
+      if (obs.kind === 'circle') {
+        if ((x - obs.x) ** 2 + (z - obs.z) ** 2 < (obs.radius - 0.15) ** 2) return true;
+      } else {
+        if (x > obs.minX && x < obs.maxX && z > obs.minZ && z < obs.maxZ) return true;
+      }
+    }
+    return false;
+  }
+
+  private resolveCollisions(
+    x: number,
+    z: number,
+    radius: number,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    obstacles: readonly ArenaObstacle[]
+  ): { x: number; z: number } {
+    let rx = Math.max(bounds.minX + radius, Math.min(bounds.maxX - radius, x));
+    let rz = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, z));
+
+    for (const obs of obstacles) {
+      if (obs.kind === 'circle') {
+        const dx = rx - obs.x;
+        const dz = rz - obs.z;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        const minD = obs.radius + radius;
+        if (dist < minD) {
+          rx = obs.x + (dx / dist) * minD;
+          rz = obs.z + (dz / dist) * minD;
+        }
+      } else {
+        const closestX = Math.max(obs.minX, Math.min(obs.maxX, rx));
+        const closestZ = Math.max(obs.minZ, Math.min(obs.maxZ, rz));
+        const dx = rx - closestX;
+        const dz = rz - closestZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist < radius) {
+          if (dist > 0.0001) {
+            rx = closestX + (dx / dist) * radius;
+            rz = closestZ + (dz / dist) * radius;
+          } else {
+            rz = obs.maxZ + radius;
+          }
+        }
+      }
+    }
+
+    rx = Math.max(bounds.minX + radius, Math.min(bounds.maxX - radius, rx));
+    rz = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, rz));
+    return { x: rx, z: rz };
+  }
+}
