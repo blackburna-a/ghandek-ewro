@@ -143,6 +143,42 @@ export function applyObjectOpacity(obj: THREE.Object3D, alpha: number): void {
 }
 
 /**
+ * Builds a sleek 3D Tallinja bus card mesh used by both CombatSystem and Co-op ClientMirror.
+ */
+export function buildTallinjaCardMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const card = new THREE.Mesh(
+    new THREE.BoxGeometry(0.48, 0.08, 0.7),
+    new THREE.MeshStandardMaterial({
+      color: 0x10b8a8,
+      emissive: 0x064f48,
+      roughness: 0.38,
+    })
+  );
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.49, 0.09, 0.16),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0x264440,
+      roughness: 0.45,
+    })
+  );
+  stripe.position.z = -0.14;
+  const chip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.095, 0.14),
+    new THREE.MeshStandardMaterial({
+      color: 0xffd94a,
+      emissive: 0x6b4f0c,
+      metalness: 0.55,
+      roughness: 0.25,
+    })
+  );
+  chip.position.set(-0.1, 0, 0.12);
+  g.add(card, stripe, chip);
+  return g;
+}
+
+/**
  * Builds sleek, multi-part 3D stylized projectiles instead of basic primitives.
  */
 export function buildProjectileVisualMesh(

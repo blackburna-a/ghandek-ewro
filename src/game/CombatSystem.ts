@@ -19,7 +19,7 @@ import { MAP_CONFIGS } from '../data/maps';
 import { WEAPONS } from '../data/upgrades';
 import type { GameArena } from '../scene/ArenaTypes';
 import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
-import { EffectsManager } from '../scene/EffectsManager';
+import { EffectsManager, applyObjectOpacity, buildTallinjaCardMesh } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 import { RunState } from './RunState';
 
@@ -61,6 +61,9 @@ export interface CoopPeerState {
   hazardDmgAccum: number;
   weapons: Map<WeaponId, number>;
   weaponTimers: Map<WeaponId, number>;
+  orbitAngle: number;
+  orbitCards: THREE.Object3D[];
+  orbitHitTimers: Map<number, number>;
   input: ClientInputPacket;
   visual: CharacterVisualHandle;
   reviveRing: THREE.Mesh;
@@ -102,7 +105,7 @@ export class CombatSystem {
   private ambientBossParticleTimer = 0;
 
   private weaponTimers = new Map<WeaponId, number>();
-  private orbitCards: THREE.Mesh[] = [];
+  private orbitCards: THREE.Object3D[] = [];
   private orbitAngle = 0;
   private orbitHitTimers = new Map<number, number>();
   private nextBeggarId = 1;
@@ -217,6 +220,9 @@ export class CombatSystem {
         hazardDmgAccum: 0,
         weapons,
         weaponTimers: new Map(),
+        orbitAngle: 0,
+        orbitCards: [],
+        orbitHitTimers: new Map(),
         input: { mx: 0, mz: 0, aimX: sx, aimZ: sz + 5, firing: false, dash: false, skill: false },
         visual,
         reviveRing,
@@ -232,6 +238,10 @@ export class CombatSystem {
 
     for (const p of this.coopPeers.values()) {
       this.actorGroup.remove(p.visual.root);
+      for (const c of p.orbitCards) {
+        this.actorGroup.remove(c);
+      }
+      p.orbitCards.length = 0;
     }
     this.coopPeers.clear();
 
@@ -269,6 +279,10 @@ export class CombatSystem {
     const peer = this.coopPeers.get(peerId);
     if (!peer) return;
     this.actorGroup.remove(peer.visual.root);
+    for (const c of peer.orbitCards) {
+      this.actorGroup.remove(c);
+    }
+    peer.orbitCards.length = 0;
     this.coopPeers.delete(peerId);
     this.checkAllDowned();
   }
@@ -356,6 +370,11 @@ export class CombatSystem {
   }
 
   getSnapshotPlayers(run: RunState, hostId: string): SnapshotPlayer[] {
+    const hostOrbitLv = run.weapons.get('tallinja_orbit') ?? 0;
+    const hostOrbitSpec =
+      hostOrbitLv > 0
+        ? WEAPONS.tallinja_orbit.levels[Math.min(hostOrbitLv - 1, WEAPONS.tallinja_orbit.levels.length - 1)]
+        : null;
     const list: SnapshotPlayer[] = [
       {
         id: hostId,
@@ -374,9 +393,18 @@ export class CombatSystem {
         flash: this.playerHitInvuln > 0 && Math.floor(this.playerHitInvuln * 20) % 2 === 0,
         dashCd: run.dashCooldownTimer,
         skillCd: run.activeSkillCooldown,
+        orbitCount: !this.playerDowned && hostOrbitSpec ? hostOrbitSpec.count : 0,
+        orbitRadius: hostOrbitSpec ? hostOrbitSpec.range : 0,
+        orbitAngle: this.orbitAngle,
+        orbitSpeed: hostOrbitLv > 0 ? 3.6 + hostOrbitLv * 0.35 : 0,
       },
     ];
     for (const p of this.coopPeers.values()) {
+      const pOrbitLv = p.weapons.get('tallinja_orbit') ?? 0;
+      const pOrbitSpec =
+        pOrbitLv > 0
+          ? WEAPONS.tallinja_orbit.levels[Math.min(pOrbitLv - 1, WEAPONS.tallinja_orbit.levels.length - 1)]
+          : null;
       list.push({
         id: p.id,
         name: p.name,
@@ -394,6 +422,10 @@ export class CombatSystem {
         flash: p.hitInvuln > 0 && Math.floor(p.hitInvuln * 20) % 2 === 0,
         dashCd: p.dashCooldownTimer,
         skillCd: p.activeSkillCooldown,
+        orbitCount: !p.downed && pOrbitSpec ? pOrbitSpec.count : 0,
+        orbitRadius: pOrbitSpec ? pOrbitSpec.range : 0,
+        orbitAngle: p.orbitAngle,
+        orbitSpeed: pOrbitLv > 0 ? 3.6 + pOrbitLv * 0.35 : 0,
       });
     }
     return list;
@@ -1478,55 +1510,100 @@ export class CombatSystem {
   }
 
   private updateTallinjaOrbit(dt: number, run: RunState): void {
-    const lv = run.weapons.get('tallinja_orbit') ?? 0;
-    if (lv <= 0 || this.playerDowned) return;
+    this.orbitAngle = this.updateOrbitForPlayer(
+      dt,
+      run,
+      run.weapons.get('tallinja_orbit') ?? 0,
+      this.playerDowned,
+      this.playerX,
+      this.playerZ,
+      run.stats.damageMult,
+      run.stats.cooldownMult,
+      this.orbitAngle,
+      this.orbitCards,
+      this.orbitHitTimers
+    );
 
-    const spec = WEAPONS.tallinja_orbit.levels[lv - 1];
-    while (this.orbitCards.length < spec.count) {
-      const card = new THREE.Mesh(
-        new THREE.BoxGeometry(0.45, 0.08, 0.65),
-        new THREE.MeshStandardMaterial({
-          color: 0x10b8a8,
-          emissive: 0x064f48,
-          roughness: 0.4,
-        })
+    for (const peer of this.coopPeers.values()) {
+      peer.orbitAngle = this.updateOrbitForPlayer(
+        dt,
+        run,
+        peer.weapons.get('tallinja_orbit') ?? 0,
+        peer.downed,
+        peer.x,
+        peer.z,
+        peer.damageMult,
+        peer.cooldownMult,
+        peer.orbitAngle,
+        peer.orbitCards,
+        peer.orbitHitTimers
       );
+    }
+  }
+
+  private updateOrbitForPlayer(
+    dt: number,
+    run: RunState,
+    lv: number,
+    downed: boolean,
+    ownerX: number,
+    ownerZ: number,
+    dmgMult: number,
+    cdMult: number,
+    curAngle: number,
+    cards: THREE.Object3D[],
+    hitTimers: Map<number, number>
+  ): number {
+    for (const [id, t] of hitTimers.entries()) {
+      if (t - dt <= 0) hitTimers.delete(id);
+      else hitTimers.set(id, t - dt);
+    }
+
+    if (lv <= 0 || downed) {
+      for (const c of cards) c.visible = false;
+      return curAngle;
+    }
+
+    const spec = WEAPONS.tallinja_orbit.levels[Math.min(lv - 1, WEAPONS.tallinja_orbit.levels.length - 1)];
+    while (cards.length < spec.count) {
+      const card = buildTallinjaCardMesh();
       this.actorGroup.add(card);
-      this.orbitCards.push(card);
+      cards.push(card);
     }
 
-    this.orbitAngle += dt * (3.6 + lv * 0.35);
+    const nextAngle = curAngle + dt * (3.6 + lv * 0.35);
 
-    for (const [id, t] of this.orbitHitTimers.entries()) {
-      if (t - dt <= 0) this.orbitHitTimers.delete(id);
-      else this.orbitHitTimers.set(id, t - dt);
-    }
-
-    for (let i = 0; i < this.orbitCards.length; i++) {
-      const ang = this.orbitAngle + (i / this.orbitCards.length) * Math.PI * 2;
-      const cx = this.playerX + Math.cos(ang) * spec.range;
-      const cz = this.playerZ + Math.sin(ang) * spec.range;
-      const card = this.orbitCards[i];
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
+      if (i >= spec.count) {
+        card.visible = false;
+        continue;
+      }
+      const ang = nextAngle + (i / spec.count) * Math.PI * 2;
+      const cx = ownerX + Math.cos(ang) * spec.range;
+      const cz = ownerZ + Math.sin(ang) * spec.range;
       card.position.set(cx, 1.0, cz);
       card.rotation.y = -ang;
+      applyObjectOpacity(card, this.effects.effectOpacity);
 
       for (const b of this.beggars) {
-        if (this.orbitHitTimers.has(b.id)) continue;
+        if (hitTimers.has(b.id)) continue;
         const d = Math.hypot(b.x - cx, b.z - cz);
         if (d <= b.radius + 0.55) {
-          this.orbitHitTimers.set(b.id, spec.cooldown * run.stats.cooldownMult);
-          const kLen = Math.hypot(b.x - this.playerX, b.z - this.playerZ) || 1;
+          hitTimers.set(b.id, spec.cooldown * cdMult);
+          const kLen = Math.hypot(b.x - ownerX, b.z - ownerZ) || 1;
           this.damageBeggar(
             b,
-            spec.damage * run.stats.damageMult,
-            ((b.x - this.playerX) / kLen) * spec.knockback,
-            ((b.z - this.playerZ) / kLen) * spec.knockback,
+            spec.damage * dmgMult,
+            ((b.x - ownerX) / kLen) * spec.knockback,
+            ((b.z - ownerZ) / kLen) * spec.knockback,
             run,
             false
           );
         }
       }
     }
+    return nextAngle;
   }
 
   private updateProjectiles(

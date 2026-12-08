@@ -7,7 +7,7 @@ import type {
   WorldSnapshot,
 } from '../types';
 import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
-import { EffectsManager, applyObjectOpacity, buildProjectileVisualMesh } from '../scene/EffectsManager';
+import { EffectsManager, applyObjectOpacity, buildProjectileVisualMesh, buildTallinjaCardMesh } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 
 interface MirrorPlayer {
@@ -27,6 +27,11 @@ interface MirrorPlayer {
   downed: boolean;
   flash: boolean;
   walkPhase: number;
+  orbitCount: number;
+  orbitRadius: number;
+  orbitAngle: number;
+  orbitSpeed: number;
+  orbitCards: THREE.Object3D[];
 }
 
 interface MirrorBeggar {
@@ -75,7 +80,10 @@ export class ClientMirror {
   }
 
   clear(): void {
-    for (const p of this.players.values()) this.root.remove(p.visual.root);
+    for (const p of this.players.values()) {
+      this.root.remove(p.visual.root);
+      for (const c of p.orbitCards) this.root.remove(c);
+    }
     this.players.clear();
     for (const b of this.beggars.values()) this.root.remove(b.visual.root);
     this.beggars.clear();
@@ -128,6 +136,11 @@ export class ClientMirror {
           downed: sp.downed,
           flash: sp.flash,
           walkPhase: 0,
+          orbitCount: sp.orbitCount ?? 0,
+          orbitRadius: sp.orbitRadius ?? 0,
+          orbitAngle: sp.orbitAngle ?? 0,
+          orbitSpeed: sp.orbitSpeed ?? 0,
+          orbitCards: [],
         };
         this.players.set(sp.id, mp);
       }
@@ -139,10 +152,32 @@ export class ClientMirror {
       mp.moving = sp.moving;
       mp.downed = sp.downed;
       mp.flash = sp.flash;
+
+      const prevCount = mp.orbitCount;
+      mp.orbitCount = sp.orbitCount ?? 0;
+      mp.orbitRadius = sp.orbitRadius ?? 0;
+      mp.orbitSpeed = sp.orbitSpeed ?? 0;
+      if (sp.orbitAngle !== undefined) {
+        if (prevCount === 0 && mp.orbitCount > 0) {
+          mp.orbitAngle = sp.orbitAngle;
+        } else {
+          mp.orbitAngle = shortestAngleLerp(mp.orbitAngle, sp.orbitAngle, 0.35);
+        }
+      }
+      while (mp.orbitCards.length < mp.orbitCount) {
+        const card = buildTallinjaCardMesh();
+        this.root.add(card);
+        mp.orbitCards.push(card);
+      }
+      while (mp.orbitCards.length > mp.orbitCount) {
+        const old = mp.orbitCards.pop();
+        if (old) this.root.remove(old);
+      }
     }
     for (const [id, mp] of this.players.entries()) {
       if (!seenPlayers.has(id)) {
         this.root.remove(mp.visual.root);
+        for (const c of mp.orbitCards) this.root.remove(c);
         this.players.delete(id);
       }
     }
@@ -437,6 +472,21 @@ export class ClientMirror {
       }
       for (let i = 0; i < p.visual.flashMaterials.length; i++) {
         p.visual.flashMaterials[i].emissive.setHex(p.flash ? 0xffffff : p.visual.baseEmissives[i]);
+      }
+
+      if (p.orbitCount > 0 && !p.downed && p.orbitRadius > 0) {
+        p.orbitAngle += dt * p.orbitSpeed;
+        for (let i = 0; i < p.orbitCards.length; i++) {
+          const card = p.orbitCards[i];
+          const ang = p.orbitAngle + (i / p.orbitCount) * Math.PI * 2;
+          card.position.set(p.x + Math.cos(ang) * p.orbitRadius, 1.0, p.z + Math.sin(ang) * p.orbitRadius);
+          card.rotation.y = -ang;
+          applyObjectOpacity(card, this.effects.effectOpacity);
+        }
+      } else {
+        for (const card of p.orbitCards) {
+          card.visible = false;
+        }
       }
     }
 

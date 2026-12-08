@@ -826,7 +826,28 @@ export class GameEngine {
     } else if (msg.type === 'shop_buy_ack') {
       if (this.run) this.run.euros = msg.wallet;
       const it = this.currentShopItems[msg.itemIndex];
-      if (it) it.sold = true;
+      if (it) {
+        it.sold = true;
+        if (this.run) {
+          if (it.kind === 'weapon' && it.weaponId) {
+            const maxWpnLv = this.run.getMaxWeaponLevel();
+            const cur = this.run.weapons.get(it.weaponId) ?? 0;
+            this.run.weapons.set(it.weaponId, Math.min(maxWpnLv, cur + 1));
+            this.recordDiscoveredWeapon(it.weaponId);
+          } else if (it.kind === 'relic' && it.relicId) {
+            const maxRelLv = this.run.getMaxRelicLevel();
+            if (!this.run.hasRelic(it.relicId) && this.run.relics.length < this.run.maxAccessorySlots) {
+              this.run.relics.push(it.relicId);
+              this.run.relicLevels.set(it.relicId, 1);
+              this.run.recalculateStats(false);
+              this.recordDiscoveredRelic(it.relicId);
+            } else if (this.run.hasRelic(it.relicId) && this.run.getRelicLevel(it.relicId) < maxRelLv) {
+              this.run.relicLevels.set(it.relicId, this.run.getRelicLevel(it.relicId) + 1);
+              this.run.recalculateStats(false);
+            }
+          }
+        }
+      }
       this.sound.playPickupEuro();
       if (this.state === 'SHOP') {
         this.callbacks.onShopOpened(this.currentShopItems);
@@ -1050,6 +1071,7 @@ export class GameEngine {
 
     this.sound.playMenuClick();
     if (this.net.role === 'client') {
+      this.applyHostChoice(opt);
       this.waitingForTeammates = true;
       this.net.sendToHost({ type: 'level_up_pick', optionIndex: index });
       this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);

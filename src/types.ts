@@ -478,6 +478,10 @@ export interface SnapshotPlayer {
   flash: boolean;
   dashCd: number;
   skillCd: number;
+  orbitCount?: number;
+  orbitRadius?: number;
+  orbitAngle?: number;
+  orbitSpeed?: number;
 }
 
 export interface SnapshotBeggar {
