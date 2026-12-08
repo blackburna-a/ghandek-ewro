@@ -7,6 +7,7 @@ import {
   createPoliceBarrier,
   createSimpleNpcMesh,
   createStreetLampMesh,
+  createTallinjaBusMesh,
   createTreeMesh,
 } from './ArenaProps';
 import {
@@ -17,197 +18,344 @@ import {
   getSerkinSignTexture,
 } from '../utils/textures';
 
+interface CarSpot {
+  x: number;
+  z: number;
+  rot: number;
+  col: number;
+}
+
 /**
- * Map 2: Ir-Rabat — Car Park next to Is-Serkin (Crystal Palace Bar).
- * Exclusively Endless Mode with reduced coin drops.
- * Features the famous pastizzerija storefront, parking bays, parked cars, limestone rubble walls,
- * Mdina skyline silhouettes, and galvanized metal barriers around the perimeter.
+ * Exact OpenStreetMap clockwise boundary polygon (in local meters relative to 35.88440N, 14.40100E)
+ * for Pjazza Anton Agius public car park next to Is-Serkin (Crystal Palace Bar), Ir-Rabat.
+ */
+const LOT_POLY: readonly { x: number; z: number }[] = [
+  { x: -39, z: 2 },
+  { x: -30, z: -15 },
+  { x: -21, z: -33 },
+  { x: -2, z: -36 },
+  { x: 31, z: -23 },
+  { x: 40, z: -12 },
+  { x: 45.5, z: 0 },
+  { x: 48, z: 8 },
+  { x: 41, z: 30 },
+  { x: -32, z: 6 },
+];
+
+const LOT_BOUNDS = {
+  minX: -40,
+  maxX: 48,
+  minZ: -36,
+  maxZ: 30,
+};
+
+const CAR_PALETTE = [
+  0xd93829,
+  0xe6e8eb,
+  0x2a6fb8,
+  0x626b73,
+  0xf0be32,
+  0x2d8a5e,
+  0xd0d4da,
+  0x354354,
+  0xc95a38,
+];
+
+/**
+ * Map 2: Ir-Rabat — Pjazza Anton Agius Car Park next to Is-Serkin (Crystal Palace Bar).
+ * Modeled directly from the real-world Rabat/Mdina street & car park geometry:
+ * - Slanted polygon lot bordered by Triq San Pawl + Is-Serkin on the West,
+ *   Triq tal-Muzew + Howard Gardens + bus stops on the North-East, and Triq il-Karrijiet on the South.
+ * - Three angled WNW->ESE parking rows (north bay, central double spine, south+east L perimeter)
+ *   with 28 parked Maltese cars acting as combat obstacles and clear driving lanes between rows.
  */
 export class RabatSerkinArena implements GameArena {
   readonly mapId: MapId = 'rabat';
   readonly hasZones = false;
   readonly root = new THREE.Group();
-  readonly extractionPos = new THREE.Vector3(0, 0, -24);
-  readonly playerSpawnPos = new THREE.Vector3(0, 0, 2);
+  readonly extractionPos = new THREE.Vector3(-22, 0, -14);
+  readonly playerSpawnPos = new THREE.Vector3(-6, 0, -10.5);
 
   private readonly staticObstacles: ArenaObstacle[] = [];
+  private readonly carSpots: CarSpot[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
   private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
   private elapsed = 0;
 
-  private readonly minX = -35;
-  private readonly maxX = 35;
-  private readonly minZ = -28;
-  private readonly maxZ = 34;
-
   constructor() {
-    this.buildTerrain();
+    this.buildTerrainAndStreets();
     this.buildSerkinStorefront();
-    this.buildParkingLotProps();
-    this.buildPerimeterBarriersAndTown();
+    this.buildParkingBaysAndCars();
+    this.buildPerimeterBarriersAndSurroundings();
   }
 
-  private buildTerrain(): void {
+  private buildTerrainAndStreets(): void {
     const earthMat = new THREE.MeshStandardMaterial({ color: 0xc2ab82, roughness: 0.94 });
-    const outerEarth = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), earthMat);
+    const outerEarth = new THREE.Mesh(new THREE.PlaneGeometry(440, 440), earthMat);
     outerEarth.rotation.x = -Math.PI / 2;
-    outerEarth.position.y = -0.35;
+    outerEarth.position.y = -0.36;
     outerEarth.receiveShadow = true;
     this.root.add(outerEarth);
 
+    // Exact polygon asphalt floor of Pjazza Anton Agius
+    const shape = new THREE.Shape();
+    shape.moveTo(LOT_POLY[0].x, -LOT_POLY[0].z);
+    for (let i = 1; i < LOT_POLY.length; i++) {
+      shape.lineTo(LOT_POLY[i].x, -LOT_POLY[i].z);
+    }
+    shape.closePath();
+
     const parkTex = getParkingAsphaltTexture();
-    parkTex.repeat.set(5, 4);
+    parkTex.repeat.set(0.08, 0.08);
+    const lotGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.32, bevelEnabled: false });
+    lotGeo.rotateX(-Math.PI / 2);
     const asphaltMat = new THREE.MeshStandardMaterial({ map: parkTex, roughness: 0.88 });
-    const lotMesh = new THREE.Mesh(new THREE.BoxGeometry(74, 0.4, 64), asphaltMat);
-    lotMesh.position.set(0, -0.2, 3);
+    const lotMesh = new THREE.Mesh(lotGeo, asphaltMat);
+    lotMesh.position.y = -0.31;
     lotMesh.receiveShadow = true;
     this.root.add(lotMesh);
 
+    const streetMat = new THREE.MeshStandardMaterial({ color: 0x383e46, roughness: 0.9 });
+
+    // West border road: Triq San Pawl (running SSW -> NNE past Is-Serkin & Roman Villa Centre)
+    const addRoad = (x1: number, z1: number, x2: number, z2: number, width: number, y = -0.18) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      const road = new THREE.Mesh(new THREE.BoxGeometry(width, 0.22, len), streetMat);
+      road.position.set((x1 + x2) * 0.5, y, (z1 + z2) * 0.5);
+      road.rotation.y = Math.atan2(dx, dz);
+      road.receiveShadow = true;
+      this.root.add(road);
+    };
+
+    addRoad(-68, 42, -21, -43, 9.5); // Triq San Pawl
+    addRoad(-24, -42, 40, -24, 10.5); // North link to Triq tal-Muzew
+    addRoad(40, -24, 62, 18, 10.5); // East side Triq tal-Muzew (beside Howard Gardens)
+    addRoad(-55, 1, 76, 46, 10.0); // South side Triq il-Karrijiet
+
+    // Raised limestone pedestrian triangle + Is-Serkin apron along Triq San Pawl
     const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(6, 2);
-    const sidewalkMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.85 });
-    const serkinApron = new THREE.Mesh(new THREE.BoxGeometry(74, 0.48, 14), sidewalkMat);
-    serkinApron.position.set(0, -0.14, -27);
-    serkinApron.receiveShadow = true;
-    this.root.add(serkinApron);
+    plazaTex.repeat.set(4, 2);
+    const stoneMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.84 });
+
+    const serkinDeck = new THREE.Mesh(new THREE.BoxGeometry(28, 0.36, 7.5), stoneMat);
+    const roadAng = Math.atan2(35, 19); // parallel to Triq San Pawl
+    serkinDeck.position.set(-41.5, -0.06, -15);
+    serkinDeck.rotation.y = roadAng;
+    serkinDeck.receiveShadow = true;
+    this.root.add(serkinDeck);
+
+    // North Anton Agius monument island triangle
+    const agiusPad = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.8, 0.3, 18), stoneMat);
+    agiusPad.position.set(-8, -0.04, -27);
+    agiusPad.receiveShadow = true;
+    this.root.add(agiusPad);
+
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 1.8, 1.1),
+      new THREE.MeshStandardMaterial({ color: 0xdfd1b2, roughness: 0.72 })
+    );
+    plinth.position.set(-8, 0.9, -27);
+    const bust = new THREE.Mesh(
+      new THREE.SphereGeometry(0.45, 10, 10),
+      new THREE.MeshStandardMaterial({ color: 0x3b352d, metalness: 0.4, roughness: 0.5 })
+    );
+    bust.position.set(-8, 2.05, -27);
+    this.root.add(plinth, bust);
+    this.staticObstacles.push({ kind: 'circle', x: -8, z: -27, radius: 1.15, label: 'Anton Agius Bust' });
   }
 
   private buildSerkinStorefront(): void {
+    // Is-Serkin (Crystal Palace Bar) sits directly on the West side of Triq San Pawl facing ESE into the car park
     const creamFacade = new THREE.MeshStandardMaterial({ color: 0xefe2c4, roughness: 0.8 });
     const darkGreen = new THREE.MeshStandardMaterial({ color: 0x164a2d, roughness: 0.6 });
     const counterWarm = new THREE.MeshStandardMaterial({
       color: 0xffdf94,
       emissive: 0xe69728,
-      emissiveIntensity: 0.48,
+      emissiveIntensity: 0.5,
       roughness: 0.5,
     });
     const awningMat = new THREE.MeshStandardMaterial({ map: getAwningTexture('#15472b', '#f5e7c4'), roughness: 0.78 });
     const signMat = new THREE.MeshBasicMaterial({ map: getSerkinSignTexture() });
 
     const g = new THREE.Group();
-    g.position.set(-2, 0, -34.5);
+    g.position.set(-46.5, 0, -16);
+    g.rotation.y = Math.atan2(35, 19); // Faces ESE across Triq San Pawl directly toward Pjazza Anton Agius
 
-    // Main two-storey limestone corner building of Is-Serkin (Crystal Palace Bar)
-    const upperBlock = new THREE.Mesh(new THREE.BoxGeometry(22, 8.2, 9), creamFacade);
+    const upperBlock = new THREE.Mesh(new THREE.BoxGeometry(20, 8.2, 8.5), creamFacade);
     upperBlock.position.set(0, 4.1, 0);
     upperBlock.castShadow = true;
     upperBlock.receiveShadow = true;
 
-    // Iconic large Is-Serkin sign board
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(15.5, 2.3, 0.28), signMat);
-    sign.position.set(0, 4.6, 4.65);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(15.2, 2.25, 0.28), signMat);
+    sign.position.set(0, 4.7, 4.4);
 
-    // Green timber doorways & warm glowing pastizzi display window
-    const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.9, 0.35), darkGreen);
-    leftDoor.position.set(-6.5, 1.45, 4.55);
-    const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.9, 0.35), darkGreen);
-    rightDoor.position.set(6.5, 1.45, 4.55);
+    const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.9, 0.32), darkGreen);
+    leftDoor.position.set(-6.0, 1.45, 4.3);
+    const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.9, 0.32), darkGreen);
+    rightDoor.position.set(6.0, 1.45, 4.3);
 
-    const pastizziWindow = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.9, 0.35), counterWarm);
-    pastizziWindow.position.set(0, 1.9, 4.55);
-    const windowTrim = new THREE.Mesh(new THREE.BoxGeometry(7.8, 1.0, 0.65), darkGreen);
-    windowTrim.position.set(0, 0.5, 4.7);
+    const pastizziWindow = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.9, 0.32), counterWarm);
+    pastizziWindow.position.set(0, 1.9, 4.3);
+    const windowTrim = new THREE.Mesh(new THREE.BoxGeometry(7.4, 1.0, 0.6), darkGreen);
+    windowTrim.position.set(0, 0.5, 4.45);
 
-    // Traditional striped awning protruding over outdoor tea tables
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(20, 0.22, 3.6), awningMat);
-    awning.position.set(0, 3.25, 6.2);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(19, 0.22, 3.4), awningMat);
+    awning.position.set(0, 3.25, 5.9);
     awning.rotation.x = 0.2;
     awning.castShadow = true;
 
-    // Upper Maltese gallarija balcony
-    const balcony = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.2, 1.4), darkGreen);
-    balcony.position.set(0, 6.8, 4.9);
+    const balcony = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 1.3), darkGreen);
+    balcony.position.set(0, 6.8, 4.6);
 
     g.add(upperBlock, sign, leftDoor, rightDoor, pastizziWindow, windowTrim, awning, balcony);
-    this.root.add(g);
 
-    this.staticObstacles.push({
-      kind: 'box',
-      minX: -13.4,
-      maxX: 9.4,
-      minZ: -39.2,
-      maxZ: -29.2,
-      label: 'Is-Serkin Storefront',
-    });
-
-    // Server NPC inside pastizzi hatch + regulars sipping tea ("bala te'") at outdoor café tables
+    // Baker NPC + outdoor tea regulars right outside Is-Serkin's counter
+    const tableMat = new THREE.MeshStandardMaterial({ color: 0x35423a, roughness: 0.6 });
     const baker = createSimpleNpcMesh(0xffffff, 0x222933, true);
-    baker.group.position.set(-2, 0.35, -29.8);
-    this.root.add(baker.group);
+    baker.group.position.set(0, 0.35, 4.9);
+    g.add(baker.group);
     this.animatedNpcs.push(baker);
 
-    const tableMat = new THREE.MeshStandardMaterial({ color: 0x35423a, roughness: 0.6 });
-    for (const tx of [-9.5, -5.0, 3.8, 8.2]) {
-      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 12), tableMat);
-      table.position.set(tx, 0.78, -26.4);
+    for (const tx of [-7.0, -3.5, 3.5, 7.0]) {
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.08, 12), tableMat);
+      table.position.set(tx, 0.78, 6.2);
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.2, 0.78, 8), tableMat);
-      leg.position.set(tx, 0.39, -26.4);
-      this.root.add(table, leg);
+      leg.position.set(tx, 0.39, 6.2);
+      g.add(table, leg);
 
       const patron = createSimpleNpcMesh(tx < 0 ? 0x3b6998 : 0xb5533c, 0x35322c, true);
-      patron.group.position.set(tx + 0.9, 0, -26.2);
+      patron.group.position.set(tx + 0.85, 0, 6.1);
       patron.group.rotation.y = -Math.PI / 2;
-      this.root.add(patron.group);
+      g.add(patron.group);
       this.animatedNpcs.push(patron);
     }
 
-    // Flanking adjacent Rabat shopfronts (tea & pastry street strip)
+    this.root.add(g);
+
+    // Adjacent Rabat buildings along West side (Roman Villa Centre to the NW, BNF / houses SW)
     const marFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#21614c'), roughness: 0.84 });
-    const leftShop = new THREE.Mesh(new THREE.BoxGeometry(22, 8.5, 11), marFacade);
-    leftShop.position.set(-25, 4.25, -35);
-    const rightShop = new THREE.Mesh(new THREE.BoxGeometry(24, 9.0, 11), marFacade);
-    rightShop.position.set(22, 4.5, -35);
-    this.root.add(leftShop, rightShop);
+    const ochFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#6e2c26'), roughness: 0.85 });
+
+    const villaShop = new THREE.Mesh(new THREE.BoxGeometry(14, 7.5, 9), marFacade);
+    villaShop.position.set(-41, 3.75, -31);
+    villaShop.rotation.y = Math.atan2(35, 19);
+    const southCorner = new THREE.Mesh(new THREE.BoxGeometry(18, 8.8, 10), ochFacade);
+    southCorner.position.set(-53, 4.4, 1);
+    southCorner.rotation.y = Math.atan2(35, 19);
+    this.root.add(villaShop, southCorner);
   }
 
-  private buildParkingLotProps(): void {
-    // Generously spaced parked Maltese cars so players weave naturally around them
-    const carSpecs: { x: number; z: number; rot: number; col: number }[] = [
-      { x: -22, z: -8, rot: 0.04, col: 0xd93829 },
-      { x: -12, z: -8, rot: -0.03, col: 0xe6e8eb },
-      { x: 14, z: -9, rot: 0.05, col: 0x2a6fb8 },
-      { x: 24, z: -9, rot: -0.04, col: 0x626b73 },
-      { x: -21, z: 16, rot: Math.PI + 0.03, col: 0xf0be32 },
-      { x: 16, z: 16, rot: Math.PI - 0.05, col: 0x2d8a5e },
-      { x: 26, z: 16, rot: Math.PI, col: 0xd0d4da },
-    ];
-    for (const c of carSpecs) {
-      const mesh = createParkedCarMesh(c.col);
-      mesh.position.set(c.x, 0, c.z);
-      mesh.rotation.y = c.rot;
-      this.root.add(mesh);
-      this.staticObstacles.push({
-        kind: 'box',
-        minX: c.x - 1.15,
-        maxX: c.x + 1.15,
-        minZ: c.z - 2.25,
-        maxZ: c.z + 2.25,
-        label: 'Parked Car',
-      });
-    }
+  private addParkedCar(x: number, z: number, rot: number, colorIdx: number): void {
+    const col = CAR_PALETTE[colorIdx % CAR_PALETTE.length];
+    const mesh = createParkedCarMesh(col);
+    mesh.position.set(x, 0, z);
+    mesh.rotation.y = rot;
+    this.root.add(mesh);
 
-    // Mediterranean carob/olive trees on perimeter islands & Rabat streetlamps
+    this.carSpots.push({ x, z, rot, col });
+
+    // Dual circle colliders aligned with the angled chassis so angled cars block cleanly
+    const fx = Math.sin(rot) * 1.05;
+    const fz = Math.cos(rot) * 1.05;
+    this.staticObstacles.push(
+      { kind: 'circle', x: x + fx, z: z + fz, radius: 1.04, label: 'Parked Car' },
+      { kind: 'circle', x: x - fx, z: z - fz, radius: 1.04, label: 'Parked Car' }
+    );
+  }
+
+  private buildParkingBaysAndCars(): void {
+    // True WNW->ESE tilt angle of Pjazza Anton Agius parking rows (~18.1 degrees)
+    const uX = 0.9505;
+    const uZ = 0.3106;
+    const nX = -0.3106; // perpendicular pointing SSW
+    const nZ = 0.9505;
+    const noseSouthRot = Math.atan2(nX, nZ);
+    const noseNorthRot = Math.atan2(-nX, -nZ);
+
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xe9eef4, transparent: true, opacity: 0.72 });
+    const drawStallStrip = (sx: number, sz: number, ex: number, ez: number, depth: number, rot: number) => {
+      const len = Math.hypot(ex - sx, ez - sz);
+      const count = Math.max(2, Math.floor(len / 3.0));
+      for (let i = 0; i <= count; i++) {
+        const t = i / count;
+        const px = sx + (ex - sx) * t;
+        const pz = sz + (ez - sz) * t;
+        const line = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, depth), stripeMat);
+        line.position.set(px, 0.025, pz);
+        line.rotation.y = rot;
+        this.root.add(line);
+      }
+    };
+
+    // 1. North Strip (OSM WAY 1354858554): (-5, -17.5) -> (23.5, -8.2)
+    drawStallStrip(-5, -17.5, 23.5, -8.2, 4.8, noseSouthRot);
+    const row1Offsets = [0, 3.2, 9.6, 15.8, 22.2];
+    row1Offsets.forEach((d, idx) => {
+      this.addParkedCar(-3.5 + uX * d, -17.0 + uZ * d, noseSouthRot + (idx % 2 === 0 ? 0.03 : -0.02), idx);
+    });
+
+    // 2. Central Double-Back Spine (OSM WAY 1354858553): (-26, -6.5) -> (34, 13.1)
+    drawStallStrip(-26, -4.0, 34, 15.6, 4.8, noseSouthRot);
+    drawStallStrip(-20, -8.8, 34, 8.9, 4.8, noseNorthRot);
+
+    // Leave middle gap (~d = 21..27) open as a pedestrian cut-through
+    const centralNorthOffsets = [4.0, 10.5, 17.0, 29.5, 36.0, 48.0];
+    centralNorthOffsets.forEach((d, idx) => {
+      const cx = -24 + uX * d - nX * 2.45;
+      const cz = -6.2 + uZ * d - nZ * 2.45;
+      this.addParkedCar(cx, cz, noseNorthRot + (idx % 3 === 0 ? -0.03 : 0.02), idx + 2);
+    });
+
+    const centralSouthOffsets = [1.5, 8.0, 14.5, 28.5, 38.5, 51.0];
+    centralSouthOffsets.forEach((d, idx) => {
+      const cx = -24 + uX * d + nX * 2.45;
+      const cz = -6.2 + uZ * d + nZ * 2.45;
+      this.addParkedCar(cx, cz, noseSouthRot + (idx % 2 === 0 ? 0.02 : -0.03), idx + 5);
+    });
+
+    // 3. South & East L-Shaped Perimeter Bays (OSM WAY 1354858555)
+    drawStallStrip(-29, 3.5, 38, 25.4, 4.8, noseNorthRot);
+    const southOffsets = [3.5, 10.2, 16.8, 25.5, 32.0, 41.0, 50.0, 59.5];
+    southOffsets.forEach((d, idx) => {
+      const cx = -28 + uX * d - nX * 0.2;
+      const cz = 3.8 + uZ * d - nZ * 0.2;
+      this.addParkedCar(cx, cz, noseNorthRot + (idx % 2 === 0 ? 0.02 : -0.02), idx + 1);
+    });
+
+    // East perimeter hook: (42, 22) -> (44.8, 10)
+    const eastCars: [number, number, number][] = [
+      [40.8, 21.5, -1.25],
+      [42.4, 15.2, -1.28],
+      [44.1, 8.8, -1.22],
+    ];
+    eastCars.forEach(([cx, cz, rot], idx) => {
+      this.addParkedCar(cx, cz, rot, idx + 4);
+    });
+
+    // Trees inside the triangular North island & along Triq tal-Muzew / Howard Gardens
     for (const [tx, tz] of [
-      [-31, -22],
-      [31, -22],
-      [-31, 4],
-      [31, 4],
-      [-30, 29],
-      [30, 29],
+      [-15, -31],
+      [34, -18],
+      [43, -2],
+      [-33, 2],
+      [39, 26],
+      [-16, 8],
     ] as [number, number][]) {
-      const tree = createTreeMesh(true, 1.05);
+      const tree = createTreeMesh(true, 1.0);
       tree.position.set(tx, 0, tz);
       this.root.add(tree);
-      this.staticObstacles.push({ kind: 'circle', x: tx, z: tz, radius: 1.4, label: 'Tree' });
+      this.staticObstacles.push({ kind: 'circle', x: tx, z: tz, radius: 1.35, label: 'Tree' });
     }
 
     for (const [lx, lz] of [
-      [-18, -22],
-      [18, -22],
-      [-26, 2],
-      [26, 2],
-      [-18, 28],
-      [18, 28],
+      [-26, -13],
+      [6, -24],
+      [36, -10],
+      [35, 22],
+      [-25, 4],
+      [5, 8],
     ] as [number, number][]) {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
@@ -216,57 +364,99 @@ export class RabatSerkinArena implements GameArena {
     }
   }
 
-  private buildPerimeterBarriersAndTown(): void {
-    // Metal barriers enclosing all edges of the Rabat Car Park
-    for (let x = -33; x <= 33; x += 4.4) {
-      const bSouth = createPoliceBarrier(4.0);
-      bSouth.position.set(x, 0, 34.4);
-      this.root.add(bSouth);
-
-      if (Math.abs(x) > 12) {
-        const bNorth = createPoliceBarrier(4.0);
-        bNorth.position.set(x, 0, -29.2);
-        this.root.add(bNorth);
+  private buildPerimeterBarriersAndSurroundings(): void {
+    // Galvanized metal barriers placed strictly along all 10 edges of Pjazza Anton Agius
+    for (let i = 0; i < LOT_POLY.length; i++) {
+      const a = LOT_POLY[i];
+      const b = LOT_POLY[(i + 1) % LOT_POLY.length];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      const count = Math.max(1, Math.floor(len / 4.2));
+      const ang = Math.atan2(dx, dz);
+      for (let k = 0; k < count; k++) {
+        // Keep Is-Serkin pedestrian entrance opening along NW/West gap clear visually
+        const t = (k + 0.5) / count;
+        const bx = a.x + dx * t;
+        const bz = a.z + dz * t;
+        const barrier = createPoliceBarrier(3.9);
+        barrier.position.set(bx, 0, bz);
+        barrier.rotation.y = ang + Math.PI / 2;
+        this.root.add(barrier);
       }
     }
-    for (let z = -27; z <= 32; z += 4.4) {
-      const bWest = createPoliceBarrier(4.0);
-      bWest.position.set(-35.4, 0, z);
-      bWest.rotation.y = Math.PI / 2;
-      const bEast = createPoliceBarrier(4.0);
-      bEast.position.set(35.4, 0, z);
-      bEast.rotation.y = Math.PI / 2;
-      this.root.add(bWest, bEast);
+
+    // Parked Tallinja Bus on Triq tal-Muzew (East Ir-Rabat bus stop)
+    const bus = createTallinjaBusMesh();
+    bus.position.set(52, 0, -6);
+    bus.rotation.y = Math.atan2(-12, -26);
+    this.root.add(bus);
+
+    // Howard Gardens (Gnien Howard) lush Mediterranean treeline on the East/NE side
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x5c8b44, roughness: 0.92 });
+    const gardenPatch = new THREE.Mesh(new THREE.BoxGeometry(55, 0.25, 70), grassMat);
+    gardenPatch.position.set(82, -0.22, -16);
+    this.root.add(gardenPatch);
+    for (let i = 0; i < 16; i++) {
+      const gx = 60 + (i % 4) * 11 + ((i * 3) % 5);
+      const gz = -44 + Math.floor(i / 4) * 16;
+      const t = createTreeMesh(i % 2 === 0, 1.2 + (i % 3) * 0.2);
+      t.position.set(gx, 0, gz);
+      this.root.add(t);
     }
 
-    // Surrounding Rabat & Mdina town blocks behind the barriers
+    // Surrounding Rabat limestone residential blocks along South (Triq il-Karrijiet / Triq Labini) & West
     const facades = [
       new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#21614c'), roughness: 0.85 }),
       new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#6e2c26'), roughness: 0.85 }),
       new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#274c73'), roughness: 0.85 }),
     ];
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      const dist = 62 + (i % 3) * 10;
-      const bx = Math.cos(ang) * dist;
-      const bz = Math.sin(ang) * dist;
-      const bh = 11 + (i % 4) * 3;
-      const bldg = new THREE.Mesh(new THREE.BoxGeometry(16, bh, 15), facades[i % 3]);
-      bldg.position.set(bx, bh * 0.5, bz);
-      bldg.rotation.y = -ang + Math.PI / 2;
+    for (let i = 0; i < 8; i++) {
+      const hx = -36 + i * 11;
+      const hz = 24 + (hx + 36) * 0.31 + 14;
+      const bh = 9 + (i % 3) * 2.5;
+      const bldg = new THREE.Mesh(new THREE.BoxGeometry(10.2, bh, 12), facades[i % 3]);
+      bldg.position.set(hx, bh * 0.5, hz);
+      bldg.rotation.y = -0.31;
       this.root.add(bldg);
     }
+
+    // Mdina fortified bastion skyline far to the North-East
+    const bastionMat = new THREE.MeshStandardMaterial({ color: 0xdec798, roughness: 0.9 });
+    const bastion = new THREE.Mesh(new THREE.BoxGeometry(120, 16, 18), bastionMat);
+    bastion.position.set(45, 7.5, -108);
+    bastion.rotation.y = -0.38;
+    this.root.add(bastion);
   }
 
   constrainPoint(x: number, z: number, radius: number, _zoneIndex: number): { x: number; z: number } {
-    return {
-      x: Math.max(this.minX + radius, Math.min(this.maxX - radius, x)),
-      z: Math.max(this.minZ + radius, Math.min(this.maxZ - radius, z)),
-    };
+    let cx = Math.max(LOT_BOUNDS.minX + radius, Math.min(LOT_BOUNDS.maxX - radius, x));
+    let cz = Math.max(LOT_BOUNDS.minZ + radius, Math.min(LOT_BOUNDS.maxZ - radius, z));
+
+    // Exact convex polygon inward half-plane projection (clockwise LOT_POLY)
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < LOT_POLY.length; i++) {
+        const a = LOT_POLY[i];
+        const b = LOT_POLY[(i + 1) % LOT_POLY.length];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const len = Math.hypot(dx, dz) || 1;
+        // Inward normal for clockwise winding in XZ (+x right, +z down)
+        const nx = -dz / len;
+        const nz = dx / len;
+        const dist = (cx - a.x) * nx + (cz - a.z) * nz;
+        if (dist < radius) {
+          const push = radius - dist;
+          cx += nx * push;
+          cz += nz * push;
+        }
+      }
+    }
+    return { x: cx, z: cz };
   }
 
   getZoneBounds(_zoneIndex: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
-    return { minX: this.minX, maxX: this.maxX, minZ: this.minZ, maxZ: this.maxZ };
+    return LOT_BOUNDS;
   }
 
   getObstacles(): readonly ArenaObstacle[] {
@@ -294,8 +484,8 @@ export class RabatSerkinArena implements GameArena {
 
   getMinimapTransform(w: number, h: number): { toMx: (x: number) => number; toMz: (z: number) => number } {
     return {
-      toMx: (x: number) => ((x + 38) / 76) * w,
-      toMz: (z: number) => ((z + 36) / 74) * h,
+      toMx: (x: number) => ((x + 52) / 106) * w,
+      toMz: (z: number) => ((z + 44) / 86) * h,
     };
   }
 
@@ -304,19 +494,47 @@ export class RabatSerkinArena implements GameArena {
     ctx.fillStyle = '#18242e';
     ctx.fillRect(0, 0, w, h);
 
-    ctx.fillStyle = '#3a414a';
-    ctx.fillRect(toMx(-35), toMz(-28), toMx(35) - toMx(-35), toMz(34) - toMz(-28));
+    // Howard Gardens (East)
+    ctx.fillStyle = '#204930';
+    ctx.fillRect(toMx(46), toMz(-42), w - toMx(46), h);
 
-    // Is-Serkin Storefront
+    // Triq San Pawl (West street past Is-Serkin)
+    ctx.strokeStyle = '#28313b';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(toMx(-58), toMz(28));
+    ctx.lineTo(toMx(-21), toMz(-42));
+    ctx.stroke();
+
+    // True slanted Pjazza Anton Agius polygon
+    ctx.fillStyle = '#3d4550';
+    ctx.strokeStyle = '#8aa0b5';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(toMx(LOT_POLY[0].x), toMz(LOT_POLY[0].z));
+    for (let i = 1; i < LOT_POLY.length; i++) {
+      ctx.lineTo(toMx(LOT_POLY[i].x), toMz(LOT_POLY[i].z));
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Is-Serkin (Crystal Palace Bar) on West side of Triq San Pawl
+    ctx.save();
+    ctx.translate(toMx(-45), toMz(-16));
+    ctx.rotate(-Math.atan2(35, 19));
     ctx.fillStyle = '#1e7844';
-    ctx.fillRect(toMx(-13), toMz(-35), toMx(9) - toMx(-13), toMz(-29) - toMz(-35));
+    ctx.fillRect(-7, -3.5, 14, 7);
+    ctx.restore();
 
-    // Parked car markers
-    ctx.fillStyle = '#8fa4b8';
-    for (const obs of this.staticObstacles) {
-      if (obs.kind === 'box' && obs.label === 'Parked Car') {
-        ctx.fillRect(toMx(obs.minX), toMz(obs.minZ), Math.max(3, toMx(obs.maxX) - toMx(obs.minX)), Math.max(4, toMz(obs.maxZ) - toMz(obs.minZ)));
-      }
+    // Parked car blips at true angled orientations
+    ctx.fillStyle = '#a3b8cc';
+    for (const c of this.carSpots) {
+      ctx.save();
+      ctx.translate(toMx(c.x), toMz(c.z));
+      ctx.rotate(-c.rot);
+      ctx.fillRect(-1.4, -2.5, 2.8, 5);
+      ctx.restore();
     }
   }
 

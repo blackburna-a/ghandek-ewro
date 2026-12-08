@@ -67,7 +67,7 @@ export interface TelegraphZone {
 
 export interface PickupInstance {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
+  kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard' | 'carrot' | 'brick' | 'fireworks_box';
   x: number;
   z: number;
   value: number;
@@ -121,6 +121,29 @@ export interface SlashEffect {
   life: number;
   maxLife: number;
   fromPlayer: boolean;
+}
+
+/** Recursively disposes non-shared Three.js geometries and materials on removed objects. */
+export function disposeObject3D(
+  obj: THREE.Object3D,
+  sharedGeos?: Set<THREE.BufferGeometry>,
+  sharedMats?: Set<THREE.Material>
+): void {
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.geometry && (!sharedGeos || !sharedGeos.has(mesh.geometry))) {
+      mesh.geometry.dispose();
+    }
+    const m = mesh.material;
+    if (m) {
+      const mats = Array.isArray(m) ? m : [m];
+      for (const mat of mats) {
+        if (!sharedMats || !sharedMats.has(mat)) {
+          mat.dispose();
+        }
+      }
+    }
+  });
 }
 
 /** Recursively sets opacity multiplier & visibility on an Object3D tree for player effect opacity slider. */
@@ -430,6 +453,42 @@ interface FloatingTextRef {
   maxLife: number;
 }
 
+interface KarozzinStampedeEffect {
+  group: THREE.Group;
+  wheels: THREE.Mesh[];
+  legs: THREE.Mesh[];
+  cx: number;
+  cz: number;
+  dirX: number;
+  dirZ: number;
+  elapsed: number;
+  duration: number;
+  dustTimer: number;
+}
+
+interface ApartmentDropEffect {
+  group: THREE.Group;
+  building: THREE.Group;
+  ring: THREE.Mesh;
+  x: number;
+  z: number;
+  elapsed: number;
+  warnDur: number;
+  fallDur: number;
+  holdDur: number;
+  totalDur: number;
+  impacted: boolean;
+}
+
+interface FestaNukeEffect {
+  x: number;
+  z: number;
+  elapsed: number;
+  duration: number;
+  nextBurst: number;
+  burstIndex: number;
+}
+
 /**
  * Manages smooth stylized 3D projectiles, pickups, soft particles, expanding rings,
  * and pooled DOM screen-space speech bubbles & floating damage numbers.
@@ -446,6 +505,12 @@ export class EffectsManager {
   private readonly shockDomes: ShockDomeEffect[] = [];
   private readonly pillars: PillarEffect[] = [];
   private readonly slashes: SlashEffect[] = [];
+  private readonly stampedes: KarozzinStampedeEffect[] = [];
+  private readonly apartments: ApartmentDropEffect[] = [];
+  private readonly festaNukes: FestaNukeEffect[] = [];
+
+  private readonly sharedGeos = new Set<THREE.BufferGeometry>();
+  private readonly sharedMats = new Set<THREE.Material>();
 
   private readonly overlayLayer: HTMLDivElement;
   private readonly speechBubbles: SpeechBubbleRef[] = [];
@@ -482,6 +547,13 @@ export class EffectsManager {
 
   constructor(overlayLayer: HTMLDivElement) {
     this.overlayLayer = overlayLayer;
+    this.sharedGeos.add(this.particleGeo);
+    this.sharedGeos.add(this.xpGeo);
+    this.sharedGeos.add(this.pastizziGeo);
+    this.sharedGeos.add(this.bcrsCardGeo);
+    for (const m of this.xpTierMats) this.sharedMats.add(m);
+    this.sharedMats.add(this.euroMat);
+    this.sharedMats.add(this.pastizziMat);
   }
 
   setEffectOpacity(opacity: number): void {
@@ -506,39 +578,97 @@ export class EffectsManager {
     }
   }
 
+  removeProjectileAt(index: number): void {
+    const p = this.projectiles[index];
+    if (!p) return;
+    this.root.remove(p.mesh);
+    disposeObject3D(p.mesh, this.sharedGeos, this.sharedMats);
+    this.projectiles.splice(index, 1);
+  }
+
+  removePickupAt(index: number): void {
+    const pk = this.pickups[index];
+    if (!pk) return;
+    this.root.remove(pk.mesh);
+    disposeObject3D(pk.mesh, this.sharedGeos, this.sharedMats);
+    this.pickups.splice(index, 1);
+  }
+
   clearAll(): void {
-    for (const p of this.projectiles) this.root.remove(p.mesh);
+    for (const p of this.projectiles) {
+      this.root.remove(p.mesh);
+      disposeObject3D(p.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.projectiles.length = 0;
 
-    for (const pk of this.pickups) this.root.remove(pk.mesh);
+    for (const pk of this.pickups) {
+      this.root.remove(pk.mesh);
+      disposeObject3D(pk.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.pickups.length = 0;
 
-    for (const d of this.decoys) this.root.remove(d.mesh);
+    for (const d of this.decoys) {
+      this.root.remove(d.mesh);
+      disposeObject3D(d.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.decoys.length = 0;
 
-    for (const h of this.hazardZones) this.root.remove(h.mesh);
+    for (const h of this.hazardZones) {
+      this.root.remove(h.mesh);
+      disposeObject3D(h.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.hazardZones.length = 0;
 
     for (const tg of this.telegraphs) {
       this.root.remove(tg.outerMesh);
       this.root.remove(tg.innerMesh);
+      disposeObject3D(tg.outerMesh, this.sharedGeos, this.sharedMats);
+      disposeObject3D(tg.innerMesh, this.sharedGeos, this.sharedMats);
     }
     this.telegraphs.length = 0;
 
-    for (const pt of this.particles) this.root.remove(pt.mesh);
+    for (const pt of this.particles) {
+      this.root.remove(pt.mesh);
+      disposeObject3D(pt.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.particles.length = 0;
 
-    for (const r of this.rings) this.root.remove(r.mesh);
+    for (const r of this.rings) {
+      this.root.remove(r.mesh);
+      disposeObject3D(r.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.rings.length = 0;
 
-    for (const d of this.shockDomes) this.root.remove(d.mesh);
+    for (const d of this.shockDomes) {
+      this.root.remove(d.mesh);
+      disposeObject3D(d.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.shockDomes.length = 0;
 
-    for (const pl of this.pillars) this.root.remove(pl.mesh);
+    for (const pl of this.pillars) {
+      this.root.remove(pl.mesh);
+      disposeObject3D(pl.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.pillars.length = 0;
 
-    for (const sl of this.slashes) this.root.remove(sl.mesh);
+    for (const sl of this.slashes) {
+      this.root.remove(sl.mesh);
+      disposeObject3D(sl.mesh, this.sharedGeos, this.sharedMats);
+    }
     this.slashes.length = 0;
+
+    for (const st of this.stampedes) {
+      this.root.remove(st.group);
+      disposeObject3D(st.group, this.sharedGeos, this.sharedMats);
+    }
+    this.stampedes.length = 0;
+
+    for (const ap of this.apartments) {
+      this.root.remove(ap.group);
+      disposeObject3D(ap.group, this.sharedGeos, this.sharedMats);
+    }
+    this.apartments.length = 0;
+    this.festaNukes.length = 0;
 
     for (const b of this.speechBubbles) b.el.remove();
     this.speechBubbles.length = 0;
@@ -693,6 +823,13 @@ export class EffectsManager {
   }
 
   spawnRing(x: number, z: number, color: number, startScale: number, endScale: number, duration = 0.34, fromPlayer = true): void {
+    while (this.rings.length >= 24) {
+      const old = this.rings.shift();
+      if (old) {
+        this.root.remove(old.mesh);
+        disposeObject3D(old.mesh, this.sharedGeos, this.sharedMats);
+      }
+    }
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.75, 1.0, 28),
       new THREE.MeshBasicMaterial({
@@ -711,6 +848,13 @@ export class EffectsManager {
   }
 
   spawnShockDome(x: number, z: number, color: number, maxRadius = 6.5, duration = 0.52, fromPlayer = true): void {
+    while (this.shockDomes.length >= 16) {
+      const old = this.shockDomes.shift();
+      if (old) {
+        this.root.remove(old.mesh);
+        disposeObject3D(old.mesh, this.sharedGeos, this.sharedMats);
+      }
+    }
     const geo = new THREE.SphereGeometry(1, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.5);
     const mat = new THREE.MeshBasicMaterial({
       color,
@@ -753,6 +897,13 @@ export class EffectsManager {
     duration = 0.24,
     fromPlayer = true
   ): void {
+    while (this.slashes.length >= 24) {
+      const old = this.slashes.shift();
+      if (old) {
+        this.root.remove(old.mesh);
+        disposeObject3D(old.mesh, this.sharedGeos, this.sharedMats);
+      }
+    }
     const geo = new THREE.RingGeometry(radius * 0.48, radius, 20, 1, 0, sweepAngle * 0.72);
     const mat = new THREE.MeshBasicMaterial({
       color,
@@ -775,6 +926,13 @@ export class EffectsManager {
   spawnBurst(x: number, y: number, z: number, color: number, count = 8, speed = 5, fromPlayer = false): void {
     const alpha = fromPlayer ? this.effectOpacity : 1;
     if (alpha <= 0.015) return;
+    while (this.particles.length + count > 140 && this.particles.length > 0) {
+      const old = this.particles.shift();
+      if (old) {
+        this.root.remove(old.mesh);
+        disposeObject3D(old.mesh, this.sharedGeos, this.sharedMats);
+      }
+    }
     const mat = new THREE.MeshBasicMaterial({ color, transparent: alpha < 0.99, opacity: alpha });
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.particleGeo, mat);
@@ -844,6 +1002,7 @@ export class EffectsManager {
       this.applyXpTierVisual(bestA);
 
       this.root.remove(bestB.mesh);
+      disposeObject3D(bestB.mesh, this.sharedGeos, this.sharedMats);
       const rmIdx = this.pickups.indexOf(bestB);
       if (rmIdx !== -1) this.pickups.splice(rmIdx, 1);
       pool = unmagXp();
@@ -878,6 +1037,7 @@ export class EffectsManager {
     const tier = this.getEuroTier(pk.value);
     const parent = pk.mesh.parent ?? this.root;
     parent.remove(pk.mesh);
+    disposeObject3D(pk.mesh, this.sharedGeos, this.sharedMats);
     const nextMesh = this.buildEuroCoinStackMesh(tier);
     nextMesh.position.set(pk.x, 0.55, pk.z);
     parent.add(nextMesh);
@@ -914,6 +1074,7 @@ export class EffectsManager {
       this.applyEuroTierVisual(bestA);
 
       this.root.remove(bestB.mesh);
+      disposeObject3D(bestB.mesh, this.sharedGeos, this.sharedMats);
       const rmIdx = this.pickups.indexOf(bestB);
       if (rmIdx !== -1) this.pickups.splice(rmIdx, 1);
       pool = unmagEuro();
@@ -921,7 +1082,7 @@ export class EffectsManager {
   }
 
   spawnPickup(
-    kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard',
+    kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard' | 'carrot' | 'brick' | 'fireworks_box',
     x: number,
     z: number,
     value: number
@@ -940,6 +1101,7 @@ export class EffectsManager {
           emissiveIntensity: 0.4,
           roughness: 0.3,
         });
+        this.sharedMats.add(this.bcrsCardMat);
       }
       const g = new THREE.Group();
       const card = new THREE.Mesh(this.bcrsCardGeo, this.bcrsCardMat);
@@ -1017,6 +1179,77 @@ export class EffectsManager {
       halo.position.y = -0.32;
       g.add(crust, filling, halo);
       mesh = g;
+    } else if (kind === 'carrot') {
+      const g = new THREE.Group();
+      const rootCone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.14, 0.62, 8),
+        new THREE.MeshStandardMaterial({ color: 0xff7b1c, emissive: 0x7a2b04, emissiveIntensity: 0.4, roughness: 0.45 })
+      );
+      rootCone.rotation.z = Math.PI * 0.72;
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x35c953, emissive: 0x0f5c20, roughness: 0.55 });
+      for (const ang of [-0.3, 0, 0.3]) {
+        const frond = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.06), leafMat);
+        frond.position.set(0.24, 0.16, Math.sin(ang) * 0.08);
+        frond.rotation.z = -0.5 + ang;
+        g.add(frond);
+      }
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.42, 0.56, 18),
+        new THREE.MeshBasicMaterial({ color: 0xff8c2b, side: THREE.DoubleSide, transparent: true, opacity: 0.84 })
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = -0.32;
+      g.add(rootCone, halo);
+      mesh = g;
+    } else if (kind === 'brick') {
+      const g = new THREE.Group();
+      const block = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.32, 0.34),
+        new THREE.MeshStandardMaterial({ color: 0xd9a86c, emissive: 0x5c3614, emissiveIntensity: 0.35, roughness: 0.75 })
+      );
+      const holeMat = new THREE.MeshStandardMaterial({ color: 0x3d2410, roughness: 0.9 });
+      for (const hx of [-0.15, 0.15]) {
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 0.18), holeMat);
+        core.position.x = hx;
+        g.add(core);
+      }
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.44, 0.58, 18),
+        new THREE.MeshBasicMaterial({ color: 0xf5b851, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = -0.32;
+      g.add(block, halo);
+      mesh = g;
+    } else if (kind === 'fireworks_box') {
+      const g = new THREE.Group();
+      const crate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.42, 0.56),
+        new THREE.MeshStandardMaterial({ color: 0xc92a2a, emissive: 0x630d0d, emissiveIntensity: 0.45, roughness: 0.42 })
+      );
+      const ribbon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.59, 0.12, 0.59),
+        new THREE.MeshStandardMaterial({ color: 0xffd94a, emissive: 0x805a08, roughness: 0.3 })
+      );
+      const tubeCols = [0xff4d6d, 0x34d6c4, 0xffd94a, 0xc77dff];
+      for (let i = 0; i < 4; i++) {
+        const tx = (i % 2 === 0 ? -0.14 : 0.14);
+        const tz = (i < 2 ? -0.14 : 0.14);
+        const tube = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.06, 0.28, 8),
+          new THREE.MeshStandardMaterial({ color: tubeCols[i], emissive: tubeCols[i], emissiveIntensity: 0.45 })
+        );
+        tube.position.set(tx, 0.26, tz);
+        g.add(tube);
+      }
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.48, 0.64, 20),
+        new THREE.MeshBasicMaterial({ color: 0xffd94a, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = -0.32;
+      g.add(crate, ribbon, halo);
+      mesh = g;
     } else {
       const m = new THREE.Mesh(this.pastizziGeo, this.pastizziMat);
       m.scale.set(1.3, 0.68, 0.9);
@@ -1031,7 +1264,15 @@ export class EffectsManager {
       x,
       z,
       value,
-      life: kind === 'bcrs_ticket' || kind === 'skateboard' || kind === 'imqaret' ? 38 : 26,
+      life:
+        kind === 'bcrs_ticket' ||
+        kind === 'skateboard' ||
+        kind === 'imqaret' ||
+        kind === 'carrot' ||
+        kind === 'brick' ||
+        kind === 'fireworks_box'
+          ? 38
+          : 26,
       bobPhase: Math.random() * Math.PI * 2,
       mesh,
     };
@@ -1067,6 +1308,178 @@ export class EffectsManager {
     g.add(body, ring);
     this.root.add(g);
     this.decoys.push({ x, z, life: duration, mesh: g });
+  }
+
+  /** Spawns a 5-lane herd of horses pulling old-school Maltese karozzin carriages rushing across the arena. */
+  spawnKarozzinStampede(centerX: number, centerZ: number, dirX: number, dirZ: number): void {
+    const group = new THREE.Group();
+    const wheels: THREE.Mesh[] = [];
+    const legs: THREE.Mesh[] = [];
+    const yaw = Math.atan2(dirX, dirZ);
+
+    const horseMat = new THREE.MeshStandardMaterial({ color: 0x6b3a1c, roughness: 0.72 });
+    const maneMat = new THREE.MeshStandardMaterial({ color: 0x1e140d, roughness: 0.85 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c2d1f, roughness: 0.65 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xf5c644, metalness: 0.65, roughness: 0.3 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xf6eedb, roughness: 0.75 });
+    const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.1, 12);
+    const legGeo = new THREE.BoxGeometry(0.14, 0.6, 0.14);
+
+    for (const laneOffset of [-8, -4, 0, 4, 8]) {
+      const unit = new THREE.Group();
+      unit.position.set(laneOffset, 0, 0);
+
+      // Horse (leading at z = +1.4)
+      const hBody = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.65, 1.45), horseMat);
+      hBody.position.set(0, 0.92, 1.45);
+      const hNeck = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.68, 0.42), horseMat);
+      hNeck.position.set(0, 1.38, 2.05);
+      hNeck.rotation.x = 0.45;
+      const hHead = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.62), horseMat);
+      hHead.position.set(0, 1.56, 2.38);
+      hHead.rotation.x = 0.25;
+      const hMane = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.64, 0.18), maneMat);
+      hMane.position.set(0, 1.44, 1.92);
+      hMane.rotation.x = 0.45;
+      unit.add(hBody, hNeck, hHead, hMane);
+
+      for (const [lx, lz] of [
+        [-0.22, 1.95],
+        [0.22, 1.95],
+        [-0.22, 0.95],
+        [0.22, 0.95],
+      ]) {
+        const leg = new THREE.Mesh(legGeo, horseMat);
+        leg.position.set(lx, 0.42, lz);
+        unit.add(leg);
+        legs.push(leg);
+      }
+
+      // Traditional Wooden Karozzin Carriage (at z = -1.1)
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.95, 1.8), woodMat);
+      cab.position.set(0, 1.05, -1.05);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.18, 2.0), canopyMat);
+      roof.position.set(0, 2.15, -1.05);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.12, 1.84), brassMat);
+      trim.position.set(0, 1.5, -1.05);
+      unit.add(cab, roof, trim);
+
+      for (const sx of [-0.6, 0.6]) {
+        for (const pz of [-1.85, -0.35]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.68, 6), brassMat);
+          post.position.set(sx, 1.82, pz);
+          unit.add(post);
+        }
+        const wheel = new THREE.Mesh(wheelGeo, brassMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(sx + Math.sign(sx) * 0.14, 0.45, -1.05);
+        unit.add(wheel);
+        wheels.push(wheel);
+      }
+
+      // Trace shafts linking horse to carriage
+      for (const sx of [-0.38, 0.38]) {
+        const pole = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.6), woodMat);
+        pole.position.set(sx, 0.85, 0.35);
+        unit.add(pole);
+      }
+
+      group.add(unit);
+    }
+
+    group.rotation.y = yaw;
+    group.position.set(centerX - dirX * 22, 0, centerZ - dirZ * 22);
+    this.root.add(group);
+    this.stampedes.push({
+      group,
+      wheels,
+      legs,
+      cx: centerX,
+      cz: centerZ,
+      dirX,
+      dirZ,
+      elapsed: 0,
+      duration: 2.4,
+      dustTimer: 0,
+    });
+  }
+
+  /** Drops an entire 4-storey Maltese limestone apartment block onto enemies. */
+  spawnApartmentDrop(x: number, z: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(9.6, 11.4, 36),
+      new THREE.MeshBasicMaterial({ color: 0xff5a36, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    group.add(ring);
+
+    const building = new THREE.Group();
+    building.position.y = 28;
+    const stone = new THREE.MeshStandardMaterial({ color: 0xe6d2a4, roughness: 0.82 });
+    const balconyMat = new THREE.MeshStandardMaterial({ color: 0x1c5c3b, roughness: 0.65 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x26445e, metalness: 0.45, roughness: 0.25 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.7 });
+    const craneMat = new THREE.MeshStandardMaterial({ color: 0xf5c644, roughness: 0.45 });
+
+    const block = new THREE.Mesh(new THREE.BoxGeometry(9.6, 13.5, 8.2), stone);
+    block.position.y = 6.75;
+    block.castShadow = true;
+    building.add(block);
+
+    // Traditional Maltese closed timber balconies (gallariji) across stories
+    for (const floorY of [3.2, 6.4, 9.6, 12.2]) {
+      for (const side of [-1, 1]) {
+        const gal = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.9, 1.0), balconyMat);
+        gal.position.set(side * 2.2, floorY, 4.4);
+        const galBack = gal.clone();
+        galBack.position.z = -4.4;
+        building.add(gal, galBack);
+      }
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 8.35), glassMat);
+      win.position.set(0, floorY, 0);
+      building.add(win);
+    }
+
+    // Rooftop water tank + mini crane boom
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.4, 12), tankMat);
+    tank.position.set(-2.5, 14.2, -1.5);
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.8, 0.45), craneMat);
+    mast.position.set(2.4, 15.4, 1.2);
+    const jib = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.42, 0.42), craneMat);
+    jib.position.set(0.2, 17.2, 1.2);
+    building.add(tank, mast, jib);
+
+    group.add(building);
+    this.root.add(group);
+    this.apartments.push({
+      group,
+      building,
+      ring,
+      x,
+      z,
+      elapsed: 0,
+      warnDur: 0.22,
+      fallDur: 0.34,
+      holdDur: 1.05,
+      totalDur: 1.95,
+      impacted: false,
+    });
+  }
+
+  /** Launches rapid Malta Festa firework volleys across the arena. */
+  spawnFestaFireworksNuke(x: number, z: number): void {
+    this.festaNukes.push({
+      x,
+      z,
+      elapsed: 0,
+      duration: 0.95,
+      nextBurst: 0,
+      burstIndex: 0,
+    });
   }
 
   spawnSpeechBubble(x: number, y: number, z: number, text: string, isStudent = false, duration = 2.2): void {
@@ -1109,6 +1522,7 @@ export class EffectsManager {
       p.life -= dt;
       if (p.life <= 0) {
         this.root.remove(p.mesh);
+        disposeObject3D(p.mesh, this.sharedGeos, this.sharedMats);
         this.particles.splice(i, 1);
         continue;
       }
@@ -1125,6 +1539,7 @@ export class EffectsManager {
       r.life -= dt;
       if (r.life <= 0) {
         this.root.remove(r.mesh);
+        disposeObject3D(r.mesh, this.sharedGeos, this.sharedMats);
         this.rings.splice(i, 1);
         continue;
       }
@@ -1141,6 +1556,7 @@ export class EffectsManager {
       d.life -= dt;
       if (d.life <= 0) {
         this.root.remove(d.mesh);
+        disposeObject3D(d.mesh, this.sharedGeos, this.sharedMats);
         this.shockDomes.splice(i, 1);
         continue;
       }
@@ -1157,6 +1573,7 @@ export class EffectsManager {
       pl.life -= dt;
       if (pl.life <= 0) {
         this.root.remove(pl.mesh);
+        disposeObject3D(pl.mesh, this.sharedGeos, this.sharedMats);
         this.pillars.splice(i, 1);
         continue;
       }
@@ -1172,6 +1589,7 @@ export class EffectsManager {
       sl.life -= dt;
       if (sl.life <= 0) {
         this.root.remove(sl.mesh);
+        disposeObject3D(sl.mesh, this.sharedGeos, this.sharedMats);
         this.slashes.splice(i, 1);
         continue;
       }
@@ -1188,6 +1606,7 @@ export class EffectsManager {
       d.mesh.rotation.y += dt * 4.5;
       if (d.life <= 0) {
         this.root.remove(d.mesh);
+        disposeObject3D(d.mesh, this.sharedGeos, this.sharedMats);
         this.decoys.splice(i, 1);
       }
     }
@@ -1197,6 +1616,7 @@ export class EffectsManager {
       h.life -= dt;
       if (h.life <= 0) {
         this.root.remove(h.mesh);
+        disposeObject3D(h.mesh, this.sharedGeos, this.sharedMats);
         this.hazardZones.splice(i, 1);
         continue;
       }
@@ -1235,8 +1655,91 @@ export class EffectsManager {
       if (tg.life <= 0) {
         this.root.remove(tg.outerMesh);
         this.root.remove(tg.innerMesh);
+        disposeObject3D(tg.outerMesh, this.sharedGeos, this.sharedMats);
+        disposeObject3D(tg.innerMesh, this.sharedGeos, this.sharedMats);
         this.telegraphs.splice(i, 1);
         tg.onTrigger();
+      }
+    }
+
+    // Animate charging Karozzin horses & carriages
+    for (let i = this.stampedes.length - 1; i >= 0; i--) {
+      const st = this.stampedes[i];
+      st.elapsed += dt;
+      if (st.elapsed >= st.duration) {
+        this.root.remove(st.group);
+        disposeObject3D(st.group, this.sharedGeos, this.sharedMats);
+        this.stampedes.splice(i, 1);
+        continue;
+      }
+      const prog = -22 + (st.elapsed / st.duration) * 44;
+      st.group.position.set(st.cx + st.dirX * prog, 0, st.cz + st.dirZ * prog);
+      for (const w of st.wheels) w.rotation.x += dt * 16;
+      const gallop = st.elapsed * 22;
+      for (let li = 0; li < st.legs.length; li++) {
+        st.legs[li].rotation.x = Math.sin(gallop + li * 1.4) * 0.65;
+      }
+      st.dustTimer -= dt;
+      if (st.dustTimer <= 0) {
+        st.dustTimer = 0.08;
+        this.spawnBurst(st.group.position.x, 0.3, st.group.position.z, 0xd8c39b, 4, 4.0, true);
+      }
+    }
+
+    // Animate falling Maltese limestone apartment blocks
+    for (let i = this.apartments.length - 1; i >= 0; i--) {
+      const ap = this.apartments[i];
+      ap.elapsed += dt;
+      if (ap.elapsed >= ap.totalDur) {
+        this.root.remove(ap.group);
+        disposeObject3D(ap.group, this.sharedGeos, this.sharedMats);
+        this.apartments.splice(i, 1);
+        continue;
+      }
+      const t = ap.elapsed;
+      if (t < ap.warnDur) {
+        ap.building.position.y = 28;
+        ap.ring.scale.setScalar(0.85 + Math.sin(t * 36) * 0.12);
+      } else if (t < ap.warnDur + ap.fallDur) {
+        const u = (t - ap.warnDur) / ap.fallDur;
+        ap.building.position.y = 28 * (1 - u * u);
+      } else {
+        ap.building.position.y = 0;
+        if (!ap.impacted) {
+          ap.impacted = true;
+          ap.ring.visible = false;
+          this.spawnShockDome(ap.x, ap.z, 0xf2c97d, 11.5, 0.55, false);
+          this.spawnRing(ap.x, ap.z, 0xffd94a, 2.0, 12.0, 0.45, false);
+          this.spawnBurst(ap.x, 1.2, ap.z, 0xe8d5aa, 22, 11.0, false);
+        }
+        const fadeStart = ap.warnDur + ap.fallDur + ap.holdDur;
+        if (t > fadeStart) {
+          const sink = (t - fadeStart) / Math.max(0.05, ap.totalDur - fadeStart);
+          ap.building.position.y = -sink * 14.5;
+        }
+      }
+    }
+
+    // Staggered Festa Fireworks Nuke bursts
+    const nukePalette = [0xff4d6d, 0xffd94a, 0x34d6c4, 0xc77dff, 0xffffff];
+    for (let i = this.festaNukes.length - 1; i >= 0; i--) {
+      const fn = this.festaNukes[i];
+      fn.elapsed += dt;
+      while (fn.elapsed >= fn.nextBurst && fn.burstIndex < 12) {
+        const ang = (fn.burstIndex / 12) * Math.PI * 2 + fn.burstIndex * 0.4;
+        const dist = fn.burstIndex === 0 ? 0 : 4 + ((fn.burstIndex * 3.7) % 12);
+        const bx = fn.x + Math.cos(ang) * dist;
+        const bz = fn.z + Math.sin(ang) * dist;
+        const col = nukePalette[fn.burstIndex % nukePalette.length];
+        this.spawnRing(bx, bz, col, 0.8, 7.5, 0.42, false);
+        this.spawnEnergyPillar(bx, bz, col, 1.0, 10.5, 0.45, false);
+        this.spawnShockDome(bx, bz, col, 6.8, 0.42, false);
+        this.spawnBurst(bx, 1.4, bz, col, 10, 9.5, false);
+        fn.burstIndex += 1;
+        fn.nextBurst += 0.075;
+      }
+      if (fn.elapsed >= fn.duration && fn.burstIndex >= 12) {
+        this.festaNukes.splice(i, 1);
       }
     }
 

@@ -119,6 +119,8 @@ export class CombatSystem {
     mesh: THREE.Group;
   } | null = null;
   private vendorSpawnTimer = 60;
+  private activeStampedes: { cx: number; cz: number; dirX: number; dirZ: number; elapsed: number; duration: number; hitIds: Set<number> }[] = [];
+  private pendingApartments: { x: number; z: number; timer: number }[] = [];
 
   private arena: GameArena;
   private readonly effects: EffectsManager;
@@ -253,6 +255,8 @@ export class CombatSystem {
     if (this.playerVisual) {
       this.actorGroup.remove(this.playerVisual.root);
     }
+    this.activeStampedes.length = 0;
+    this.pendingApartments.length = 0;
     this.dismissVendor(false);
   }
 
@@ -484,7 +488,7 @@ export class CombatSystem {
     const def = BEGGARS[type];
     const diff = DIFFICULTIES[run.difficultyId];
     const mapDuration = MAP_CONFIGS[run.mapId].durationSec;
-    const coopMult = 1 + this.coopPeers.size;
+    const coopMult = this.coopPeers.size > 0 ? (1 + this.coopPeers.size) * 0.86 : 1;
     const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - mapDuration) / 60) : 0;
     const waveScale =
       (1 + (run.waveNumber - 1) * 0.1) *
@@ -882,7 +886,66 @@ export class CombatSystem {
     this.updateProjectiles(dt, run, bounds, obstacles);
     this.updateBeggars(dt, run, bounds, obstacles);
     this.updatePickups(dt, run);
+    this.updateSpectacleEffects(dt, run);
     this.updateVendorEvent(dt, run, obstacles);
+  }
+
+  private updateSpectacleEffects(dt: number, run: RunState): void {
+    for (let i = this.activeStampedes.length - 1; i >= 0; i--) {
+      const st = this.activeStampedes[i];
+      st.elapsed += dt;
+      const prog = -22 + (st.elapsed / st.duration) * 44;
+      const perpX = -st.dirZ;
+      const perpZ = st.dirX;
+      for (const b of [...this.beggars]) {
+        if (st.hitIds.has(b.id)) continue;
+        const relX = b.x - st.cx;
+        const relZ = b.z - st.cz;
+        const along = relX * st.dirX + relZ * st.dirZ;
+        const perp = Math.abs(relX * perpX + relZ * perpZ);
+        if (perp <= 10.5 && Math.abs(along - prog) <= 4.5) {
+          st.hitIds.add(b.id);
+          this.damageBeggar(
+            b,
+            220 * run.stats.damageMult,
+            st.dirX * 22,
+            st.dirZ * 22,
+            run,
+            true
+          );
+          this.emitBurst(b.x, 1.0, b.z, 0xff8c2b, 8, 6.5);
+        }
+      }
+      if (st.elapsed >= st.duration) {
+        this.activeStampedes.splice(i, 1);
+      }
+    }
+
+    for (let i = this.pendingApartments.length - 1; i >= 0; i--) {
+      const ap = this.pendingApartments[i];
+      ap.timer -= dt;
+      if (ap.timer <= 0) {
+        this.pendingApartments.splice(i, 1);
+        this.sound.playActiveSkill();
+        this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
+        this.callbacks.onCameraShake(0.95);
+        for (const b of [...this.beggars]) {
+          const dx = b.x - ap.x;
+          const dz = b.z - ap.z;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= 11.5 + b.radius) {
+            this.damageBeggar(
+              b,
+              360 * run.stats.damageMult,
+              (dx / d) * 19,
+              (dz / d) * 19,
+              run,
+              true
+            );
+          }
+        }
+      }
+    }
   }
 
   private updateVendorEvent(
@@ -1641,8 +1704,7 @@ export class CombatSystem {
         p.z > bounds.maxZ + 2 ||
         this.pointHitsObstacle(p.x, p.z, obstacles)
       ) {
-        this.effects.root.remove(p.mesh);
-        projs.splice(i, 1);
+        this.effects.removeProjectileAt(i);
         continue;
       }
 
@@ -1666,8 +1728,7 @@ export class CombatSystem {
           }
         }
         if (hitStudent) {
-          this.effects.root.remove(p.mesh);
-          projs.splice(i, 1);
+          this.effects.removeProjectileAt(i);
         }
         continue;
       }
@@ -1743,8 +1804,7 @@ export class CombatSystem {
 
           p.pierceLeft--;
           if (p.pierceLeft <= 0) {
-            this.effects.root.remove(p.mesh);
-            projs.splice(i, 1);
+            this.effects.removeProjectileAt(i);
             removed = true;
             break;
           }
@@ -2040,9 +2100,16 @@ export class CombatSystem {
     b.hp -= dmg;
     b.hitFlashTimer = 0.1;
 
-    const kbResist = b.def.isBoss ? 0.2 : b.type === 'blocker' ? 0.45 : 1.0;
+    const kbResist = b.def.isBoss ? 0.06 : b.type === 'blocker' ? 0.45 : 1.0;
     b.knockVx += kx * kbResist;
     b.knockVz += kz * kbResist;
+    if (b.def.isBoss) {
+      const kSpd = Math.hypot(b.knockVx, b.knockVz);
+      if (kSpd > 2.4) {
+        b.knockVx = (b.knockVx / kSpd) * 2.4;
+        b.knockVz = (b.knockVz / kSpd) * 2.4;
+      }
+    }
 
     this.sound.playHitEnemy();
     this.emitFloatText(
@@ -2087,6 +2154,18 @@ export class CombatSystem {
     if (imqaretCount < 1 && run.rng.chance(b.def.isBoss ? 0.08 : 0.0045 + run.stats.luck * 0.006)) {
       this.effects.spawnPickup('imqaret', b.x - 0.25, b.z + 0.5, 1);
     }
+    const carrotCount = this.effects.pickups.filter((pk) => pk.kind === 'carrot').length;
+    if (carrotCount < 1 && run.rng.chance(b.def.isBoss ? 0.1 : 0.006 + run.stats.luck * 0.008)) {
+      this.effects.spawnPickup('carrot', b.x + 0.55, b.z + 0.35, 1);
+    }
+    const brickCount = this.effects.pickups.filter((pk) => pk.kind === 'brick').length;
+    if (brickCount < 1 && run.rng.chance(b.def.isBoss ? 0.1 : 0.006 + run.stats.luck * 0.008)) {
+      this.effects.spawnPickup('brick', b.x - 0.55, b.z - 0.35, 1);
+    }
+    const fwBoxCount = this.effects.pickups.filter((pk) => pk.kind === 'fireworks_box').length;
+    if (fwBoxCount < 1 && run.rng.chance(b.def.isBoss ? 0.06 : 0.0038 + run.stats.luck * 0.005)) {
+      this.effects.spawnPickup('fireworks_box', b.x + 0.2, b.z - 0.55, 1);
+    }
     const cigCount = this.effects.pickups.filter((pk) => pk.kind === 'cigarette').length;
     if (cigCount < 3 && run.rng.chance(0.022 + run.stats.luck * 0.03)) {
       this.effects.spawnPickup('cigarette', b.x + 0.35, b.z + 0.35, 1);
@@ -2110,7 +2189,8 @@ export class CombatSystem {
     if (this.playerDowned) return;
     if (!ignoreInvuln && this.playerHitInvuln > 0) return;
     const nightMult = run.nightMode ? 2.0 : 1.0;
-    const finalDmg = Math.max(ignoreInvuln ? 1 : 2, Math.round(rawDmg * nightMult - (ignoreInvuln ? 0 : run.stats.armor)));
+    const coopDmgMult = this.coopPeers.size > 0 ? 0.88 : 1.0;
+    const finalDmg = Math.max(ignoreInvuln ? 1 : 2, Math.round(rawDmg * nightMult * coopDmgMult - (ignoreInvuln ? 0 : run.stats.armor)));
     run.stats.hp = Math.max(0, run.stats.hp - finalDmg);
     if (!ignoreInvuln) this.playerHitInvuln = 0.55;
     this.sound.playPlayerHit();
@@ -2156,7 +2236,8 @@ export class CombatSystem {
   private damagePeer(peer: CoopPeerState, rawDmg: number, ignoreInvuln = false, nightMode = false): void {
     if (peer.downed) return;
     if (!ignoreInvuln && peer.hitInvuln > 0) return;
-    const finalDmg = Math.max(1, Math.round(rawDmg * (nightMode ? 2.0 : 1.0)));
+    const coopDmgMult = this.coopPeers.size > 0 ? 0.88 : 1.0;
+    const finalDmg = Math.max(1, Math.round(rawDmg * (nightMode ? 2.0 : 1.0) * coopDmgMult));
     peer.hp = Math.max(0, peer.hp - finalDmg);
     if (!ignoreInvuln) peer.hitInvuln = 0.55;
     this.emitNetEvent({ kind: 'sfx', sound: 'playerHit' });
@@ -2188,8 +2269,7 @@ export class CombatSystem {
       const pk = pickups[i];
       pk.life -= dt;
       if (pk.life <= 0) {
-        this.effects.root.remove(pk.mesh);
-        pickups.splice(i, 1);
+        this.effects.removePickupAt(i);
         continue;
       }
 
@@ -2208,8 +2288,7 @@ export class CombatSystem {
       }
 
       if (dist < 0.95) {
-        this.effects.root.remove(pk.mesh);
-        pickups.splice(i, 1);
+        this.effects.removePickupAt(i);
         if (pk.kind === 'xp') {
           this.sound.playPickupXp();
           this.emitNetEvent({ kind: 'sfx', sound: 'pickupXp' });
@@ -2272,6 +2351,54 @@ export class CombatSystem {
           } else if (nearest.peer) {
             nearest.peer.hp = nearest.peer.maxHp;
             this.emitFloatText(nearest.x, 2.4, nearest.z, '🍯 IMQARET! FULL ĦAJJA!', 'heal');
+          }
+        } else if (pk.kind === 'carrot') {
+          this.sound.playBossHorn();
+          this.emitNetEvent({ kind: 'sfx', sound: 'bossHorn' });
+          this.callbacks.onCameraShake(0.55);
+          const dirX = run.rng.chance(0.5) ? 1 : -1;
+          const dirZ = 0;
+          this.effects.spawnKarozzinStampede(nearest.x, nearest.z, dirX, dirZ);
+          this.emitNetEvent({ kind: 'karozzin_stampede', x: nearest.x, z: nearest.z, dirX, dirZ });
+          this.activeStampedes.push({
+            cx: nearest.x,
+            cz: nearest.z,
+            dirX,
+            dirZ,
+            elapsed: 0,
+            duration: 2.4,
+            hitIds: new Set(),
+          });
+          this.emitFloatText(nearest.x, 2.5, nearest.z, '🥕🐎 KAROZZIN STAMPEDE!', 'crit');
+          this.callbacks.onAnnouncement('🥕 Karozzin Stampede!', 'Maltese horses & carriages charge across the road!');
+        } else if (pk.kind === 'brick') {
+          this.sound.playActiveSkill();
+          this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
+          const nearby = this.beggars.filter((b) => Math.hypot(b.x - nearest.x, b.z - nearest.z) <= 20);
+          const chosen = nearby.length > 0 ? run.rng.pick(nearby) : this.beggars.length > 0 ? run.rng.pick(this.beggars) : null;
+          const tx = chosen ? chosen.x : nearest.x;
+          const tz = chosen ? chosen.z : nearest.z;
+          this.effects.spawnApartmentDrop(tx, tz);
+          this.emitNetEvent({ kind: 'apartment_drop', x: tx, z: tz });
+          this.pendingApartments.push({ x: tx, z: tz, timer: 0.56 });
+          this.emitFloatText(nearest.x, 2.5, nearest.z, '🧱 APARTMENT INCOMING!', 'crit');
+          this.callbacks.onAnnouncement('🧱 Malta Apartment Drop!', 'A fresh 4-storey block is landing on the crowd!');
+        } else if (pk.kind === 'fireworks_box') {
+          this.sound.playLevelUp();
+          this.sound.playActiveSkill();
+          this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+          this.callbacks.onCameraShake(1.0);
+          this.effects.spawnFestaFireworksNuke(nearest.x, nearest.z);
+          this.emitNetEvent({ kind: 'festa_nuke', x: nearest.x, z: nearest.z });
+          this.emitFloatText(nearest.x, 2.6, nearest.z, '🎆 FESTA FIREWORKS NUKE!', 'crit');
+          this.callbacks.onAnnouncement('🎆 Kaxxa Murtali!', 'All regular beggars wiped out — Bosses heavily damaged!');
+          for (const b of [...this.beggars]) {
+            if (b.def.isBoss) {
+              const bossDmg = Math.max(450 * run.stats.damageMult, Math.round(b.maxHp * 0.35));
+              this.damageBeggar(b, bossDmg, 0, 0, run, true);
+            } else {
+              this.damageBeggar(b, b.hp + 999, 0, 0, run, true);
+            }
           }
         } else {
           this.sound.playHeal();

@@ -7,7 +7,7 @@ import type {
   WorldSnapshot,
 } from '../types';
 import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
-import { EffectsManager, applyObjectOpacity, buildProjectileVisualMesh, buildTallinjaCardMesh } from '../scene/EffectsManager';
+import { EffectsManager, applyObjectOpacity, buildProjectileVisualMesh, buildTallinjaCardMesh, disposeObject3D } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 
 interface MirrorPlayer {
@@ -82,19 +82,36 @@ export class ClientMirror {
   clear(): void {
     for (const p of this.players.values()) {
       this.root.remove(p.visual.root);
-      for (const c of p.orbitCards) this.root.remove(c);
+      disposeObject3D(p.visual.root);
+      for (const c of p.orbitCards) {
+        this.root.remove(c);
+        disposeObject3D(c);
+      }
     }
     this.players.clear();
-    for (const b of this.beggars.values()) this.root.remove(b.visual.root);
+    for (const b of this.beggars.values()) {
+      this.root.remove(b.visual.root);
+      disposeObject3D(b.visual.root);
+    }
     this.beggars.clear();
-    for (const pr of this.projectiles.values()) this.root.remove(pr.mesh);
+    for (const pr of this.projectiles.values()) {
+      this.root.remove(pr.mesh);
+      disposeObject3D(pr.mesh);
+    }
     this.projectiles.clear();
-    for (const pk of this.pickups.values()) this.root.remove(pk.mesh);
+    for (const pk of this.pickups.values()) {
+      this.root.remove(pk.mesh);
+      disposeObject3D(pk.mesh);
+    }
     this.pickups.clear();
-    for (const hz of this.hazards.values()) this.root.remove(hz);
+    for (const hz of this.hazards.values()) {
+      this.root.remove(hz);
+      disposeObject3D(hz);
+    }
     this.hazards.clear();
     if (this.vendorMesh) {
       this.root.remove(this.vendorMesh);
+      disposeObject3D(this.vendorMesh);
       this.vendorMesh = null;
     }
     this.latestSnapshot = null;
@@ -105,6 +122,7 @@ export class ClientMirror {
 
     const seenPlayers = new Set<string>();
     for (const sp of snap.players) {
+      if (!Number.isFinite(sp.x) || !Number.isFinite(sp.z)) continue;
       seenPlayers.add(sp.id);
       let mp = this.players.get(sp.id);
       if (!mp) {
@@ -171,19 +189,27 @@ export class ClientMirror {
       }
       while (mp.orbitCards.length > mp.orbitCount) {
         const old = mp.orbitCards.pop();
-        if (old) this.root.remove(old);
+        if (old) {
+          this.root.remove(old);
+          disposeObject3D(old);
+        }
       }
     }
     for (const [id, mp] of this.players.entries()) {
       if (!seenPlayers.has(id)) {
         this.root.remove(mp.visual.root);
-        for (const c of mp.orbitCards) this.root.remove(c);
+        disposeObject3D(mp.visual.root);
+        for (const c of mp.orbitCards) {
+          this.root.remove(c);
+          disposeObject3D(c);
+        }
         this.players.delete(id);
       }
     }
 
     const seenBeggars = new Set<number>();
     for (const sb of snap.beggars) {
+      if (!Number.isFinite(sb.x) || !Number.isFinite(sb.z)) continue;
       seenBeggars.add(sb.id);
       let mb = this.beggars.get(sb.id);
       if (!mb) {
@@ -217,12 +243,14 @@ export class ClientMirror {
     for (const [id, mb] of this.beggars.entries()) {
       if (!seenBeggars.has(id)) {
         this.root.remove(mb.visual.root);
+        disposeObject3D(mb.visual.root);
         this.beggars.delete(id);
       }
     }
 
     const seenProj = new Set<number>();
     for (const pr of snap.projectiles) {
+      if (!Number.isFinite(pr.x) || !Number.isFinite(pr.z)) continue;
       seenProj.add(pr.id);
       let entry = this.projectiles.get(pr.id);
       if (!entry) {
@@ -244,12 +272,14 @@ export class ClientMirror {
     for (const [id, entry] of this.projectiles.entries()) {
       if (!seenProj.has(id)) {
         this.root.remove(entry.mesh);
+        disposeObject3D(entry.mesh);
         this.projectiles.delete(id);
       }
     }
 
     const seenPk = new Set<number>();
     for (const pk of snap.pickups) {
+      if (!Number.isFinite(pk.x) || !Number.isFinite(pk.z)) continue;
       seenPk.add(pk.id);
       let entry = this.pickups.get(pk.id);
       if (!entry) {
@@ -269,7 +299,13 @@ export class ClientMirror {
                     ? 0xe64833
                     : pk.kind === 'imqaret'
                       ? 0xd68524
-                      : 0xe8a846;
+                      : pk.kind === 'carrot'
+                        ? 0xff7b1c
+                        : pk.kind === 'brick'
+                          ? 0xd9a86c
+                          : pk.kind === 'fireworks_box'
+                            ? 0xc92a2a
+                            : 0xe8a846;
         const geo =
           pk.kind === 'xp'
             ? new THREE.OctahedronGeometry(0.24, 1)
@@ -283,9 +319,16 @@ export class ClientMirror {
                     ? new THREE.BoxGeometry(0.86, 0.1, 0.32)
                     : pk.kind === 'imqaret'
                       ? new THREE.BoxGeometry(0.44, 0.16, 0.44)
-                      : new THREE.SphereGeometry(0.2, 10, 8);
-        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 }));
+                      : pk.kind === 'carrot'
+                        ? new THREE.ConeGeometry(0.15, 0.6, 8)
+                        : pk.kind === 'brick'
+                          ? new THREE.BoxGeometry(0.6, 0.32, 0.34)
+                          : pk.kind === 'fireworks_box'
+                            ? new THREE.BoxGeometry(0.56, 0.42, 0.56)
+                            : new THREE.SphereGeometry(0.2, 10, 8);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.38 }));
         if (pk.kind === 'xp') mesh.scale.setScalar(xpScales[tierIdx]);
+        if (pk.kind === 'carrot') mesh.rotation.z = Math.PI * 0.72;
         mesh.position.set(pk.x, 0.55, pk.z);
         this.root.add(mesh);
         entry = { mesh, tx: pk.x, tz: pk.z, bob: Math.random() * Math.PI * 2 };
@@ -297,6 +340,7 @@ export class ClientMirror {
     for (const [id, entry] of this.pickups.entries()) {
       if (!seenPk.has(id)) {
         this.root.remove(entry.mesh);
+        disposeObject3D(entry.mesh);
         this.pickups.delete(id);
       }
     }
@@ -338,6 +382,7 @@ export class ClientMirror {
     for (const [id, mesh] of this.hazards.entries()) {
       if (!seenHz.has(id)) {
         this.root.remove(mesh);
+        disposeObject3D(mesh);
         this.hazards.delete(id);
       }
     }
@@ -350,6 +395,7 @@ export class ClientMirror {
       this.vendorMesh.position.set(snap.vendor.x, 0, snap.vendor.z);
     } else if (this.vendorMesh) {
       this.root.remove(this.vendorMesh);
+      disposeObject3D(this.vendorMesh);
       this.vendorMesh = null;
     }
 
@@ -368,6 +414,12 @@ export class ClientMirror {
         this.effects.spawnEnergyPillar(ev.x, ev.z, ev.color, ev.radius, ev.height, ev.duration);
       } else if (ev.kind === 'slash') {
         this.effects.spawnSlashArc(ev.x, ev.z, ev.facing, ev.radius, ev.color, ev.sweepAngle, ev.duration);
+      } else if (ev.kind === 'karozzin_stampede') {
+        this.effects.spawnKarozzinStampede(ev.x, ev.z, ev.dirX, ev.dirZ);
+      } else if (ev.kind === 'apartment_drop') {
+        this.effects.spawnApartmentDrop(ev.x, ev.z);
+      } else if (ev.kind === 'festa_nuke') {
+        this.effects.spawnFestaFireworksNuke(ev.x, ev.z);
       } else if (ev.kind === 'announcement') {
         onAnnouncement(ev.title, ev.subtitle);
       } else if (ev.kind === 'sfx') {

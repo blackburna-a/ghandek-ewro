@@ -136,6 +136,7 @@ export class GameEngine {
   private rafId = 0;
   private bgTimerId: number | null = null;
   private lastTime = 0;
+  private webglContextLost = false;
   private lastStepTimestamp = 0;
   private windowFocused = true;
   private hudAccum = 0;
@@ -187,14 +188,26 @@ export class GameEngine {
 
     this.sound = new SoundEngine(this.saveData.muted);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.isMobile ? 1.5 : 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.isMobile, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = this.isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     canvasContainer.appendChild(this.renderer.domElement);
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.webglContextLost = true;
+    });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.webglContextLost = false;
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+    });
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xcce7f7);
@@ -326,8 +339,14 @@ export class GameEngine {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
       this.lastTime = now;
       this.lastStepTimestamp = now;
-      this.update(dt);
-      this.renderer.render(this.scene, this.camera);
+      try {
+        this.update(dt);
+        if (!this.webglContextLost) {
+          this.renderer.render(this.scene, this.camera);
+        }
+      } catch (err) {
+        console.error('[GameLoop]', err);
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -406,6 +425,9 @@ export class GameEngine {
 
   private setState(next: GameState): void {
     this.state = next;
+    if (next !== 'ZOOMING') {
+      this.fadeEl.style.opacity = '0';
+    }
     if (next !== 'PLAYING') {
       this.virtualMoveX = 0;
       this.virtualMoveZ = 0;
@@ -1749,6 +1771,7 @@ export class GameEngine {
   }
 
   private updateTopDownCamera(dt: number, targetX: number, targetZ: number): void {
+    if (!Number.isFinite(targetX) || !Number.isFinite(targetZ)) return;
     this.cameraShake = Math.max(0, this.cameraShake - dt * 2.1);
     const shakeX = (Math.random() - 0.5) * this.cameraShake * 1.15;
     const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.72;

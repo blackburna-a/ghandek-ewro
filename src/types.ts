@@ -458,6 +458,9 @@ export type NetEvent =
   | { kind: 'shockDome'; x: number; z: number; color: number; maxRadius: number; duration: number }
   | { kind: 'pillar'; x: number; z: number; color: number; radius: number; height: number; duration: number }
   | { kind: 'slash'; x: number; z: number; facing: number; radius: number; color: number; sweepAngle: number; duration: number }
+  | { kind: 'karozzin_stampede'; x: number; z: number; dirX: number; dirZ: number }
+  | { kind: 'apartment_drop'; x: number; z: number }
+  | { kind: 'festa_nuke'; x: number; z: number }
   | { kind: 'announcement'; title: string; subtitle: string }
   | { kind: 'sfx'; sound: 'hit' | 'playerHit' | 'pickupXp' | 'pickupEuro' | 'heal' | 'levelUp' | 'bossHorn' | 'bus' | 'dash' | 'skill' };
 
@@ -522,7 +525,7 @@ export interface SnapshotProjectile {
 
 export interface SnapshotPickup {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
+  kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard' | 'carrot' | 'brick' | 'fireworks_box';
   x: number;
   z: number;
   tier?: number;
