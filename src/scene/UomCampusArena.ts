@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { ArenaObstacle, MapId } from '../types';
 import type { GameArena } from './ArenaTypes';
 import {
+  type AnimatedNpc,
+  createPastryStallMesh,
   createPoliceBarrier,
   createStreetLampMesh,
   createTallinjaBusMesh,
@@ -27,6 +29,7 @@ export class UomCampusArena implements GameArena {
   readonly playerSpawnPos = new THREE.Vector3(0, 0, 2);
 
   private readonly staticObstacles: ArenaObstacle[] = [];
+  private readonly animatedNpcs: AnimatedNpc[] = [];
   private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
   private heroBus!: THREE.Group;
   private extractionPad!: THREE.Group;
@@ -173,6 +176,21 @@ export class UomCampusArena implements GameArena {
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
     }
+
+    // Purely cosmetic Pastizzi & Imqaret stalls around UoM campus entrance & side walkways (no colliders)
+    for (const [sx, sz, rot, kind] of [
+      [-28, 29, Math.PI / 2, 'pastizzi'],
+      [28, 29, -Math.PI / 2, 'imqaret'],
+      [-18, 35.5, Math.PI, 'imqaret'],
+      [-32, 12, Math.PI / 2, 'pastizzi'],
+      [32, 12, -Math.PI / 2, 'pastizzi'],
+    ] as [number, number, number, 'pastizzi' | 'imqaret'][]) {
+      const stall = createPastryStallMesh(kind);
+      stall.group.position.set(sx, 0, sz);
+      stall.group.rotation.y = rot;
+      this.root.add(stall.group);
+      this.animatedNpcs.push(stall.npc);
+    }
   }
 
   private buildWaitingBusAndBarriers(): void {
@@ -314,6 +332,10 @@ export class UomCampusArena implements GameArena {
 
   update(dt: number): void {
     this.elapsed += dt;
+    for (const npc of this.animatedNpcs) {
+      npc.rightArm.rotation.x = Math.sin(this.elapsed * 2.4 + npc.phase) * 0.2 - 0.15;
+      npc.head.rotation.y = Math.sin(this.elapsed * 1.3 + npc.phase) * 0.24;
+    }
     if (this.busDeparting) {
       this.heroBus.position.x -= dt * 11;
     }

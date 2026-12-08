@@ -4,6 +4,7 @@ import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
   createParkedCarMesh,
+  createPastryStallMesh,
   createPoliceBarrier,
   createSimpleNpcMesh,
   createStreetLampMesh,
@@ -192,6 +193,21 @@ export class McastMostaArena implements GameArena {
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
+    }
+
+    // Purely cosmetic Pastizzi & Imqaret stalls around MCAST Mosta parking lot edges (no colliders)
+    for (const [sx, sz, rot, kind] of [
+      [-30.5, -11.5, Math.PI / 2, 'pastizzi'],
+      [30.5, -11.5, -Math.PI / 2, 'imqaret'],
+      [-30.5, 19, Math.PI / 2, 'imqaret'],
+      [30.5, 19, -Math.PI / 2, 'pastizzi'],
+      [0, 31.2, Math.PI, 'pastizzi'],
+    ] as [number, number, number, 'pastizzi' | 'imqaret'][]) {
+      const stall = createPastryStallMesh(kind);
+      stall.group.position.set(sx, 0, sz);
+      stall.group.rotation.y = rot;
+      this.root.add(stall.group);
+      this.animatedNpcs.push(stall.npc);
     }
 
     // Metal barriers ringing the edges of the MCAST Mosta parking area

@@ -488,7 +488,12 @@ export class CombatSystem {
     const def = BEGGARS[type];
     const diff = DIFFICULTIES[run.difficultyId];
     const mapDuration = MAP_CONFIGS[run.mapId].durationSec;
-    const coopMult = this.coopPeers.size > 0 ? (1 + this.coopPeers.size) * 0.86 : 1;
+    const halfGameSec = Math.max(240, mapDuration * 0.5);
+    const earlyPaceMult =
+      run.elapsedSec <= halfGameSec
+        ? 0.5
+        : Math.min(1, 0.5 + 0.5 * ((run.elapsedSec - halfGameSec) / Math.max(1, mapDuration - halfGameSec)));
+    const coopMult = this.coopPeers.size > 0 ? 1 + this.coopPeers.size * 0.55 : 1;
     const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - mapDuration) / 60) : 0;
     const waveScale =
       (1 + (run.waveNumber - 1) * 0.1) *
@@ -497,9 +502,10 @@ export class CombatSystem {
     visual.root.position.set(x, 0, z);
     this.actorGroup.add(visual.root);
 
-    const maxHp = Math.round(def.maxHp * diff.enemyHpMult * waveScale * coopMult);
+    const maxHp = Math.max(1, Math.round(def.maxHp * diff.enemyHpMult * waveScale * coopMult * earlyPaceMult));
     const speedBoost = run.endlessMode ? Math.min(2.15, 1 + endlessMins * 0.045) : 1;
-    const speed = def.speed * diff.enemySpeedMult * speedBoost * (def.isBoss ? 1 : run.rng.range(0.93, 1.08));
+    const speed =
+      def.speed * diff.enemySpeedMult * speedBoost * earlyPaceMult * (def.isBoss ? 1 : run.rng.range(0.93, 1.08));
     const dmgScale = run.endlessMode ? Math.pow(1.16, endlessMins) * (1 + run.endlessWave * 0.16) : 1;
     const damage = Math.round(def.contactDamage * diff.enemyDmgMult * dmgScale);
 

@@ -4,6 +4,7 @@ import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
   createParkedCarMesh,
+  createPastryStallMesh,
   createPoliceBarrier,
   createSimpleNpcMesh,
   createStreetLampMesh,
@@ -361,6 +362,21 @@ export class RabatSerkinArena implements GameArena {
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
+    }
+
+    // Purely cosmetic Pastizzi & Imqaret street stalls scattered around Pjazza Anton Agius curbs (no colliders)
+    for (const [sx, sz, rot, kind] of [
+      [-16.5, -24.5, 0.55, 'pastizzi'],
+      [6.5, -29.5, -0.31, 'imqaret'],
+      [24.5, -16.5, -0.35, 'pastizzi'],
+      [38.5, -1.5, -Math.PI / 2, 'imqaret'],
+      [-29.5, -2.5, Math.PI / 2, 'imqaret'],
+    ] as [number, number, number, 'pastizzi' | 'imqaret'][]) {
+      const stall = createPastryStallMesh(kind);
+      stall.group.position.set(sx, 0, sz);
+      stall.group.rotation.y = rot;
+      this.root.add(stall.group);
+      this.animatedNpcs.push(stall.npc);
     }
   }
 

@@ -304,3 +304,120 @@ export function createStreetLampMesh(): { group: THREE.Group; bulbMat: THREE.Mes
   g.add(base, pole, head, bulb);
   return { group: g, bulbMat };
 }
+
+/**
+ * Purely cosmetic Maltese street cart / stall selling hot pastizzi or imqaret,
+ * complete with striped canopy awning, warm glass display warmer with 3D pastries,
+ * signage, and an animated vendor NPC behind the counter.
+ */
+export function createPastryStallMesh(kind: 'pastizzi' | 'imqaret'): { group: THREE.Group; npc: AnimatedNpc } {
+  const isPastizzi = kind === 'pastizzi';
+  const stripeA = isPastizzi ? '#165e3a' : '#9c3219';
+  const stripeB = isPastizzi ? '#f7ebd0' : '#fae6b1';
+  const title = isPastizzi ? 'PASTIZZI SĦAN' : 'IMQARET FRISKI';
+
+  const g = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: isPastizzi ? 0xefe1c4 : 0xe8cfb2,
+    roughness: 0.78,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0xb98249, roughness: 0.66 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x2e343c, roughness: 0.5, metalness: 0.45 });
+  const awningMat = new THREE.MeshStandardMaterial({ map: getAwningTexture(stripeA, stripeB), roughness: 0.78 });
+  const signMat = new THREE.MeshBasicMaterial({ map: getKioskBannerTexture(title, stripeA) });
+  const trayMat = new THREE.MeshStandardMaterial({
+    color: 0xffd573,
+    emissive: 0xd98b24,
+    emissiveIntensity: 0.36,
+    roughness: 0.45,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xdcf4ff,
+    roughness: 0.15,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.36,
+  });
+  const pastryMat = new THREE.MeshStandardMaterial({
+    color: isPastizzi ? 0xe3a83b : 0xa6531c,
+    roughness: 0.55,
+  });
+
+  // Counter body & wooden serving top
+  const counterBody = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.96, 1.15), baseMat);
+  counterBody.position.set(0, 0.52, 0);
+  counterBody.castShadow = true;
+  counterBody.receiveShadow = true;
+
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.1, 1.32), woodMat);
+  counterTop.position.set(0, 1.04, 0.04);
+  counterTop.castShadow = true;
+
+  // Two cart wheels on sides
+  const wheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.12, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const wheelL = new THREE.Mesh(wheelGeo, frameMat);
+  wheelL.position.set(-1.38, 0.24, 0.25);
+  const wheelR = new THREE.Mesh(wheelGeo, frameMat);
+  wheelR.position.set(1.38, 0.24, 0.25);
+
+  // Corner awning posts
+  const postGeo = new THREE.CylinderGeometry(0.045, 0.045, 1.55, 8);
+  for (const [px, pz] of [
+    [-1.26, -0.48],
+    [1.26, -0.48],
+    [-1.26, 0.54],
+    [1.26, 0.54],
+  ] as [number, number][]) {
+    const post = new THREE.Mesh(postGeo, frameMat);
+    post.position.set(px, 1.82, pz);
+    g.add(post);
+  }
+
+  // Striped canopy awning + signboard
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.14, 1.9), awningMat);
+  awning.position.set(0, 2.58, 0.18);
+  awning.rotation.x = 0.2;
+  awning.castShadow = true;
+
+  const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.52, 0.12), signMat);
+  signBoard.position.set(0, 2.94, 0.28);
+
+  // Heated glass display case & pastry trays on left side of counter
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.68), trayMat);
+  tray.position.set(-0.55, 1.12, 0.12);
+  const warmerGlass = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.42, 0.72), glassMat);
+  warmerGlass.position.set(-0.55, 1.32, 0.12);
+
+  const pastryGeo = isPastizzi
+    ? new THREE.OctahedronGeometry(0.085, 0)
+    : new THREE.BoxGeometry(0.11, 0.055, 0.11);
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 5; col++) {
+      const piece = new THREE.Mesh(pastryGeo, pastryMat);
+      piece.position.set(-0.98 + col * 0.21, 1.18, -0.02 + row * 0.24);
+      if (isPastizzi) {
+        piece.scale.set(1.25, 0.65, 0.85);
+      } else {
+        piece.rotation.y = Math.PI / 4;
+      }
+      g.add(piece);
+    }
+  }
+
+  // Paper napkin/plate stack on right side of counter
+  const stack = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12),
+    new THREE.MeshStandardMaterial({ color: 0xf6f6f2, roughness: 0.75 })
+  );
+  stack.position.set(0.75, 1.16, 0.16);
+
+  g.add(counterBody, counterTop, wheelL, wheelR, awning, signBoard, tray, warmerGlass, stack);
+
+  // Friendly vendor NPC behind the cart
+  const vendor = createSimpleNpcMesh(isPastizzi ? 0xf5f2e6 : 0xf4d29a, 0x262d38, true);
+  vendor.group.position.set(0.15, 0, -0.88);
+  g.add(vendor.group);
+
+  return { group: g, npc: vendor };
+}
