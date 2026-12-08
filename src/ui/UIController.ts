@@ -102,7 +102,7 @@ export class UIController {
     if (!this.toastEl) return;
     if (this.toastTimer > 0) {
       this.toastEl.style.display = 'block';
-      this.toastEl.innerHTML = `<div style="font-weight:800;font-size:15px;color:#ffd94a">${this.esc(this.toastTitle)}</div><div style="font-size:12px;color:#e6f4ff">${this.esc(this.toastSub)}</div>`;
+      this.toastEl.innerHTML = `<div class="toast-title">${this.esc(this.toastTitle)}</div><div class="toast-sub">${this.esc(this.toastSub)}</div>`;
     } else {
       this.toastEl.style.display = 'none';
     }
@@ -780,15 +780,16 @@ export class UIController {
     this.activeInspectorModal = modal;
 
     const stage = modal.querySelector('#codex-3d-stage') as HTMLDivElement;
-    const w = 240;
-    const h = 240;
+    const rect = stage.getBoundingClientRect();
+    const w = Math.max(120, Math.round(rect.width || 240));
+    const h = Math.max(120, Math.round(rect.height || 240));
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(w, h);
     stage.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 30);
+    const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 30);
     camera.position.set(0, def.isBoss ? 2.4 : 1.9, def.isBoss ? 5.2 : 3.9);
     camera.lookAt(0, def.isBoss ? 1.25 : 0.9, 0);
 
@@ -968,13 +969,13 @@ export class UIController {
     modal.className = 'modal-overlay ui-interactive';
     modal.style.zIndex = '50';
     modal.innerHTML = `
-      <div class="modal-box" style="max-width:520px;text-align:center">
-        <div class="card-icon-frame" style="width:128px;height:128px">
+      <div class="modal-box unlock-inspector-box" style="max-width:520px;text-align:center">
+        <div class="card-icon-frame unlock-inspector-icon">
           <img class="card-icon-img" src="${icon}" alt="${this.esc(title)}" />
         </div>
-        <div class="modal-title" style="font-size:22px">${this.esc(title)}</div>
+        <div class="modal-title unlock-inspector-title">${this.esc(title)}</div>
         <div class="modal-sub">${this.esc(sub)}</div>
-        <p style="font-size:13.5px;color:#d8e6f2;line-height:1.45;margin:12px 0">${this.esc(desc)}</p>
+        <p class="unlock-inspector-desc">${this.esc(desc)}</p>
         <div class="card-stat-preview">${this.esc(stats)}</div>
         <div class="modal-footer">
           <button class="btn-secondary" id="btn-close-item-modal">Close</button>
@@ -1015,12 +1016,12 @@ export class UIController {
       <div class="map-select-bottom">
         <div class="map-info-card ui-interactive">
           <div class="card-title-row">
-            <span class="modal-title" style="font-size:21px">${this.esc(cfg.name)}</span>
+            <span class="modal-title map-info-title">${this.esc(cfg.name)}</span>
             <span class="card-tag" style="color:#ffd94a">${this.esc(cfg.difficultyLabel)}</span>
           </div>
-          <div class="card-sub" style="font-size:13px">${this.esc(cfg.malteseName)} • ${cfg.endlessOnly ? 'ENDLESS ONLY' : `${Math.round(cfg.durationSec / 60)}:00 Survival`} • ${coinPct}% Coin Drops</div>
+          <div class="card-sub map-info-sub">${this.esc(cfg.malteseName)} • ${cfg.endlessOnly ? 'ENDLESS ONLY' : `${Math.round(cfg.durationSec / 60)}:00 Survival`} • ${coinPct}% Coin Drops</div>
           <p class="card-desc" style="margin:6px 0">${this.esc(cfg.description)}</p>
-          <div style="font-size:11.5px;color:#9ff7ec">
+          <div class="map-info-encounters">
             Encounters: ${cfg.enemyTypes.map((e) => this.esc(BEGGARS[e].name)).join(' • ')}
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
@@ -1075,11 +1076,11 @@ export class UIController {
               <div class="bar-row"><span>Ħajja (HP)</span><span id="hud-hp-txt">100/100</span></div>
               <div class="progress-track"><div class="progress-fill-hp" id="hud-hp-fill"></div></div>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:800">
+            <div class="hud-wallet-row">
               <span style="color:#b6c7d9">Wallet</span>
               <span id="hud-euro-txt" style="color:#ffd94a">€5</span>
             </div>
-            <div class="hud-stat-chips">
+            <div class="hud-stat-chips hud-dash-skill-chips">
               <span class="stat-chip" id="hud-dash-txt">Dash: Ready</span>
               <span class="stat-chip" id="hud-skill-txt">Skill (E): Ready</span>
             </div>
@@ -1106,9 +1107,9 @@ export class UIController {
             <canvas class="minimap-canvas" id="hud-minimap" width="124" height="156"></canvas>
           </div>
           <div class="hud-toggles ui-interactive">
-            <button class="icon-btn" id="btn-hud-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire (F): ON' : 'Auto-Fire (F): OFF'}</button>
-            <button class="icon-btn" id="btn-hud-autoaim">${this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)'}</button>
-            <button class="icon-btn" id="btn-hud-pause">⏸ P / Esc</button>
+            <button class="icon-btn" id="btn-hud-autofire">Auto-Fire<span class="desktop-only"> (F)</span>: ${this.engine.saveData.autoFire ? 'ON' : 'OFF'}</button>
+            <button class="icon-btn" id="btn-hud-autoaim">Aim: ${this.engine.saveData.autoAim ? 'Auto' : 'Mouse'}<span class="desktop-only"> (Q)</span></button>
+            <button class="icon-btn" id="btn-hud-pause">⏸<span class="desktop-only"> P / Esc</span></button>
           </div>
         </div>
       </div>
@@ -1182,11 +1183,11 @@ export class UIController {
   syncHudToggles(): void {
     const fireBtn = document.getElementById('btn-hud-autofire');
     if (fireBtn) {
-      fireBtn.textContent = this.engine.saveData.autoFire ? 'Auto-Fire (F): ON' : 'Auto-Fire (F): OFF';
+      fireBtn.innerHTML = `Auto-Fire<span class="desktop-only"> (F)</span>: ${this.engine.saveData.autoFire ? 'ON' : 'OFF'}`;
     }
     const aimBtn = document.getElementById('btn-hud-autoaim');
     if (aimBtn) {
-      aimBtn.textContent = this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)';
+      aimBtn.innerHTML = `Aim: ${this.engine.saveData.autoAim ? 'Auto' : 'Mouse'}<span class="desktop-only"> (Q)</span>`;
     }
   }
 
@@ -1451,7 +1452,7 @@ export class UIController {
               <img class="card-icon-img" src="${c.icon}" alt="${this.esc(c.title)}" />
             </div>
             <span class="card-tag rarity-badge-${c.rarity}" style="margin-bottom:8px;display:inline-block">${this.esc(rLabel)}</span>
-            <div class="card-title" style="font-size:18px">${this.esc(c.title)}</div>
+            <div class="card-title">${this.esc(c.title)}</div>
             <div class="card-sub" style="margin:5px 0">${this.esc(c.subtitle)}</div>
             <div class="card-desc" style="margin-top:8px">${this.esc(c.description)}</div>
             ${c.statPreview ? `<div class="card-stat-preview">${this.esc(c.statPreview)}</div>` : ''}
@@ -1545,7 +1546,7 @@ export class UIController {
             <div class="card-icon-frame">
               <img class="card-icon-img" src="${r.icon}" alt="${this.esc(r.title)}" />
             </div>
-            <div class="card-title" style="font-size:17px;margin-top:6px">${this.esc(r.title)}</div>
+            <div class="card-title" style="margin-top:6px">${this.esc(r.title)}</div>
             <div class="card-sub">${this.esc(r.subtitle)}</div>
             <div class="card-desc" style="margin-top:8px">${this.esc(r.description)}</div>
           </div>
@@ -1847,7 +1848,7 @@ export class UIController {
       let activePointerId: number | null = null;
       let originX = 0;
       let originY = 0;
-      const maxRadius = 46;
+      let maxRadius = 42;
       const deadzone = 5;
 
       const updateStick = (clientX: number, clientY: number) => {
@@ -1882,6 +1883,8 @@ export class UIController {
         e.stopPropagation();
         activePointerId = e.pointerId;
         joyZone.setPointerCapture(e.pointerId);
+
+        maxRadius = Math.max(24, Math.round((base.clientWidth || 88) * 0.42));
 
         // Anchor the semi-transparent joystick base strictly at exact touch point!
         originX = e.clientX;

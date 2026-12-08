@@ -1639,7 +1639,7 @@ export class GameEngine {
 
     this.cameraZoom += (this.targetCameraZoom - this.cameraZoom) * Math.min(1, dt * 10);
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const portraitBoost = aspect < 0.85 ? 1.28 : 1.0;
+    const portraitBoost = aspect < 0.85 ? 1.28 : this.isMobile && window.innerHeight <= 540 ? 1.08 : 1.0;
     const effZoom = this.cameraZoom * portraitBoost;
     const desiredPos = new THREE.Vector3(
       targetX + lookOffsetX + shakeX,
@@ -1758,11 +1758,19 @@ export class GameEngine {
   }
 
   private bindInput(): void {
-    window.addEventListener('resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
+    const handleResize = () => {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', () => {
+      handleResize();
+      window.setTimeout(handleResize, 120);
     });
+    window.visualViewport?.addEventListener('resize', handleResize);
 
     window.addEventListener('blur', () => {
       this.windowFocused = false;
