@@ -3,11 +3,20 @@ import type {
   BeggarType,
   CharacterVisualHandle,
   ClassId,
+  PickupBannerTheme,
   SnapshotPlayer,
   WorldSnapshot,
 } from '../types';
 import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
-import { EffectsManager, applyObjectOpacity, buildProjectileVisualMesh, buildTallinjaCardMesh, disposeObject3D } from '../scene/EffectsManager';
+import {
+  EffectsManager,
+  applyObjectOpacity,
+  buildPickupVisualMesh,
+  buildProjectileVisualMesh,
+  buildTallinjaCardMesh,
+  disposeObject3D,
+  isSpecialPickupKind,
+} from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 
 interface MirrorPlayer {
@@ -27,6 +36,10 @@ interface MirrorPlayer {
   downed: boolean;
   flash: boolean;
   walkPhase: number;
+  cigTimer: number;
+  skateTimer: number;
+  smokePuffTimer: number;
+  skateTrailTimer: number;
   orbitCount: number;
   orbitRadius: number;
   orbitAngle: number;
@@ -65,9 +78,10 @@ export class ClientMirror {
   private players = new Map<string, MirrorPlayer>();
   private beggars = new Map<number, MirrorBeggar>();
   private projectiles = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; vx: number; vz: number }>();
-  private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; bob: number }>();
+  private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; bob: number; special: boolean }>();
   private hazards = new Map<number, THREE.Mesh>();
   private vendorMesh: THREE.Group | null = null;
+  private animElapsed = 0;
 
   latestSnapshot: WorldSnapshot | null = null;
 
@@ -117,7 +131,12 @@ export class ClientMirror {
     this.latestSnapshot = null;
   }
 
-  applySnapshot(snap: WorldSnapshot, onAnnouncement: (t: string, s: string) => void): void {
+  applySnapshot(
+    snap: WorldSnapshot,
+    onAnnouncement: (t: string, s: string) => void,
+    onShake?: (amount: number) => void,
+    onPickupBanner?: (title: string, subtitle: string, theme: PickupBannerTheme) => void
+  ): void {
     this.latestSnapshot = snap;
 
     const seenPlayers = new Set<string>();
@@ -154,6 +173,10 @@ export class ClientMirror {
           downed: sp.downed,
           flash: sp.flash,
           walkPhase: 0,
+          cigTimer: sp.cigTimer ?? 0,
+          skateTimer: sp.skateTimer ?? 0,
+          smokePuffTimer: 0,
+          skateTrailTimer: 0,
           orbitCount: sp.orbitCount ?? 0,
           orbitRadius: sp.orbitRadius ?? 0,
           orbitAngle: sp.orbitAngle ?? 0,
@@ -170,6 +193,8 @@ export class ClientMirror {
       mp.moving = sp.moving;
       mp.downed = sp.downed;
       mp.flash = sp.flash;
+      mp.cigTimer = sp.cigTimer ?? 0;
+      mp.skateTimer = sp.skateTimer ?? 0;
 
       const prevCount = mp.orbitCount;
       mp.orbitCount = sp.orbitCount ?? 0;
@@ -283,55 +308,11 @@ export class ClientMirror {
       seenPk.add(pk.id);
       let entry = this.pickups.get(pk.id);
       if (!entry) {
-        const xpColors = [0x39e5c6, 0x3ef26e, 0xffd644, 0xe55cff];
-        const xpScales = [1.0, 1.24, 1.48, 1.72];
-        const tierIdx = Math.max(0, Math.min(3, (pk.tier ?? 1) - 1));
-        const color =
-          pk.kind === 'xp'
-            ? xpColors[tierIdx]
-            : pk.kind === 'euro'
-              ? 0xf7c93d
-              : pk.kind === 'bcrs_ticket'
-                ? 0x26d97f
-                : pk.kind === 'cigarette'
-                  ? 0xf7f7f5
-                  : pk.kind === 'skateboard'
-                    ? 0xe64833
-                    : pk.kind === 'imqaret'
-                      ? 0xd68524
-                      : pk.kind === 'carrot'
-                        ? 0xff7b1c
-                        : pk.kind === 'brick'
-                          ? 0xd9a86c
-                          : pk.kind === 'fireworks_box'
-                            ? 0xc92a2a
-                            : 0xe8a846;
-        const geo =
-          pk.kind === 'xp'
-            ? new THREE.OctahedronGeometry(0.24, 1)
-            : pk.kind === 'euro'
-              ? new THREE.CylinderGeometry(0.24, 0.24, 0.08 * Math.max(1, pk.tier ?? 1), 12)
-              : pk.kind === 'bcrs_ticket'
-                ? new THREE.BoxGeometry(0.45, 0.65, 0.06)
-                : pk.kind === 'cigarette'
-                  ? new THREE.CylinderGeometry(0.06, 0.06, 0.48, 8)
-                  : pk.kind === 'skateboard'
-                    ? new THREE.BoxGeometry(0.86, 0.1, 0.32)
-                    : pk.kind === 'imqaret'
-                      ? new THREE.BoxGeometry(0.44, 0.16, 0.44)
-                      : pk.kind === 'carrot'
-                        ? new THREE.ConeGeometry(0.15, 0.6, 8)
-                        : pk.kind === 'brick'
-                          ? new THREE.BoxGeometry(0.6, 0.32, 0.34)
-                          : pk.kind === 'fireworks_box'
-                            ? new THREE.BoxGeometry(0.56, 0.42, 0.56)
-                            : new THREE.SphereGeometry(0.2, 10, 8);
-        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.38 }));
-        if (pk.kind === 'xp') mesh.scale.setScalar(xpScales[tierIdx]);
-        if (pk.kind === 'carrot') mesh.rotation.z = Math.PI * 0.72;
-        mesh.position.set(pk.x, 0.55, pk.z);
+        const mesh = buildPickupVisualMesh(pk.kind, pk.tier ?? 1);
+        const special = isSpecialPickupKind(pk.kind);
+        mesh.position.set(pk.x, special ? 0.72 : 0.55, pk.z);
         this.root.add(mesh);
-        entry = { mesh, tx: pk.x, tz: pk.z, bob: Math.random() * Math.PI * 2 };
+        entry = { mesh, tx: pk.x, tz: pk.z, bob: Math.random() * Math.PI * 2, special };
         this.pickups.set(pk.id, entry);
       }
       entry.tx = pk.x;
@@ -420,6 +401,10 @@ export class ClientMirror {
         this.effects.spawnApartmentDrop(ev.x, ev.z);
       } else if (ev.kind === 'festa_nuke') {
         this.effects.spawnFestaFireworksNuke(ev.x, ev.z);
+      } else if (ev.kind === 'shake') {
+        onShake?.(ev.amount);
+      } else if (ev.kind === 'pickupBanner') {
+        onPickupBanner?.(ev.title, ev.subtitle, ev.theme);
       } else if (ev.kind === 'announcement') {
         onAnnouncement(ev.title, ev.subtitle);
       } else if (ev.kind === 'sfx') {
@@ -454,6 +439,12 @@ export class ClientMirror {
           case 'skill':
             this.sound.playActiveSkill();
             break;
+          case 'horseNeigh':
+            this.sound.playHorseNeigh();
+            break;
+          case 'buildingCrash':
+            this.sound.playBuildingCrash();
+            break;
         }
       }
     }
@@ -482,6 +473,7 @@ export class ClientMirror {
   }
 
   update(dt: number): void {
+    this.animElapsed += dt;
     const corr = 1 - Math.exp(-14 * dt);
     const rotAlpha = 1 - Math.exp(-16 * dt);
 
@@ -497,13 +489,47 @@ export class ClientMirror {
       }
       p.facing = shortestAngleLerp(p.facing, p.targetFacing, rotAlpha);
       p.visual.root.position.set(p.x, 0, p.z);
-      p.visual.bodyGroup.rotation.y = p.facing;
+
+      const skating = !p.downed && p.skateTimer > 0;
+      const smoking = !p.downed && p.cigTimer > 0;
+
+      if (p.visual.skateboardGroup) {
+        p.visual.skateboardGroup.visible = skating;
+        if (skating) {
+          p.visual.skateboardGroup.rotation.y = p.facing;
+          if (p.visual.skateboardWheels) {
+            for (const w of p.visual.skateboardWheels) {
+              w.rotation.x += dt * (p.moving ? 20 : 6);
+            }
+          }
+        }
+      }
+
+      if (p.visual.cigaretteGroup) {
+        p.visual.cigaretteGroup.visible = smoking;
+        if (smoking && p.visual.cigEmber) {
+          const glow = 1 + Math.sin(this.animElapsed * 9) * 0.35;
+          p.visual.cigEmber.scale.setScalar(glow);
+        }
+      }
 
       if (p.downed) {
-        p.visual.bodyGroup.rotation.x = 0.65;
+        p.visual.bodyGroup.rotation.set(0.65, p.facing, 0);
         p.visual.bodyGroup.position.y = -0.35;
+      } else if (skating) {
+        const carve = Math.sin(this.animElapsed * 7.5) * 0.14;
+        p.visual.bodyGroup.rotation.set(0.14, p.facing + 0.56, carve);
+        p.visual.bodyGroup.position.y = 0.16 + Math.abs(Math.sin(this.animElapsed * 7.5)) * 0.04;
+        p.visual.leftLeg.rotation.x = 0.24;
+        p.visual.rightLeg.rotation.x = -0.24;
+        p.visual.leftArm.rotation.z = -0.58 - carve * 0.4;
+        p.visual.rightArm.rotation.z = 0.58 - carve * 0.4;
       } else {
-        p.visual.bodyGroup.rotation.x = 0;
+        p.visual.leftArm.rotation.z = 0;
+        p.visual.rightArm.rotation.z = 0;
+        p.visual.bodyGroup.rotation.z = 0;
+        p.visual.bodyGroup.rotation.y = p.facing;
+        p.visual.bodyGroup.rotation.x = smoking ? Math.max(0, Math.sin(this.animElapsed * 3.2)) * 0.06 : 0;
         if (p.moving) {
           p.walkPhase += dt * 12;
           const swing = Math.sin(p.walkPhase) * 0.45;
@@ -515,6 +541,23 @@ export class ClientMirror {
           p.visual.leftLeg.rotation.x = 0;
           p.visual.rightLeg.rotation.x = 0;
           p.visual.bodyGroup.position.y = 0;
+        }
+      }
+
+      if (smoking) {
+        p.smokePuffTimer -= dt;
+        if (p.smokePuffTimer <= 0) {
+          p.smokePuffTimer = 0.24;
+          const mx = p.x + Math.sin(p.facing) * 0.38;
+          const mz = p.z + Math.cos(p.facing) * 0.38;
+          this.effects.spawnBurst(mx, 1.56, mz, 0xd9e0e6, 2, 1.3, true);
+        }
+      }
+      if (skating && p.moving) {
+        p.skateTrailTimer -= dt;
+        if (p.skateTrailTimer <= 0) {
+          p.skateTrailTimer = 0.09;
+          this.effects.spawnBurst(p.x, 0.14, p.z, 0x57d4ff, 2, 2.2, true);
         }
       }
       p.reviveRing.visible = p.downed;
@@ -577,8 +620,15 @@ export class ClientMirror {
       pk.bob += dt * 3.8;
       pk.mesh.position.x += (pk.tx - pk.mesh.position.x) * corr;
       pk.mesh.position.z += (pk.tz - pk.mesh.position.z) * corr;
-      pk.mesh.position.y = 0.55 + Math.sin(pk.bob) * 0.14;
-      pk.mesh.rotation.y += dt * 2.4;
+      pk.mesh.position.y = (pk.special ? 0.72 : 0.55) + Math.sin(pk.bob) * (pk.special ? 0.18 : 0.14);
+      pk.mesh.rotation.y += dt * (pk.special ? 2.8 : 2.4);
+      if (pk.special) {
+        const beacon = pk.mesh.getObjectByName('pickupBeacon');
+        if (beacon) {
+          const pulse = 1 + Math.sin(pk.bob * 1.4) * 0.18;
+          beacon.scale.set(pulse, 1, pulse);
+        }
+      }
     }
 
     if (this.vendorMesh) {

@@ -75,6 +75,13 @@ export class RunState implements RunSnapshotMutator {
   cigSpeedTimer = 0;
   skateSpeedTimer = 0;
 
+  damageDealt = 0;
+  damageTaken = 0;
+  weaponDamage: Record<string, number> = {};
+  bossKills = 0;
+  eurosCollectedTotal = 0;
+  pickupsCollected: Record<string, number> = {};
+
   activeSkillCooldown = 0;
   dashCooldownTimer = 0;
 
@@ -179,13 +186,23 @@ export class RunState implements RunSnapshotMutator {
   }
 
   applyCigaretteBuff(): void {
-    this.cigSpeedTimer = 6.5;
+    this.cigSpeedTimer = 12.0;
     this.recalculateStats(false);
   }
 
   applySkateboardBuff(): void {
-    this.skateSpeedTimer = 7.5;
+    this.skateSpeedTimer = 13.0;
     this.recalculateStats(false);
+  }
+
+  recordWeaponDamage(sourceKey: string, amount: number): void {
+    if (amount <= 0) return;
+    this.damageDealt += amount;
+    this.weaponDamage[sourceKey] = (this.weaponDamage[sourceKey] ?? 0) + amount;
+  }
+
+  recordPickup(kind: string): void {
+    this.pickupsCollected[kind] = (this.pickupsCollected[kind] ?? 0) + 1;
   }
 
   getWeaponEffectiveMult(id: WeaponId): number {
@@ -427,7 +444,7 @@ export class RunState implements RunSnapshotMutator {
   }
 
   setCoopPlayerCount(count: number): void {
-    this.coopPlayerCount = Math.max(1, Math.min(4, Math.round(count)));
+    this.coopPlayerCount = Math.max(1, Math.min(8, Math.round(count)));
     this.xpToNext = this.computeXpToNext(this.level);
   }
 
@@ -474,6 +491,7 @@ export class RunState implements RunSnapshotMutator {
     if (whole > 0) {
       this.euroFracAccum -= whole;
       this.euros += whole;
+      this.eurosCollectedTotal += whole;
     }
     return whole;
   }

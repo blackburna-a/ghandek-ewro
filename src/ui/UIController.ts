@@ -7,6 +7,8 @@ import type {
   GameState,
   MapId,
   MetaUpgradeId,
+  PickupBannerTheme,
+  PlayerCombatStats,
   RelicId,
   RouteOption,
   ShopItem,
@@ -31,7 +33,7 @@ import { createBeggarMesh } from '../scene/CharacterMeshes';
 import { randomSeedCode } from '../utils/rng';
 import { GameEngine } from '../game/GameEngine';
 
-type MenuTab = 'play' | 'coop' | 'upgrades' | 'codex' | 'unlocks';
+type MenuTab = 'play' | 'coop' | 'upgrades' | 'codex' | 'unlocks' | 'stats';
 
 interface CodexViewerCleanup {
   dispose: () => void;
@@ -48,6 +50,9 @@ export class UIController {
   private resetConfirmPending = false;
   private activeInspectorModal: HTMLDivElement | null = null;
   private activeCodexViewer: CodexViewerCleanup | null = null;
+  private pickupFxLayer: HTMLDivElement | null = null;
+  private pickupFxClearTimer: number | null = null;
+  private summarySelectedActorId: string | null = null;
 
   private minimapCanvas: HTMLCanvasElement | null = null;
   private hudHpFill: HTMLDivElement | null = null;
@@ -96,6 +101,33 @@ export class UIController {
     this.toastSub = subtitle;
     this.toastTimer = 3.2;
     this.refreshToastDom();
+  }
+
+  showPickupBanner(title: string, subtitle: string, theme: PickupBannerTheme): void {
+    if (this.pickupFxClearTimer !== null) {
+      clearTimeout(this.pickupFxClearTimer);
+      this.pickupFxClearTimer = null;
+    }
+    this.pickupFxLayer?.remove();
+
+    const layer = document.createElement('div');
+    layer.className = 'pickup-fx-layer';
+    layer.innerHTML = `
+      <div class="pickup-screen-fx theme-${theme}"></div>
+      <div class="pickup-callout-banner theme-${theme}">
+        <div class="pickup-callout-title">${this.esc(title)}</div>
+        <div class="pickup-callout-sub">${this.esc(subtitle)}</div>
+      </div>
+    `;
+    document.body.appendChild(layer);
+    this.pickupFxLayer = layer;
+    this.pickupFxClearTimer = window.setTimeout(() => {
+      if (this.pickupFxLayer === layer) {
+        layer.remove();
+        this.pickupFxLayer = null;
+      }
+      this.pickupFxClearTimer = null;
+    }, 2400);
   }
 
   private refreshToastDom(): void {
@@ -217,7 +249,7 @@ export class UIController {
     const roomBadge =
       this.engine.net.role === 'solo'
         ? 'Solo'
-        : `${this.engine.net.roomCode} (${this.engine.net.members.length}/4)`;
+        : `${this.engine.net.roomCode} (${this.engine.net.members.length}/8)`;
 
     panel.innerHTML = `
       <div class="menu-header">
@@ -231,6 +263,7 @@ export class UIController {
           <button class="tab-btn ${this.menuTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">Stipendju (${this.engine.saveData.stipendju})</button>
           <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Malta Codex</button>
           <button class="tab-btn ${this.menuTab === 'unlocks' ? 'active' : ''}" data-tab="unlocks">Unlocks</button>
+          <button class="tab-btn ${this.menuTab === 'stats' ? 'active' : ''}" data-tab="stats">Stats</button>
         </div>
         <button class="icon-btn" id="btn-menu-mute">${this.engine.saveData.muted ? '🔇' : '🔊'}</button>
       </div>
@@ -260,7 +293,8 @@ export class UIController {
     else if (this.menuTab === 'coop') this.renderCoopTab(body);
     else if (this.menuTab === 'upgrades') this.renderMetaUpgradesTab(body);
     else if (this.menuTab === 'codex') this.renderCodexTab(body);
-    else this.renderUnlocksTab(body);
+    else if (this.menuTab === 'unlocks') this.renderUnlocksTab(body);
+    else this.renderStatsTab(body);
 
     if (restoreScrollTop > 0) {
       requestAnimationFrame(() => {
@@ -459,7 +493,7 @@ export class UIController {
             .join('');
 
     container.innerHTML = `
-      <div class="section-label">Serverless Browser-to-Browser Co-op (Up to 4 MCAST Students)</div>
+      <div class="section-label">Serverless Browser-to-Browser Co-op (Up to 8 MCAST Students)</div>
       <div class="select-card" style="margin-bottom:14px;cursor:default">
         <div class="card-title-row">
           <span class="card-title">Your Student Nickname</span>
@@ -475,7 +509,7 @@ export class UIController {
         <div class="select-card" style="cursor:default">
           <div class="card-title-row">
             <span class="card-title">Host a Room</span>
-            <span class="card-tag">${net.role === 'host' ? `${net.members.length}/4` : 'Host'}</span>
+            <span class="card-tag">${net.role === 'host' ? `${net.members.length}/8` : 'Host'}</span>
           </div>
           <div class="card-desc">Generate a room code and share it directly.</div>
           ${
@@ -943,6 +977,147 @@ export class UIController {
     container.querySelectorAll('[data-unlock-rel]').forEach((el) => {
       el.addEventListener('click', () => this.openItemInspector('relic', (el as HTMLElement).dataset.unlockRel!));
     });
+  }
+
+  private describeDamageSource(key: string): { name: string; icon: string } {
+    if (key in WEAPONS) {
+      const w = WEAPONS[key as WeaponId];
+      return { name: w.name, icon: w.icon };
+    }
+    if (key === 'class_skill') {
+      return { name: 'Class Active Skill', icon: './icons/sunglasses.jpg' };
+    }
+    if (key === 'pickups') {
+      return { name: 'Special Pickups (Horses / Flats / Murtali)', icon: './icons/festa_fireworks.jpg' };
+    }
+    return { name: key, icon: './icons/coin_toss.svg' };
+  }
+
+  private renderStatsTab(container: HTMLDivElement): void {
+    const save = this.engine.saveData;
+    const lt = save.lifetimeStats;
+    const runs = save.totalRuns;
+    const wins = save.totalVictories;
+    const losses = Math.max(0, runs - wins);
+    const winRate = runs > 0 ? Math.round((wins / runs) * 100) : 0;
+
+    const fmtNum = (n: number) => Math.round(n).toLocaleString('en-US');
+    const fmtDur = (sec: number) => {
+      const s = Math.max(0, Math.round(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const rem = s % 60;
+      return h > 0 ? `${h}h ${m}m ${rem}s` : `${m}m ${rem}s`;
+    };
+
+    const topClassEntry = Object.entries(lt.classPlayCounts).sort((a, b) => b[1] - a[1])[0];
+    const favClass = topClassEntry && topClassEntry[0] in STUDENT_CLASSES
+      ? `${STUDENT_CLASSES[topClassEntry[0] as ClassId].name} (${topClassEntry[1]})`
+      : 'None yet';
+
+    const topMapEntry = Object.entries(lt.mapPlayCounts).sort((a, b) => b[1] - a[1])[0];
+    const favMap = topMapEntry && topMapEntry[0] in MAP_CONFIGS
+      ? `${MAP_CONFIGS[topMapEntry[0] as MapId].name} (${topMapEntry[1]})`
+      : 'None yet';
+
+    const weaponEntries = Object.entries(lt.weaponDamageTotals).sort((a, b) => b[1] - a[1]);
+    const maxWeaponDmg = Math.max(1, weaponEntries[0]?.[1] ?? 1);
+    const weaponsHtml =
+      weaponEntries.length === 0
+        ? `<div class="card-desc">Play a run to record lifetime weapon damage statistics.</div>`
+        : weaponEntries
+            .slice(0, 10)
+            .map(([k, dmg]) => {
+              const info = this.describeDamageSource(k);
+              const pct = Math.max(4, Math.round((dmg / maxWeaponDmg) * 100));
+              return `
+                <div class="dmg-bar-row">
+                  <img class="shop-icon-img" style="width:28px;height:28px" src="${info.icon}" alt="${this.esc(info.name)}" />
+                  <div style="flex:1;min-width:0">
+                    <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700">
+                      <span>${this.esc(info.name)}</span>
+                      <span style="color:#ffd94a">${fmtNum(dmg)} DMG</span>
+                    </div>
+                    <div class="dmg-bar-track"><div class="dmg-bar-fill" style="width:${pct}%"></div></div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+    const pickupCatalog: [string, string][] = [
+      ['pastizzi', '🥟 Pastizzi'],
+      ['imqaret', '🍯 Imqaret'],
+      ['bcrs_ticket', '♻️ BCRS Tickets'],
+      ['cigarette', '🚬 Cigarettes'],
+      ['skateboard', '🛹 Skateboards'],
+      ['carrot', '🥕 Karozzin Carrots'],
+      ['brick', '🧱 Apartment Bricks'],
+      ['fireworks_box', '🎆 Murtali Boxes'],
+    ];
+    const pickupsHtml = pickupCatalog
+      .map(
+        ([k, label]) => `
+        <div class="stat-mini-kpi">
+          <div class="card-sub">${label}</div>
+          <div class="card-title">${fmtNum(lt.pickupsByKind[k] ?? 0)}</div>
+        </div>
+      `
+      )
+      .join('');
+
+    const historyHtml =
+      save.runHistory.length === 0
+        ? `<div class="card-desc">No completed runs recorded yet.</div>`
+        : save.runHistory
+            .slice(0, 10)
+            .map((r) => {
+              const mName = r.mapId && r.mapId in MAP_CONFIGS ? MAP_CONFIGS[r.mapId].name : 'Valletta';
+              const cName = r.classId in STUDENT_CLASSES ? STUDENT_CLASSES[r.classId].name.replace(' Student', '') : r.classId;
+              return `
+                <div class="roster-row" style="gap:8px;flex-wrap:wrap">
+                  <span>${r.victory ? '🏆 Victory' : '💸 Defeat'} • <strong>${this.esc(mName)}</strong>${r.nightMode ? ' 🌙' : ''}</span>
+                  <span style="color:#b6c7d9;font-size:11.5px">${this.esc(cName)} • ${fmtDur(r.durationSec)} • ${fmtNum(r.kills)} kills</span>
+                  <span style="color:#ffd94a;font-size:12px">${r.damageDealt !== undefined ? `${fmtNum(r.damageDealt)} DMG (${r.avgDps ?? 0} DPS)` : `Score ${fmtNum(r.score)}`}</span>
+                </div>
+              `;
+            })
+            .join('');
+
+    container.innerHTML = `
+      <div class="section-label">Career Overview</div>
+      <div class="stats-kpi-grid" style="margin-bottom:14px">
+        <div class="stat-mini-kpi"><div class="card-sub">Games Played</div><div class="card-title">${fmtNum(runs)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Victories / Losses</div><div class="card-title">${wins}W / ${losses}L (${winRate}%)</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Time Spent Playing</div><div class="card-title">${fmtDur(lt.totalTimePlayedSec)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Longest Run</div><div class="card-title">${fmtDur(lt.longestRunSec)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Best Score</div><div class="card-title" style="color:#ffd94a">${fmtNum(save.bestScore)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Highest Level / Endless</div><div class="card-title">Lv.${lt.highestLevel} • Wave ${lt.bestEndlessWave}</div></div>
+      </div>
+
+      <div class="section-label">Combat & Economy Totals</div>
+      <div class="stats-kpi-grid" style="margin-bottom:14px">
+        <div class="stat-mini-kpi"><div class="card-sub">Total Damage Dealt</div><div class="card-title" style="color:#ff9f43">${fmtNum(lt.totalDamageDealt)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Highest Run Damage</div><div class="card-title" style="color:#ff9f43">${fmtNum(lt.highestRunDamage)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Best Average DPS</div><div class="card-title" style="color:#34d6c4">${lt.bestAvgDps.toFixed(1)}/s</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Total Damage Taken</div><div class="card-title" style="color:#ff6b6b">${fmtNum(lt.totalDamageTaken)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Beggars Brushed Off</div><div class="card-title">${fmtNum(lt.totalKills)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Bosses Defeated</div><div class="card-title" style="color:#ffd94a">${fmtNum(lt.totalBossKills)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Total Euros Gained</div><div class="card-title" style="color:#ffd94a">€${fmtNum(lt.totalEurosCollected)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Total Stipendju Earned</div><div class="card-title" style="color:#ffd94a">${fmtNum(lt.totalStipendjuEarned)} 🎓</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Favorite Course</div><div class="card-title" style="font-size:13px">${this.esc(favClass)}</div></div>
+        <div class="stat-mini-kpi"><div class="card-sub">Favorite Map</div><div class="card-title" style="font-size:13px">${this.esc(favMap)}</div></div>
+      </div>
+
+      <div class="section-label">Lifetime Damage by Weapon</div>
+      <div class="select-card" style="cursor:default;margin-bottom:14px">${weaponsHtml}</div>
+
+      <div class="section-label">Special Drops Picked Up (${fmtNum(lt.totalPickupsCollected)} Total)</div>
+      <div class="stats-kpi-grid" style="margin-bottom:14px">${pickupsHtml}</div>
+
+      <div class="section-label">Recent Commutes</div>
+      <div class="lobby-roster">${historyHtml}</div>
+    `;
   }
 
   private openItemInspector(kind: 'weapon' | 'evolution' | 'relic', id: string): void {
@@ -1836,11 +2011,100 @@ export class UIController {
     const run = this.engine.run;
     const mapCfg = MAP_CONFIGS[run?.mapId ?? this.engine.selectedMap];
     const earned = this.engine.getLastStipendjuEarned();
+    const durationSec = Math.max(1, run?.elapsedSec ?? 1);
+    const statsList: PlayerCombatStats[] = this.engine.getLastRunCombatStats();
+    const fallbackStat: PlayerCombatStats = {
+      id: this.engine.net.localPeerId,
+      name: this.engine.playerName,
+      classId: run?.classId ?? this.engine.selectedClass,
+      totalDamageDealt: Math.round(run?.damageDealt ?? 0),
+      damageTaken: Math.round(run?.damageTaken ?? 0),
+      avgDps: Math.round(((run?.damageDealt ?? 0) / durationSec) * 10) / 10,
+      weaponDamage: { ...(run?.weaponDamage ?? {}) },
+    };
+    const effectiveList = statsList.length > 0 ? statsList : [fallbackStat];
+
+    const isTeamView = effectiveList.length > 1 && this.summarySelectedActorId === '__TEAM__';
+    if (
+      !isTeamView &&
+      (!this.summarySelectedActorId || !effectiveList.some((s) => s.id === this.summarySelectedActorId))
+    ) {
+      const localEntry = effectiveList.find((s) => s.id === this.engine.net.localPeerId);
+      this.summarySelectedActorId = localEntry ? localEntry.id : effectiveList[0].id;
+    }
+
+    let activeStat: PlayerCombatStats;
+    if (effectiveList.length > 1 && this.summarySelectedActorId === '__TEAM__') {
+      const mergedWeapons: Record<string, number> = {};
+      let sumDealt = 0;
+      let sumTaken = 0;
+      for (const s of effectiveList) {
+        sumDealt += s.totalDamageDealt;
+        sumTaken += s.damageTaken;
+        for (const [wk, wv] of Object.entries(s.weaponDamage)) {
+          mergedWeapons[wk] = (mergedWeapons[wk] ?? 0) + wv;
+        }
+      }
+      activeStat = {
+        id: '__TEAM__',
+        name: 'Team Total',
+        classId: effectiveList[0].classId,
+        totalDamageDealt: Math.round(sumDealt),
+        damageTaken: Math.round(sumTaken),
+        avgDps: Math.round((sumDealt / durationSec) * 10) / 10,
+        weaponDamage: mergedWeapons,
+      };
+    } else {
+      activeStat = effectiveList.find((s) => s.id === this.summarySelectedActorId) ?? effectiveList[0];
+    }
+
+    const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+    const weaponEntries = Object.entries(activeStat.weaponDamage).sort((a, b) => b[1] - a[1]);
+    const topWeaponDmg = Math.max(1, weaponEntries[0]?.[1] ?? 1);
+    const totalWeaponDmg = Math.max(1, weaponEntries.reduce((acc, [, v]) => acc + v, 0));
+
+    const switcherHtml =
+      effectiveList.length > 1
+        ? `<div class="speed-pill-row" style="margin-bottom:8px;flex-wrap:wrap;display:flex;gap:6px">
+            <button class="speed-pill-btn ${this.summarySelectedActorId === '__TEAM__' ? 'active' : ''}" data-sum-actor="__TEAM__">Team Total</button>
+            ${effectiveList
+              .map(
+                (s) =>
+                  `<button class="speed-pill-btn ${this.summarySelectedActorId === s.id ? 'active' : ''}" data-sum-actor="${this.esc(s.id)}">${this.esc(s.name)}</button>`
+              )
+              .join('')}
+          </div>`
+        : '';
+
+    const breakdownHtml =
+      weaponEntries.length === 0
+        ? `<div class="card-desc" style="padding:6px 0">No weapon damage recorded this run.</div>`
+        : weaponEntries
+            .map(([wk, dmg]) => {
+              const info = this.describeDamageSource(wk);
+              const pctOfTotal = Math.round((dmg / totalWeaponDmg) * 100);
+              const pctBar = Math.max(5, Math.round((dmg / topWeaponDmg) * 100));
+              const dps = (dmg / durationSec).toFixed(1);
+              return `
+                <div class="dmg-bar-row">
+                  <img class="shop-icon-img" style="width:26px;height:26px" src="${info.icon}" alt="${this.esc(info.name)}" />
+                  <div style="flex:1;min-width:0">
+                    <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;gap:8px">
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${this.esc(info.name)}</span>
+                      <span style="color:#ffd94a;white-space:nowrap">${fmt(dmg)} (${dps}/s • ${pctOfTotal}%)</span>
+                    </div>
+                    <div class="dmg-bar-track"><div class="dmg-bar-fill" style="width:${pctBar}%"></div></div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
 
     modal.innerHTML = `
-      <div class="modal-box" style="max-width:620px;text-align:center">
+      <div class="modal-box" style="max-width:720px;text-align:center">
         <div class="modal-header">
           <div class="modal-title">${victory ? this.esc(mapCfg.victoryTitle) : '💸 Tlift il-Linja!'}</div>
           <div class="modal-sub">
@@ -1851,11 +2115,18 @@ export class UIController {
             }
           </div>
         </div>
-        <div class="grid-2" style="margin-bottom:16px;text-align:left">
-          <div class="select-card"><div class="card-sub">Score</div><div class="card-title">${run?.score ?? 0}</div></div>
-          <div class="select-card"><div class="card-sub">Beggars Brushed Off</div><div class="card-title">${run?.kills ?? 0}</div></div>
-          <div class="select-card"><div class="card-sub">Stipendju Earned</div><div class="card-title" style="color:#ffd94a">+${earned} (Total: ${this.engine.saveData.stipendju})</div></div>
-          <div class="select-card"><div class="card-sub">Location / Seed</div><div class="card-title">${this.esc(mapCfg.name)} • ${Math.round(run?.elapsedSec ?? 0)}s</div></div>
+        <div class="stats-kpi-grid" style="margin-bottom:12px;text-align:left">
+          <div class="stat-mini-kpi"><div class="card-sub">Score / Kills</div><div class="card-title">${fmt(run?.score ?? 0)} • ${fmt(run?.kills ?? 0)}</div></div>
+          <div class="stat-mini-kpi"><div class="card-sub">Stipendju Earned</div><div class="card-title" style="color:#ffd94a">+${earned} (${this.engine.saveData.stipendju})</div></div>
+          <div class="stat-mini-kpi"><div class="card-sub">Location / Time</div><div class="card-title">${this.esc(mapCfg.name)} • ${Math.round(durationSec)}s</div></div>
+          <div class="stat-mini-kpi"><div class="card-sub">Damage Dealt</div><div class="card-title" style="color:#ff9f43">${fmt(activeStat.totalDamageDealt)}</div></div>
+          <div class="stat-mini-kpi"><div class="card-sub">Average DPS</div><div class="card-title" style="color:#34d6c4">${activeStat.avgDps.toFixed(1)}/s</div></div>
+          <div class="stat-mini-kpi"><div class="card-sub">Damage Taken</div><div class="card-title" style="color:#ff6b6b">${fmt(activeStat.damageTaken)}</div></div>
+        </div>
+        <div class="summary-dmg-panel" style="text-align:left;margin-bottom:14px">
+          <div style="font-size:12px;font-weight:800;color:#b6c7d9;margin-bottom:6px">Weapon Damage Breakdown — ${this.esc(activeStat.name)}</div>
+          ${switcherHtml}
+          <div class="summary-dmg-scroll">${breakdownHtml}</div>
         </div>
         <div class="modal-footer">
           ${victory && !mapCfg.endlessOnly && this.engine.net.role !== 'client' ? `<button class="btn-gold" id="btn-endless">Endless Mode (L-Aħħar Linja) <span class="key-badge">E</span></button>` : ''}
@@ -1866,6 +2137,12 @@ export class UIController {
     `;
     this.uiRoot.appendChild(modal);
 
+    modal.querySelectorAll('[data-sum-actor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.summarySelectedActorId = (btn as HTMLElement).dataset.sumActor ?? null;
+        this.renderState(victory ? 'VICTORY' : 'GAME_OVER');
+      });
+    });
     modal.querySelector('#btn-endless')?.addEventListener('click', () => {
       this.engine.continueEndlessFromVictory();
     });

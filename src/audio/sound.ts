@@ -160,4 +160,117 @@ export class SoundEngine {
     const base = 180 + Math.random() * 140;
     this.playTone(base, base * 1.15, 0.08, 'triangle', 0.03);
   }
+
+  private playNoiseBurst(
+    duration: number,
+    volume: number,
+    filterFreq: number,
+    filterType: BiquadFilterType,
+    delay = 0,
+    q = 1.0
+  ): void {
+    if (this.muted || !this.ctx || this.ctx.state === 'suspended') return;
+    const sampleRate = this.ctx.sampleRate;
+    const length = Math.max(1, Math.floor(sampleRate * duration));
+    const buffer = this.ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const now = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterFreq, now);
+    filter.Q.setValueAtTime(q, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
+  /** Neighing horses & rhythmic galloping hoofbeats for the Karozzin Stampede. */
+  playHorseNeigh(): void {
+    if (this.muted || !this.ctx || this.ctx.state === 'suspended') return;
+    const now = this.ctx.currentTime;
+
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscB.type = 'triangle';
+
+    // Iconic horse whinny pitch contour
+    oscA.frequency.setValueAtTime(520, now);
+    oscA.frequency.linearRampToValueAtTime(980, now + 0.14);
+    oscA.frequency.linearRampToValueAtTime(760, now + 0.45);
+    oscA.frequency.exponentialRampToValueAtTime(360, now + 0.88);
+
+    oscB.frequency.setValueAtTime(780, now);
+    oscB.frequency.linearRampToValueAtTime(1420, now + 0.14);
+    oscB.frequency.linearRampToValueAtTime(1080, now + 0.45);
+    oscB.frequency.exponentialRampToValueAtTime(510, now + 0.88);
+
+    // Vibrato LFO for authentic whinny quiver
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    lfo.frequency.setValueAtTime(17, now);
+    lfoGain.gain.setValueAtTime(48, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(oscA.frequency);
+    lfoGain.connect(oscB.frequency);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1120, now);
+    filter.Q.setValueAtTime(2.2, now);
+
+    const master = this.ctx.createGain();
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.linearRampToValueAtTime(0.14, now + 0.04);
+    master.gain.linearRampToValueAtTime(0.11, now + 0.42);
+    master.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+
+    oscA.connect(filter);
+    oscB.connect(filter);
+    filter.connect(master);
+    master.connect(this.ctx.destination);
+
+    lfo.start(now);
+    oscA.start(now);
+    oscB.start(now);
+    lfo.stop(now + 0.92);
+    oscA.stop(now + 0.92);
+    oscB.stop(now + 0.92);
+
+    // Galloping hoofbeat cadence
+    for (let i = 0; i < 8; i++) {
+      const delay = 0.22 + i * 0.12 + (i % 2 === 1 ? 0.03 : 0);
+      this.playNoiseBurst(0.055, 0.11, 520, 'bandpass', delay, 1.4);
+      this.playTone(125, 62, 0.06, 'triangle', 0.09, delay);
+    }
+  }
+
+  /** Heavy limestone apartment crash & tumbling rubble thunder. */
+  playBuildingCrash(): void {
+    if (this.muted || !this.ctx || this.ctx.state === 'suspended') return;
+    // Sub-bass earth impact + concrete boom
+    this.playTone(120, 28, 0.85, 'sine', 0.24, 0);
+    this.playTone(86, 32, 0.72, 'triangle', 0.18, 0.02);
+    this.playNoiseBurst(0.95, 0.24, 520, 'lowpass', 0, 0.8);
+    // Secondary debris & shattering limestone slabs
+    for (let i = 0; i < 5; i++) {
+      const d = 0.14 + i * 0.14;
+      this.playNoiseBurst(0.24, 0.12 - i * 0.015, 950 - i * 110, 'bandpass', d, 1.1);
+      this.playTone(95 - i * 8, 40, 0.18, 'sawtooth', 0.055, d);
+    }
+  }
 }

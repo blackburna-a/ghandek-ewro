@@ -327,6 +327,49 @@ export interface RunRecord {
   score: number;
   stipendjuEarned: number;
   durationSec: number;
+  damageDealt?: number;
+  damageTaken?: number;
+  avgDps?: number;
+}
+
+export type PickupBannerTheme =
+  | 'heal'
+  | 'imqaret'
+  | 'cig'
+  | 'skate'
+  | 'magnet'
+  | 'carrot'
+  | 'brick'
+  | 'fireworks';
+
+export interface PlayerCombatStats {
+  id: string;
+  name: string;
+  classId: ClassId;
+  totalDamageDealt: number;
+  damageTaken: number;
+  avgDps: number;
+  weaponDamage: Record<string, number>;
+}
+
+export interface LifetimeStats {
+  totalKills: number;
+  totalBossKills: number;
+  totalDamageDealt: number;
+  totalDamageTaken: number;
+  totalTimePlayedSec: number;
+  longestRunSec: number;
+  highestRunDamage: number;
+  bestAvgDps: number;
+  highestLevel: number;
+  bestEndlessWave: number;
+  totalEurosCollected: number;
+  totalStipendjuEarned: number;
+  totalPickupsCollected: number;
+  pickupsByKind: Record<string, number>;
+  weaponDamageTotals: Record<string, number>;
+  classPlayCounts: Record<string, number>;
+  mapPlayCounts: Record<string, number>;
 }
 
 export interface SaveData {
@@ -341,6 +384,7 @@ export interface SaveData {
   bestScore: number;
   totalRuns: number;
   totalVictories: number;
+  lifetimeStats: LifetimeStats;
   muted: boolean;
   autoFire: boolean;
   autoAim: boolean;
@@ -380,6 +424,10 @@ export interface CharacterVisualHandle {
   rightLeg: THREE.Object3D;
   aimIndicator?: THREE.Object3D;
   bossRing?: THREE.Object3D;
+  skateboardGroup?: THREE.Group;
+  skateboardWheels?: THREE.Object3D[];
+  cigaretteGroup?: THREE.Group;
+  cigEmber?: THREE.Mesh;
   flashMaterials: THREE.MeshStandardMaterial[];
   baseEmissives: number[];
 }
@@ -461,8 +509,25 @@ export type NetEvent =
   | { kind: 'karozzin_stampede'; x: number; z: number; dirX: number; dirZ: number }
   | { kind: 'apartment_drop'; x: number; z: number }
   | { kind: 'festa_nuke'; x: number; z: number }
+  | { kind: 'shake'; amount: number }
+  | { kind: 'pickupBanner'; title: string; subtitle: string; theme: PickupBannerTheme }
   | { kind: 'announcement'; title: string; subtitle: string }
-  | { kind: 'sfx'; sound: 'hit' | 'playerHit' | 'pickupXp' | 'pickupEuro' | 'heal' | 'levelUp' | 'bossHorn' | 'bus' | 'dash' | 'skill' };
+  | {
+      kind: 'sfx';
+      sound:
+        | 'hit'
+        | 'playerHit'
+        | 'pickupXp'
+        | 'pickupEuro'
+        | 'heal'
+        | 'levelUp'
+        | 'bossHorn'
+        | 'bus'
+        | 'dash'
+        | 'skill'
+        | 'horseNeigh'
+        | 'buildingCrash';
+    };
 
 export interface SnapshotPlayer {
   id: string;
@@ -481,6 +546,8 @@ export interface SnapshotPlayer {
   flash: boolean;
   dashCd: number;
   skillCd: number;
+  cigTimer?: number;
+  skateTimer?: number;
   orbitCount?: number;
   orbitRadius?: number;
   orbitAngle?: number;
@@ -612,4 +679,14 @@ export type NetMessage =
   | { type: 'shop_buy'; itemIndex: number }
   | { type: 'shop_buy_ack'; itemIndex: number; wallet: number }
   | { type: 'shop_done' }
-  | { type: 'run_ended'; victory: boolean; score: number; kills: number; stipendju: number };
+  | {
+      type: 'run_ended';
+      victory: boolean;
+      score: number;
+      kills: number;
+      stipendju: number;
+      bossKills?: number;
+      durationSec?: number;
+      playerStats?: PlayerCombatStats[];
+      pickupsCollected?: Record<string, number>;
+    };

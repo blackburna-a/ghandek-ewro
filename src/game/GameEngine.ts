@@ -9,6 +9,8 @@ import type {
   NetEvent,
   NetMessage,
   NetRouteChoiceSummary,
+  PickupBannerTheme,
+  PlayerCombatStats,
   RouteOption,
   SaveData,
   ShopItem,
@@ -43,6 +45,7 @@ import { WaveDirector } from './WaveDirector';
 export interface EngineCallbacks {
   onStateChanged: (state: GameState) => void;
   onAnnouncement: (title: string, subtitle: string) => void;
+  onPickupBanner: (title: string, subtitle: string, theme: PickupBannerTheme) => void;
   onLevelUpChoices: (choices: UpgradeOption[]) => void;
   onRouteChoices: (choices: RouteOption[]) => void;
   onShopOpened: (items: ShopItem[]) => void;
@@ -143,6 +146,7 @@ export class GameEngine {
   private snapshotAccum = 0;
   private clientInputAccum = 0;
   private endSummaryStipendju = 0;
+  private lastRunCombatStats: PlayerCombatStats[] = [];
 
   // Co-op barriers & timers
   levelUpTimeLeft = 20.0;
@@ -277,6 +281,9 @@ export class GameEngine {
         if (this.net.role === 'host') {
           this.pendingNetAnnouncements.push({ kind: 'announcement', title: t, subtitle: s });
         }
+      },
+      onPickupBanner: (t, s, theme) => {
+        this.callbacks.onPickupBanner(t, s, theme);
       },
       onPlayerDied: () => this.finishRun(false),
       onBossDefeated: (type) => {
@@ -588,6 +595,7 @@ export class GameEngine {
     this.lastBusTriggeredSent = false;
     this.pendingNetAnnouncements.length = 0;
     this.waitingForTeammates = false;
+    this.lastRunCombatStats = [];
 
     this.maltaDiorama.root.visible = true;
     for (const arena of Object.values(this.arenas)) arena.root.visible = false;
@@ -618,6 +626,7 @@ export class GameEngine {
     this.activeArena.setZone(0);
     this.activeArena.resetBusState();
     this.waitingForTeammates = false;
+    this.lastRunCombatStats = [];
 
     this.maltaDiorama.root.visible = true;
     for (const arena of Object.values(this.arenas)) arena.root.visible = false;
@@ -793,6 +802,8 @@ export class GameEngine {
         this.run.stats.maxHp = me.maxHp;
         this.run.dashCooldownTimer = me.dashCd;
         this.run.activeSkillCooldown = me.skillCd;
+        this.run.cigSpeedTimer = me.cigTimer ?? 0;
+        this.run.skateSpeedTimer = me.skateTimer ?? 0;
       }
 
       if (s.endlessMode && this.activeArena.mapId === 'valletta') {
@@ -807,7 +818,14 @@ export class GameEngine {
         this.activeArena.startBusDeparture();
       }
 
-      this.clientMirror.applySnapshot(s, (t, sub) => this.callbacks.onAnnouncement(t, sub));
+      this.clientMirror.applySnapshot(
+        s,
+        (t, sub) => this.callbacks.onAnnouncement(t, sub),
+        (amt) => {
+          this.cameraShake = Math.max(this.cameraShake, amt);
+        },
+        (t, sub, theme) => this.callbacks.onPickupBanner(t, sub, theme)
+      );
     } else if (msg.type === 'pause_sync') {
       if (msg.paused && this.state === 'PLAYING') {
         this.pausedByName = msg.pausedBy || 'Host';
@@ -886,7 +904,16 @@ export class GameEngine {
       if (this.run) this.run.zoneIndex = msg.zoneIndex;
       this.setState('PLAYING');
     } else if (msg.type === 'run_ended') {
-      this.finishClientRun(msg.victory, msg.score, msg.kills, msg.stipendju);
+      this.finishClientRun(
+        msg.victory,
+        msg.score,
+        msg.kills,
+        msg.stipendju,
+        msg.bossKills,
+        msg.durationSec,
+        msg.playerStats,
+        msg.pickupsCollected
+      );
     }
   }
 
@@ -1384,10 +1411,16 @@ export class GameEngine {
     return this.endSummaryStipendju;
   }
 
+  getLastRunCombatStats(): PlayerCombatStats[] {
+    return this.lastRunCombatStats;
+  }
+
   private finishRun(victory: boolean): void {
     if (!this.run) return;
     const earned = this.run.computeStipendjuEarned(victory);
     this.endSummaryStipendju = earned;
+    const playerStats = this.combat.buildRunCombatStats(this.run);
+    this.lastRunCombatStats = playerStats;
 
     if (this.net.role === 'host') {
       this.net.broadcast({
@@ -1396,24 +1429,51 @@ export class GameEngine {
         score: this.run.score,
         kills: this.run.kills,
         stipendju: earned,
+        bossKills: this.run.bossKills,
+        durationSec: Math.round(this.run.elapsedSec),
+        playerStats,
+        pickupsCollected: { ...this.run.pickupsCollected },
       });
     }
 
-    this.saveRunSummary(victory, earned);
+    this.saveRunSummary(victory, earned, playerStats);
     this.setState(victory ? 'VICTORY' : 'GAME_OVER');
   }
 
-  private finishClientRun(victory: boolean, score: number, kills: number, earned: number): void {
+  private finishClientRun(
+    victory: boolean,
+    score: number,
+    kills: number,
+    earned: number,
+    bossKills = 0,
+    durationSec?: number,
+    playerStats?: PlayerCombatStats[],
+    pickupsCollected?: Record<string, number>
+  ): void {
     if (this.run) {
       this.run.score = score;
       this.run.kills = kills;
+      this.run.bossKills = bossKills;
+      if (durationSec !== undefined && durationSec > 0) {
+        this.run.elapsedSec = durationSec;
+      }
+      if (pickupsCollected) {
+        this.run.pickupsCollected = { ...pickupsCollected };
+      }
+      const mine = playerStats?.find((s) => s.id === this.net.localPeerId);
+      if (mine) {
+        this.run.damageDealt = mine.totalDamageDealt;
+        this.run.damageTaken = mine.damageTaken;
+        this.run.weaponDamage = { ...mine.weaponDamage };
+      }
     }
     this.endSummaryStipendju = earned;
-    this.saveRunSummary(victory, earned);
+    this.lastRunCombatStats = playerStats ?? [];
+    this.saveRunSummary(victory, earned, this.lastRunCombatStats);
     this.setState(victory ? 'VICTORY' : 'GAME_OVER');
   }
 
-  private saveRunSummary(victory: boolean, earned: number): void {
+  private saveRunSummary(victory: boolean, earned: number, playerStats: PlayerCombatStats[]): void {
     if (!this.run) return;
     this.saveData.stipendju += earned;
     this.saveData.totalRuns += 1;
@@ -1421,6 +1481,42 @@ export class GameEngine {
     if (this.run.score > this.saveData.bestScore) {
       this.saveData.bestScore = this.run.score;
     }
+
+    const mine =
+      playerStats.find((s) => s.id === this.net.localPeerId) ??
+      playerStats[0] ?? {
+        id: this.net.localPeerId,
+        name: this.playerName,
+        classId: this.run.classId,
+        totalDamageDealt: Math.round(this.run.damageDealt),
+        damageTaken: Math.round(this.run.damageTaken),
+        avgDps: Math.round((this.run.damageDealt / Math.max(1, this.run.elapsedSec)) * 10) / 10,
+        weaponDamage: { ...this.run.weaponDamage },
+      };
+
+    const durSec = Math.round(this.run.elapsedSec);
+    const lt = this.saveData.lifetimeStats;
+    lt.totalKills += this.run.kills;
+    lt.totalBossKills += this.run.bossKills;
+    lt.totalDamageDealt += mine.totalDamageDealt;
+    lt.totalDamageTaken += mine.damageTaken;
+    lt.totalTimePlayedSec += durSec;
+    lt.longestRunSec = Math.max(lt.longestRunSec, durSec);
+    lt.highestRunDamage = Math.max(lt.highestRunDamage, mine.totalDamageDealt);
+    lt.bestAvgDps = Math.max(lt.bestAvgDps, mine.avgDps);
+    lt.highestLevel = Math.max(lt.highestLevel, this.run.level);
+    lt.bestEndlessWave = Math.max(lt.bestEndlessWave, this.run.endlessWave);
+    lt.totalEurosCollected += this.run.eurosCollectedTotal;
+    lt.totalStipendjuEarned += earned;
+    for (const [k, cnt] of Object.entries(this.run.pickupsCollected)) {
+      lt.totalPickupsCollected += cnt;
+      lt.pickupsByKind[k] = (lt.pickupsByKind[k] ?? 0) + cnt;
+    }
+    for (const [wk, dmg] of Object.entries(mine.weaponDamage)) {
+      lt.weaponDamageTotals[wk] = (lt.weaponDamageTotals[wk] ?? 0) + Math.round(dmg);
+    }
+    lt.classPlayCounts[this.run.classId] = (lt.classPlayCounts[this.run.classId] ?? 0) + 1;
+    lt.mapPlayCounts[this.run.mapId] = (lt.mapPlayCounts[this.run.mapId] ?? 0) + 1;
 
     this.saveData.runHistory.unshift({
       dateIso: new Date().toISOString(),
@@ -1434,7 +1530,10 @@ export class GameEngine {
       kills: this.run.kills,
       score: this.run.score,
       stipendjuEarned: earned,
-      durationSec: Math.round(this.run.elapsedSec),
+      durationSec: durSec,
+      damageDealt: mine.totalDamageDealt,
+      damageTaken: mine.damageTaken,
+      avgDps: mine.avgDps,
     });
     this.saveData.runHistory = this.saveData.runHistory.slice(0, 15);
     saveProgress(this.saveData);
@@ -1601,7 +1700,8 @@ export class GameEngine {
 
       if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
         this.snapshotAccum += dt;
-        if (this.snapshotAccum >= 0.033) {
+        const sendInterval = this.combat.coopPeers.size >= 4 ? 0.05 : 0.033;
+        if (this.snapshotAccum >= sendInterval) {
           this.snapshotAccum = 0;
           this.broadcastHostSnapshot();
         }
@@ -1703,11 +1803,12 @@ export class GameEngine {
     const busReady = this.activeArena.isBusReadyForBoarding();
     const busTriggered = busReady || this.lastBusTriggeredSent;
     if (busReady) this.lastBusTriggeredSent = true;
+    const r2 = (n: number) => Math.round(n * 100) / 100;
 
     this.net.broadcastFast({
       type: 'world_snapshot',
       snapshot: {
-        elapsedSec: this.run.elapsedSec,
+        elapsedSec: r2(this.run.elapsedSec),
         zoneIndex: this.run.zoneIndex,
         waveNumber: this.run.waveNumber,
         level: this.run.level,
@@ -1722,15 +1823,22 @@ export class GameEngine {
         busTriggered,
         busReady,
         busDeparting: false,
-        players: this.combat.getSnapshotPlayers(this.run, this.net.localPeerId),
+        players: this.combat.getSnapshotPlayers(this.run, this.net.localPeerId).map((p) => ({
+          ...p,
+          x: r2(p.x),
+          z: r2(p.z),
+          vx: r2(p.vx),
+          vz: r2(p.vz),
+          facing: r2(p.facing),
+        })),
         beggars: this.combat.beggars.map((b) => ({
           id: b.id,
           type: b.type,
-          x: b.x,
-          z: b.z,
-          vx: b.vx,
-          vz: b.vz,
-          facing: b.visual.bodyGroup.rotation.y,
+          x: r2(b.x),
+          z: r2(b.z),
+          vx: r2(b.vx),
+          vz: r2(b.vz),
+          facing: r2(b.visual.bodyGroup.rotation.y),
           hp: b.hp,
           maxHp: b.maxHp,
           flash: b.hitFlashTimer > 0,
@@ -1738,18 +1846,18 @@ export class GameEngine {
         projectiles: this.effects.projectiles.map((p) => ({
           id: p.id,
           kind: p.kind,
-          x: p.x,
-          z: p.z,
-          vx: p.vx,
-          vz: p.vz,
+          x: r2(p.x),
+          z: r2(p.z),
+          vx: r2(p.vx),
+          vz: r2(p.vz),
           color: p.color,
-          scale: p.scale,
+          scale: r2(p.scale),
         })),
         pickups: this.effects.pickups.map((pk) => ({
           id: pk.id,
           kind: pk.kind,
-          x: pk.x,
-          z: pk.z,
+          x: r2(pk.x),
+          z: r2(pk.z),
           tier:
             pk.kind === 'xp'
               ? this.effects.getXpTier(pk.value)
@@ -1760,9 +1868,9 @@ export class GameEngine {
         hazards: this.effects.hazardZones.map((h) => ({
           id: h.id,
           kind: h.kind,
-          x: h.x,
-          z: h.z,
-          radius: h.radius,
+          x: r2(h.x),
+          z: r2(h.z),
+          radius: r2(h.radius),
         })),
         vendor: this.combat.getVendorSnapshot(),
         events,
@@ -1772,10 +1880,10 @@ export class GameEngine {
 
   private updateTopDownCamera(dt: number, targetX: number, targetZ: number): void {
     if (!Number.isFinite(targetX) || !Number.isFinite(targetZ)) return;
-    this.cameraShake = Math.max(0, this.cameraShake - dt * 2.1);
-    const shakeX = (Math.random() - 0.5) * this.cameraShake * 1.15;
-    const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.72;
-    const shakeZ = (Math.random() - 0.5) * this.cameraShake * 1.15;
+    this.cameraShake = Math.max(0, Math.min(3.8, this.cameraShake - dt * (this.cameraShake > 1.2 ? 3.2 : 2.1)));
+    const shakeX = (Math.random() - 0.5) * this.cameraShake * 1.35;
+    const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.9;
+    const shakeZ = (Math.random() - 0.5) * this.cameraShake * 1.35;
 
     const lookOffsetX = Math.max(-2.2, Math.min(2.2, (this.aimWorldPoint.x - targetX) * 0.12));
     const lookOffsetZ = Math.max(-2.2, Math.min(2.2, (this.aimWorldPoint.z - targetZ) * 0.12));

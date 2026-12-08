@@ -1,4 +1,4 @@
-import type { BeggarType, ClassId, EvolutionId, MetaUpgradeId, RelicId, SaveData, WeaponId } from '../types';
+import type { BeggarType, ClassId, EvolutionId, LifetimeStats, MetaUpgradeId, RelicId, SaveData, WeaponId } from '../types';
 import { META_UPGRADES } from '../data/config';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
@@ -6,6 +6,28 @@ import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 const STORAGE_KEY = 'ghandek_ewro_save_v1';
 const NICK_STORAGE_KEY = 'ghandek_ewro_nick';
 const STARTER_CLASSES: ClassId[] = ['sports', 'engineering', 'ict'];
+
+export function createDefaultLifetimeStats(): LifetimeStats {
+  return {
+    totalKills: 0,
+    totalBossKills: 0,
+    totalDamageDealt: 0,
+    totalDamageTaken: 0,
+    totalTimePlayedSec: 0,
+    longestRunSec: 0,
+    highestRunDamage: 0,
+    bestAvgDps: 0,
+    highestLevel: 1,
+    bestEndlessWave: 0,
+    totalEurosCollected: 0,
+    totalStipendjuEarned: 0,
+    totalPickupsCollected: 0,
+    pickupsByKind: {},
+    weaponDamageTotals: {},
+    classPlayCounts: {},
+    mapPlayCounts: {},
+  };
+}
 
 export function createDefaultSave(): SaveData {
   return {
@@ -41,6 +63,7 @@ export function createDefaultSave(): SaveData {
     bestScore: 0,
     totalRuns: 0,
     totalVictories: 0,
+    lifetimeStats: createDefaultLifetimeStats(),
     muted: false,
     autoFire: true,
     autoAim: false,
@@ -86,6 +109,34 @@ export function loadSave(): SaveData {
       typeof parsed.selectedMap === 'string' && validMaps.includes(parsed.selectedMap)
         ? (parsed.selectedMap as SaveData['selectedMap'])
         : 'valletta';
+    const baseStats = createDefaultLifetimeStats();
+    const rawStats = parsed.lifetimeStats;
+    const lifetimeStats: LifetimeStats = rawStats
+      ? {
+          ...baseStats,
+          ...rawStats,
+          pickupsByKind: { ...(rawStats.pickupsByKind ?? {}) },
+          weaponDamageTotals: { ...(rawStats.weaponDamageTotals ?? {}) },
+          classPlayCounts: { ...(rawStats.classPlayCounts ?? {}) },
+          mapPlayCounts: { ...(rawStats.mapPlayCounts ?? {}) },
+        }
+      : baseStats;
+    const history = Array.isArray(parsed.runHistory) ? parsed.runHistory.slice(0, 15) : defaults.runHistory;
+    if (!rawStats && history.length > 0) {
+      for (const r of history) {
+        lifetimeStats.totalKills += r.kills ?? 0;
+        lifetimeStats.totalTimePlayedSec += r.durationSec ?? 0;
+        lifetimeStats.longestRunSec = Math.max(lifetimeStats.longestRunSec, r.durationSec ?? 0);
+        lifetimeStats.totalStipendjuEarned += r.stipendjuEarned ?? 0;
+        lifetimeStats.bestEndlessWave = Math.max(lifetimeStats.bestEndlessWave, r.endlessWave ?? 0);
+        if (r.classId) {
+          lifetimeStats.classPlayCounts[r.classId] = (lifetimeStats.classPlayCounts[r.classId] ?? 0) + 1;
+        }
+        if (r.mapId) {
+          lifetimeStats.mapPlayCounts[r.mapId] = (lifetimeStats.mapPlayCounts[r.mapId] ?? 0) + 1;
+        }
+      }
+    }
     return {
       ...defaults,
       ...parsed,
@@ -96,6 +147,7 @@ export function loadSave(): SaveData {
       autoPickUpgrades: typeof parsed.autoPickUpgrades === 'boolean' ? parsed.autoPickUpgrades : defaults.autoPickUpgrades,
       unlockedClasses: Array.from(unlockedSet),
       metaUpgrades,
+      lifetimeStats,
       discoveredBeggars: Array.isArray(parsed.discoveredBeggars)
         ? parsed.discoveredBeggars
         : defaults.discoveredBeggars,
@@ -108,9 +160,7 @@ export function loadSave(): SaveData {
       discoveredEvolutions: Array.isArray(parsed.discoveredEvolutions)
         ? parsed.discoveredEvolutions
         : defaults.discoveredEvolutions,
-      runHistory: Array.isArray(parsed.runHistory)
-        ? parsed.runHistory.slice(0, 15)
-        : defaults.runHistory,
+      runHistory: history,
     };
   } catch {
     return defaults;

@@ -3,6 +3,7 @@ import type { ClassId, DifficultyId, LobbyMember, MapId, NetMessage, NetRole } f
 
 const ROOM_PREFIX = 'ghandek-ewro-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const MAX_COOP_PLAYERS = 8;
 
 const ICE_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -119,7 +120,7 @@ export class MultiplayerManager {
         return;
       }
 
-      if (this.hostConnections.size >= 3) {
+      if (this.hostConnections.size >= MAX_COOP_PLAYERS - 1) {
         conn.on('open', () => {
           conn.close();
         });

@@ -257,6 +257,67 @@ export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
   attachClassWeaponProp(rightArm, classId);
   bodyGroup.add(leftArm, rightArm);
 
+  // Skateboard mesh attached at feet (hidden unless riding Skateboard buff)
+  const skateboardGroup = new THREE.Group();
+  skateboardGroup.visible = false;
+  const deckMat = makeMat(0xe64833, { emissive: 0x5c140c, roughness: 0.4 });
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.06, 1.08), deckMat);
+  deck.position.y = 0.14;
+  deck.castShadow = true;
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 0.98), makeMat(0x161a20, { roughness: 0.9 }));
+  grip.position.y = 0.18;
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.05, 0.2), deckMat);
+  nose.position.set(0, 0.18, 0.58);
+  nose.rotation.x = -0.32;
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.05, 0.2), deckMat);
+  tail.position.set(0, 0.18, -0.58);
+  tail.rotation.x = 0.32;
+  const axleGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.36, 6);
+  axleGeo.rotateZ(Math.PI / 2);
+  const axleMat = makeMat(0xc8d2de, { metalness: 0.75 });
+  const wheelMat = makeMat(0x57d4ff, { emissive: 0x10556e, roughness: 0.28 });
+  const wheelGeo = new THREE.CylinderGeometry(0.078, 0.078, 0.055, 10);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const skateboardWheels: THREE.Object3D[] = [];
+  for (const wz of [-0.34, 0.34]) {
+    const axle = new THREE.Mesh(axleGeo, axleMat);
+    axle.position.set(0, 0.08, wz);
+    skateboardGroup.add(axle);
+    for (const wx of [-0.18, 0.18]) {
+      const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+      wheel.position.set(wx, 0.08, wz);
+      skateboardGroup.add(wheel);
+      skateboardWheels.push(wheel);
+    }
+  }
+  skateboardGroup.add(deck, grip, nose, tail);
+  root.add(skateboardGroup);
+
+  // Lit Cigarette prop near mouth (hidden unless Smoking buff active)
+  const cigaretteGroup = new THREE.Group();
+  cigaretteGroup.position.set(0.075, 1.48, 0.27);
+  cigaretteGroup.rotation.set(0.18, 0.18, 0);
+  cigaretteGroup.visible = false;
+  const cigPaper = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.022, 0.22, 7),
+    makeMat(0xf7f7f5, { roughness: 0.55 })
+  );
+  cigPaper.rotation.x = Math.PI / 2;
+  cigPaper.position.z = 0.11;
+  const cigFilter = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.024, 0.024, 0.075, 7),
+    makeMat(0xd99b43, { roughness: 0.68 })
+  );
+  cigFilter.rotation.x = Math.PI / 2;
+  cigFilter.position.z = 0.02;
+  const cigEmber = new THREE.Mesh(
+    new THREE.SphereGeometry(0.032, 7, 7),
+    new THREE.MeshBasicMaterial({ color: 0xff5a1f })
+  );
+  cigEmber.position.z = 0.225;
+  cigaretteGroup.add(cigPaper, cigFilter, cigEmber);
+  bodyGroup.add(cigaretteGroup);
+
   const flashMaterials = [shirtMat, skinMat, accentMat];
   const baseEmissives = flashMaterials.map((m) => m.emissive.getHex());
 
@@ -268,6 +329,10 @@ export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
     leftLeg,
     rightLeg,
     aimIndicator,
+    skateboardGroup,
+    skateboardWheels,
+    cigaretteGroup,
+    cigEmber,
     flashMaterials,
     baseEmissives,
   };

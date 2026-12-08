@@ -305,8 +305,8 @@ canvas {
 }
 
 .lobby-roster {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 8px;
   margin-top: 10px;
 }
@@ -326,8 +326,10 @@ canvas {
 .coop-teammates {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   margin-top: 6px;
+  max-height: 220px;
+  overflow-y: auto;
 }
 
 .mate-card {
@@ -2396,5 +2398,197 @@ body.is-touch .hud-bottom {
 @media (orientation: landscape) and (max-height: 540px) and (max-width: 640px) {
   .grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Fullscreen Pickup Screen Effects + Large Bold Callout Banner */
+.pickup-fx-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.pickup-screen-fx {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  animation: pickup-flash-fade 2.15s ease-out forwards;
+}
+
+.pickup-screen-fx.theme-heal {
+  background: radial-gradient(circle at center, rgba(62, 242, 155, 0.04) 40%, rgba(62, 242, 155, 0.36) 100%);
+}
+.pickup-screen-fx.theme-imqaret {
+  background: radial-gradient(circle at center, rgba(255, 217, 74, 0.1) 35%, rgba(255, 194, 46, 0.45) 100%);
+}
+.pickup-screen-fx.theme-cig {
+  background: radial-gradient(circle at center, rgba(200, 218, 232, 0.06) 38%, rgba(168, 195, 218, 0.34) 100%);
+}
+.pickup-screen-fx.theme-skate {
+  background: radial-gradient(circle at center, rgba(87, 212, 255, 0.06) 35%, rgba(230, 72, 51, 0.36) 72%, rgba(87, 212, 255, 0.48) 100%);
+}
+.pickup-screen-fx.theme-magnet {
+  background: radial-gradient(circle at center, rgba(38, 217, 127, 0.06) 38%, rgba(38, 217, 127, 0.42) 100%);
+}
+.pickup-screen-fx.theme-carrot {
+  background: radial-gradient(circle at center, rgba(255, 140, 43, 0.12) 32%, rgba(255, 118, 28, 0.5) 100%);
+}
+.pickup-screen-fx.theme-brick {
+  background: radial-gradient(circle at center, rgba(245, 184, 81, 0.14) 30%, rgba(214, 96, 40, 0.54) 100%);
+}
+.pickup-screen-fx.theme-fireworks {
+  background: radial-gradient(circle at center, rgba(255, 217, 74, 0.16) 25%, rgba(255, 77, 109, 0.48) 68%, rgba(124, 58, 237, 0.45) 100%);
+}
+
+@keyframes pickup-flash-fade {
+  0% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+.pickup-callout-banner {
+  position: absolute;
+  top: clamp(70px, 14vh, 130px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 28px;
+  border-radius: 16px;
+  background: rgba(11, 24, 40, 0.88);
+  border: 2px solid #ffd94a;
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.65);
+  text-align: center;
+  max-width: min(92vw, 620px);
+  animation: pickup-banner-pop 2.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pickup-callout-banner.theme-heal,
+.pickup-callout-banner.theme-magnet {
+  border-color: #3ef29b;
+}
+.pickup-callout-banner.theme-skate {
+  border-color: #57d4ff;
+}
+.pickup-callout-banner.theme-cig {
+  border-color: #d9e8f5;
+}
+.pickup-callout-banner.theme-carrot,
+.pickup-callout-banner.theme-brick {
+  border-color: #ff9f43;
+}
+.pickup-callout-banner.theme-fireworks {
+  border-color: #ff4d6d;
+}
+
+.pickup-callout-title {
+  font-family: 'Merriweather', Georgia, serif;
+  font-size: clamp(22px, 3.6vw, 38px);
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: 0.03em;
+  text-shadow: 0 3px 14px rgba(0, 0, 0, 0.8);
+  line-height: 1.15;
+}
+
+.pickup-callout-sub {
+  margin-top: 4px;
+  font-size: clamp(13px, 1.8vw, 17px);
+  font-weight: 800;
+  color: #ffd94a;
+  letter-spacing: 0.02em;
+}
+
+@keyframes pickup-banner-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.76);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.06);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -12px) scale(0.95);
+  }
+}
+
+/* End-of-Run Breakdown & Main Menu Stats */
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.stat-mini-kpi {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(15, 31, 49, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.summary-dmg-panel {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(11, 24, 40, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.summary-dmg-scroll {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-right: 4px;
+}
+
+.dmg-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.dmg-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  margin-top: 3px;
+  overflow: hidden;
+}
+
+.dmg-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff9f43, #ffd94a);
+}
+
+@media (max-width: 640px) {
+  .stats-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .pickup-callout-banner {
+    padding: 8px 16px;
+    top: 56px;
   }
 }

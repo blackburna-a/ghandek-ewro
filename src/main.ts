@@ -23,6 +23,7 @@ let ui!: UIController;
 const engine = new GameEngine(canvasHost, worldOverlay, sunFade, {
   onStateChanged: (state) => ui.renderState(state),
   onAnnouncement: (title, sub) => ui.showAnnouncement(title, sub),
+  onPickupBanner: (title, sub, theme) => ui.showPickupBanner(title, sub, theme),
   onLevelUpChoices: () => ui.renderState('LEVEL_UP'),
   onRouteChoices: () => ui.renderState('ROUTE_CHOICE'),
   onShopOpened: () => ui.renderState('SHOP'),
