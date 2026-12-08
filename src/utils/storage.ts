@@ -24,6 +24,8 @@ export function createDefaultSave(): SaveData {
     muted: false,
     autoFire: true,
     autoAim: false,
+    runInBackground: false,
+    gameSpeed: 1,
   };
 }
 

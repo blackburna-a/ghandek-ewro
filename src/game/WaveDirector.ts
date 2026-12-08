@@ -31,6 +31,7 @@ const ENDLESS_BOSS_POOL: BeggarType[] = [
 
 export class WaveDirector {
   private spawnTimer = 0;
+  private surgeTimer = 42;
   private nextBossScheduleIdx = 0;
   private nextEndlessBossAt = 0;
   private activeBossOpensZone = false;
@@ -52,7 +53,8 @@ export class WaveDirector {
     run.waveNumber = 1;
     run.endlessMode = false;
     run.endlessWave = 0;
-    this.spawnTimer = 0.8;
+    this.spawnTimer = 0.6;
+    this.surgeTimer = 42;
     this.nextBossScheduleIdx = 0;
     this.nextEndlessBossAt = RUN_DURATION_SEC + BOSS_INTERVAL_SEC;
     this.activeBossOpensZone = false;
@@ -161,34 +163,58 @@ export class WaveDirector {
     }
 
     this.spawnTimer -= dt;
+    this.surgeTimer -= dt;
     const diff = DIFFICULTIES[run.difficultyId];
-    const cap = 26 + run.waveNumber * 3 + run.endlessWave * 5;
+    const cap = 48 + run.waveNumber * 5 + run.endlessWave * 8;
     if (this.spawnTimer <= 0 && this.combat.beggars.length < cap) {
       const interval = Math.max(
-        0.34,
-        (1.42 - run.waveNumber * 0.085) / (diff.spawnRateMult * run.nextZoneSpawnMult)
+        0.22,
+        (0.88 - run.waveNumber * 0.055) / (diff.spawnRateMult * run.nextZoneSpawnMult)
       );
       this.spawnTimer = interval;
 
-      const batch = run.waveNumber >= 4 ? (run.rng.chance(0.5) ? 2 : 1) : 1;
+      const batch = run.waveNumber >= 5 ? 3 : run.waveNumber >= 2 ? 2 : 1;
       for (let i = 0; i < batch; i++) {
         this.spawnWaveBeggar(run);
       }
+    }
+
+    // Rush Hour Surge Swarm every 45 seconds!
+    if (this.surgeTimer <= 0 && this.combat.beggars.length < cap + 14) {
+      this.surgeTimer = 45;
+      const ringCount = 10 + Math.min(6, run.waveNumber);
+      for (let i = 0; i < ringCount; i++) {
+        const ang = (i / ringCount) * Math.PI * 2;
+        const pos = this.arena.constrainPoint(
+          this.combat.playerX + Math.cos(ang) * 16,
+          this.combat.playerZ + Math.sin(ang) * 16,
+          0.6,
+          run.zoneIndex
+        );
+        if (Math.hypot(pos.x, pos.z + 14) > 7.2) {
+          this.combat.spawnBeggar(i % 2 === 0 ? 'swarmer' : 'hustler', pos.x, pos.z, run);
+        }
+      }
+      this.callbacks.onAnnouncement('Rush Hour Surge!', 'A fresh bus just unloaded — hold your ground!');
     }
   }
 
   private spawnWaveBeggar(run: RunState): void {
     const type = this.pickBeggarType(run);
-    const bounds = this.arena.getZoneBounds(run.zoneIndex);
-
     let sx = this.combat.playerX;
     let sz = this.combat.playerZ;
     for (let attempt = 0; attempt < 6; attempt++) {
       const ang = run.rng.range(0, Math.PI * 2);
-      const dist = run.rng.range(12.5, 19.5);
-      sx = Math.max(bounds.minX + 1.5, Math.min(bounds.maxX - 1.5, this.combat.playerX + Math.cos(ang) * dist));
-      sz = Math.max(bounds.minZ + 1.5, Math.min(bounds.maxZ - 1.5, this.combat.playerZ + Math.sin(ang) * dist));
-      if (Math.hypot(sx, sz + 17.5) > 7.2) break;
+      const dist = run.rng.range(13.5, 22.0);
+      const c = this.arena.constrainPoint(
+        this.combat.playerX + Math.cos(ang) * dist,
+        this.combat.playerZ + Math.sin(ang) * dist,
+        0.8,
+        run.zoneIndex
+      );
+      sx = c.x;
+      sz = c.z;
+      if (Math.hypot(sx, sz + 14) > 7.2 && Math.hypot(sx - this.combat.playerX, sz - this.combat.playerZ) > 9) break;
     }
 
     this.combat.spawnBeggar(type, sx, sz, run);
@@ -218,10 +244,13 @@ export class WaveDirector {
 
   private spawnBoss(bossType: BeggarType, run: RunState): void {
     const def = BEGGARS[bossType];
-    const bounds = this.arena.getZoneBounds(run.zoneIndex);
-    const sz = Math.min(bounds.maxZ - 2.5, this.combat.playerZ + 11);
-    const sx = Math.max(bounds.minX + 2.5, Math.min(bounds.maxX - 2.5, this.combat.playerX + (Math.abs(this.combat.playerX) < 3 ? 4 : 0)));
-    this.combat.spawnBeggar(bossType, sx, sz, run);
+    const pos = this.arena.constrainPoint(
+      this.combat.playerX + (Math.abs(this.combat.playerX) < 3 ? 4 : 0),
+      this.combat.playerZ + 12,
+      1.5,
+      run.zoneIndex
+    );
+    this.combat.spawnBeggar(bossType, pos.x, pos.z, run);
     this.callbacks.onAnnouncement(`BOSS: ${def.name}`, def.title);
   }
 }

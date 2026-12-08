@@ -437,6 +437,49 @@ export function getWornFabricTexture(baseHex: string, patchHex: string): THREE.C
   );
 }
 
+/** Burger King Valletta (Republic Street) storefront sign texture. */
+export function getBurgerKingSignTexture(): THREE.CanvasTexture {
+  return makeSmoothTexture(
+    'burger_king_valletta',
+    512,
+    256,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#502314';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#f5ebdc';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(10, 10, w - 20, h - 20);
+
+      // Iconic bun + text crest
+      ctx.fillStyle = '#f28c28';
+      ctx.beginPath();
+      ctx.arc(105, 118, 44, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#6e2d16';
+      ctx.fillRect(61, 122, 88, 16);
+      ctx.fillStyle = '#28a84b';
+      ctx.fillRect(61, 116, 88, 6);
+      ctx.fillStyle = '#f28c28';
+      ctx.beginPath();
+      ctx.roundRect(61, 140, 88, 20, 8);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffebcf';
+      ctx.font = '900 44px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BURGER', 175, 96);
+      ctx.fillStyle = '#d62300';
+      ctx.fillText('KING', 175, 144);
+      ctx.fillStyle = '#f5c644';
+      ctx.font = 'bold 20px Outfit, Segoe UI, sans-serif';
+      ctx.fillText('VALLETTA • REPUBLIC ST.', 175, 190);
+    },
+    1,
+    1
+  );
+}
+
 /** Smooth painterly Malta island terrain texture for the boot diorama. */
 export function getMaltaTerrainTexture(): THREE.CanvasTexture {
   return makeSmoothTexture(
@@ -466,4 +509,188 @@ export function getMaltaTerrainTexture(): THREE.CanvasTexture {
     2,
     2
   );
+}
+
+/** Sunlit Mediterranean sky dome gradient blending seamlessly into #d0e9f7 horizon haze. */
+export function getMediterraneanSkyTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'med_sky_dome_v1',
+    1024,
+    512,
+    (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.0, '#195fae');
+      grad.addColorStop(0.22, '#3c8fd9');
+      grad.addColorStop(0.4, '#7ec4ef');
+      grad.addColorStop(0.495, '#d0e9f7');
+      grad.addColorStop(0.506, '#f2e7d2');
+      grad.addColorStop(0.53, '#1f6d9b');
+      grad.addColorStop(1.0, '#0d3c5e');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft sunlit wispy cirrus streaks across the sky dome
+      for (let i = 0; i < 38; i++) {
+        const cx = ((i * 137) % w);
+        const cy = h * (0.16 + ((i * 29) % 28) / 100);
+        const rx = 54 + (i % 5) * 28;
+        const ry = 6 + (i % 3) * 4;
+        const wisp = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
+        wisp.addColorStop(0, i % 3 === 0 ? 'rgba(255, 248, 232, 0.24)' : 'rgba(255, 255, 255, 0.16)');
+        wisp.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1, ry / rx);
+        ctx.translate(-cx, -cy);
+        ctx.fillStyle = wisp;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** Soft radial golden Mediterranean sun bloom for additive sky sprites. */
+export function getSunGlowTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'sun_glow_v1',
+    256,
+    256,
+    (ctx, w, h) => {
+      const cx = w / 2;
+      const cy = h / 2;
+      const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, cx);
+      grad.addColorStop(0.0, 'rgba(255, 253, 240, 1.0)');
+      grad.addColorStop(0.22, 'rgba(255, 226, 145, 0.52)');
+      grad.addColorStop(0.55, 'rgba(255, 196, 110, 0.14)');
+      grad.addColorStop(1.0, 'rgba(255, 196, 110, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** Seamless tiling painterly Mediterranean water surface with soft wave crests and sparkles. */
+export function getSeaSparkleTexture(): THREE.CanvasTexture {
+  return makeSmoothTexture(
+    'sea_sparkle_v1',
+    512,
+    512,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#d8eef7';
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft dark-teal troughs
+      for (let i = 0; i < 65; i++) {
+        const x = (i * 97) % w;
+        const y = (i * 151) % h;
+        const rx = 28 + (i % 4) * 14;
+        const ry = 8 + (i % 3) * 4;
+        for (const ox of [-w, 0, w]) {
+          for (const oy of [-h, 0, h]) {
+            const g = ctx.createRadialGradient(x + ox, y + oy, 1, x + ox, y + oy, rx);
+            g.addColorStop(0, 'rgba(72, 138, 174, 0.24)');
+            g.addColorStop(1, 'rgba(72, 138, 174, 0)');
+            ctx.save();
+            ctx.translate(x + ox, y + oy);
+            ctx.scale(1, ry / rx);
+            ctx.translate(-(x + ox), -(y + oy));
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(x + ox, y + oy, rx, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
+
+      // Soft curving sunlit wave crests
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 85; i++) {
+        const x = (i * 73) % w;
+        const y = (i * 131) % h;
+        const len = 18 + (i % 5) * 9;
+        const amp = 3 + (i % 3) * 1.5;
+        ctx.strokeStyle = i % 3 === 0 ? 'rgba(255, 255, 255, 0.36)' : 'rgba(235, 250, 255, 0.22)';
+        ctx.lineWidth = 1.5 + (i % 2) * 1.0;
+        for (const ox of [-w, 0, w]) {
+          ctx.beginPath();
+          ctx.moveTo(x + ox, y);
+          ctx.quadraticCurveTo(x + ox + len * 0.5, y - amp, x + ox + len, y + amp * 0.3);
+          ctx.stroke();
+        }
+      }
+
+      // Tiny crisp specular sparkle dots
+      for (let i = 0; i < 120; i++) {
+        const sx = (i * 83 + 17) % w;
+        const sy = (i * 193 + 41) % h;
+        ctx.fillStyle = i % 4 === 0 ? 'rgba(255, 253, 240, 0.65)' : 'rgba(255, 255, 255, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 2.2, 1.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    36,
+    36
+  );
+}
+
+/** Soft vertical shimmering sun-glint reflection band for the ocean surface. */
+export function getSunGlintTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'sun_glint_v1',
+    256,
+    512,
+    (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+
+      const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+      hGrad.addColorStop(0.0, 'rgba(255, 242, 198, 0.0)');
+      hGrad.addColorStop(0.28, 'rgba(255, 242, 198, 0.14)');
+      hGrad.addColorStop(0.5, 'rgba(255, 252, 232, 0.78)');
+      hGrad.addColorStop(0.72, 'rgba(255, 242, 198, 0.14)');
+      hGrad.addColorStop(1.0, 'rgba(255, 242, 198, 0.0)');
+
+      const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+      vGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+      vGrad.addColorStop(0.18, 'rgba(255, 255, 255, 0.85)');
+      vGrad.addColorStop(0.75, 'rgba(255, 255, 255, 0.55)');
+      vGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+
+      ctx.fillStyle = hGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.fillStyle = vGrad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+
+      // Horizontal shimmer bars across the sun track
+      for (let i = 0; i < 42; i++) {
+        const y = 24 + ((i * 11.4) % (h - 48));
+        const bw = 24 + ((i * 37) % 86);
+        const bx = w / 2 - bw / 2 + (((i * 19) % 24) - 12);
+        ctx.fillStyle = 'rgba(255, 253, 242, 0.34)';
+        ctx.fillRect(bx, y, bw, 2.2);
+      }
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
 }

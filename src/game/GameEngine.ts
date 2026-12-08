@@ -35,6 +35,7 @@ export interface EngineCallbacks {
   onHudTick: () => void;
   onSaveChanged: () => void;
   onLobbyChanged: () => void;
+  onLevelUpTimerTick: (secondsLeft: number) => void;
 }
 
 export class GameEngine {
@@ -55,7 +56,7 @@ export class GameEngine {
   state: GameState = 'TITLE';
   run: RunState | null = null;
   selectedDifficulty: DifficultyId = 'rush_hour';
-  selectedClass: ClassId = 'ict';
+  selectedClass: ClassId = 'sports';
   seedInput = randomSeedCode();
   playerName = `Student-${Math.floor(10 + Math.random() * 89)}`;
   joinRoomInput = '';
@@ -69,10 +70,11 @@ export class GameEngine {
   private readonly fadeEl: HTMLDivElement;
 
   private zoomTimer = 0;
+  private titleSwayTime = 0;
   private zoomSwapped = false;
   private readonly zoomStartPos = new THREE.Vector3();
   private readonly zoomStartLook = new THREE.Vector3();
-  private readonly cameraLookCurrent = new THREE.Vector3(0, 0, 0);
+  private readonly cameraLookCurrent = new THREE.Vector3(-1.4, 1.35, -1.5);
   private cameraShake = 0;
   private cameraZoom = 1.0;
   private targetCameraZoom = 1.0;
@@ -90,15 +92,20 @@ export class GameEngine {
   private aimWorldPoint = new THREE.Vector3(0, 0, 0);
 
   private rafId = 0;
+  private bgTimerId: number | null = null;
   private lastTime = 0;
+  private lastStepTimestamp = 0;
+  private windowFocused = true;
   private hudAccum = 0;
   private snapshotAccum = 0;
   private clientInputAccum = 0;
   private endSummaryStipendju = 0;
 
-  // Co-op host tracking for level-up draft barriers
+  // Co-op host tracking for level-up draft barriers & 15s auto-pick timer
+  levelUpTimeLeft = 15.0;
   private pendingLevelUpPeers = new Map<string, UpgradeOption[]>();
   private hostLevelUpPicked = false;
+  private teamLevelUpDeadline = 0;
   private pendingNetAnnouncements: NetEvent[] = [];
   private lastBusTriggeredSent = false;
 
@@ -140,12 +147,13 @@ export class GameEngine {
     canvasContainer.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x88c8ea);
-    this.scene.fog = new THREE.FogExp2(0xaadbf2, 0.0085);
+    this.scene.background = new THREE.Color(0xcce7f7);
+    this.scene.fog = new THREE.Fog(0xd0e9f7, 95, 500);
 
-    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.2, 450);
-    this.camera.position.set(0, 14.5, 25.5);
-    this.camera.lookAt(0, 0.5, 0);
+    const initPortrait = window.innerWidth / Math.max(1, window.innerHeight) < 0.85;
+    this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.35, 1200);
+    this.camera.position.set(-1.6, initPortrait ? 11.4 : 9.6, initPortrait ? 28.0 : 22.8);
+    this.camera.lookAt(this.cameraLookCurrent);
 
     const hemi = new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 0.85);
     this.scene.add(hemi);
@@ -156,13 +164,17 @@ export class GameEngine {
     const shadowRes = this.isMobile ? 1024 : 2048;
     sun.shadow.mapSize.set(shadowRes, shadowRes);
     sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 160;
-    sun.shadow.camera.left = -55;
-    sun.shadow.camera.right = 55;
-    sun.shadow.camera.top = 75;
-    sun.shadow.camera.bottom = -55;
+    sun.shadow.camera.far = 220;
+    sun.shadow.camera.left = -75;
+    sun.shadow.camera.right = 75;
+    sun.shadow.camera.top = 130;
+    sun.shadow.camera.bottom = -95;
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
+
+    const warmRim = new THREE.DirectionalLight(0xffcf88, 0.55);
+    warmRim.position.set(55, 22, -75);
+    this.scene.add(warmRim);
 
     this.maltaDiorama = new MaltaDiorama();
     this.scene.add(this.maltaDiorama.root);
@@ -179,7 +191,7 @@ export class GameEngine {
     this.clientMirror.root.visible = false;
     this.scene.add(this.clientMirror.root);
 
-    this.combat = new CombatSystem(this.effects, this.sound, {
+    this.combat = new CombatSystem(this.vallettaArena, this.effects, this.sound, {
       onLevelUp: () => this.openLevelUpModal(),
       onPlayerDied: () => this.finishRun(false),
       onBossDefeated: (type) => {
@@ -232,19 +244,36 @@ export class GameEngine {
 
   startLoop(): void {
     this.lastTime = performance.now();
+    this.lastStepTimestamp = this.lastTime;
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
       this.lastTime = now;
+      this.lastStepTimestamp = now;
       this.update(dt);
       this.renderer.render(this.scene, this.camera);
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
+
+    // Fallback background ticker when "Run Unfocused" is enabled and rAF is throttled
+    this.bgTimerId = window.setInterval(() => {
+      if (!this.saveData.runInBackground) return;
+      if (!document.hidden && this.windowFocused) return;
+      const now = performance.now();
+      const elapsed = (now - this.lastStepTimestamp) / 1000;
+      if (elapsed >= 0.045) {
+        const dt = Math.min(0.1, elapsed);
+        this.lastStepTimestamp = now;
+        this.lastTime = now;
+        this.update(dt);
+      }
+    }, 50);
   }
 
   dispose(): void {
     this.net.leaveRoom(false);
     cancelAnimationFrame(this.rafId);
+    if (this.bgTimerId !== null) clearInterval(this.bgTimerId);
   }
 
   setPlayerName(name: string): void {
@@ -333,8 +362,8 @@ export class GameEngine {
     this.effects.clearAll();
     this.combat.clearEntities();
     this.clientMirror.clear();
-    this.scene.background = new THREE.Color(0x88c8ea);
-    this.scene.fog = new THREE.FogExp2(0xaadbf2, 0.0085);
+    this.scene.background = new THREE.Color(0xcce7f7);
+    this.scene.fog = new THREE.Fog(0xd0e9f7, 95, 500);
   }
 
   startNewRun(seed?: string): void {
@@ -461,6 +490,7 @@ export class GameEngine {
     } else if (msg.type === 'level_up_offer') {
       if (this.run) this.run.level = msg.level;
       this.waitingForTeammates = false;
+      this.levelUpTimeLeft = 15.0;
       this.currentUpgradeChoices = msg.choices;
       this.setState('LEVEL_UP');
       this.callbacks.onLevelUpChoices(msg.choices);
@@ -497,6 +527,20 @@ export class GameEngine {
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
     return this.saveData.autoAim;
+  }
+
+  toggleGameSpeed(): 1 | 2 {
+    this.saveData.gameSpeed = this.saveData.gameSpeed === 2 ? 1 : 2;
+    saveProgress(this.saveData);
+    this.callbacks.onSaveChanged();
+    return this.saveData.gameSpeed;
+  }
+
+  toggleRunInBackground(): boolean {
+    this.saveData.runInBackground = !this.saveData.runInBackground;
+    saveProgress(this.saveData);
+    this.callbacks.onSaveChanged();
+    return this.saveData.runInBackground;
   }
 
   buyMetaUpgrade(id: MetaUpgradeId): boolean {
@@ -536,8 +580,15 @@ export class GameEngine {
     }
 
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
+    this.levelUpTimeLeft = 15.0;
+    this.teamLevelUpDeadline = 16.0;
     this.setState('LEVEL_UP');
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
+  }
+
+  private pickBestAutoUpgradeIndex(): number {
+    const evoIdx = this.currentUpgradeChoices.findIndex((c) => c.kind === 'evolution');
+    return evoIdx >= 0 ? evoIdx : 0;
   }
 
   selectUpgradeChoice(index: number): void {
@@ -793,16 +844,47 @@ export class GameEngine {
     this.sound.update(dt);
 
     if (this.state === 'TITLE' || this.state === 'MENU') {
-      const rotSpd = this.state === 'TITLE' ? 0.19 : 0.07;
+      const rotSpd = this.state === 'TITLE' ? 0.095 : 0.045;
       this.maltaDiorama.update(dt, rotSpd);
+      this.titleSwayTime += dt;
+
+      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      const portrait = aspect < 0.85;
+      const swayX = Math.sin(this.titleSwayTime * 0.22) * 1.1;
+      const swayY = Math.sin(this.titleSwayTime * 0.3) * 0.3;
 
       const targetCamPos =
-        this.state === 'TITLE' ? new THREE.Vector3(0, 14.5, 25.5) : new THREE.Vector3(2.8, 10.2, 17.5);
-      const targetLook = this.state === 'TITLE' ? new THREE.Vector3(0, 0.5, 0) : new THREE.Vector3(1.5, 0.8, -0.5);
+        this.state === 'TITLE'
+          ? new THREE.Vector3(-1.6 + swayX, (portrait ? 11.4 : 9.6) + swayY, portrait ? 28.0 : 22.8)
+          : new THREE.Vector3(2.5, 7.6, 13.8);
+      const targetLook =
+        this.state === 'TITLE' ? new THREE.Vector3(-1.4, 1.35, -1.5) : new THREE.Vector3(1.8, 0.95, -1.3);
 
       this.camera.position.lerp(targetCamPos, Math.min(1, dt * 3.0));
       this.cameraLookCurrent.lerp(targetLook, Math.min(1, dt * 3.0));
       this.camera.lookAt(this.cameraLookCurrent);
+      return;
+    }
+
+    if (this.state === 'LEVEL_UP') {
+      if (!this.waitingForTeammates) {
+        this.levelUpTimeLeft = Math.max(0, this.levelUpTimeLeft - dt);
+        this.callbacks.onLevelUpTimerTick(this.levelUpTimeLeft);
+        if (this.levelUpTimeLeft <= 0) {
+          this.selectUpgradeChoice(this.pickBestAutoUpgradeIndex());
+          return;
+        }
+      }
+      if (this.net.role === 'host' && this.pendingLevelUpPeers.size > 0) {
+        this.teamLevelUpDeadline -= dt;
+        if (this.teamLevelUpDeadline <= 0) {
+          for (const [peerId, opts] of this.pendingLevelUpPeers.entries()) {
+            if (opts[0]) this.combat.applyPeerUpgrade(peerId, opts[0]);
+          }
+          this.pendingLevelUpPeers.clear();
+          this.checkTeamLevelUpComplete();
+        }
+      }
       return;
     }
 
@@ -817,40 +899,48 @@ export class GameEngine {
         return;
       }
 
-      this.run.elapsedSec += dt;
-      this.vallettaArena.update(dt);
+      const simTotal = dt * (this.saveData.gameSpeed === 2 ? 2 : 1);
+      const substeps = simTotal > 0.035 ? 2 : 1;
+      const stepDt = simTotal / substeps;
 
-      let mx = this.virtualMoveX;
-      let mz = this.virtualMoveZ;
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
+      for (let s = 0; s < substeps; s++) {
+        this.run.elapsedSec += stepDt;
+        this.vallettaArena.update(stepDt);
 
-      this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-      this.raycaster.ray.intersectPlane(this.groundPlane, this.aimWorldPoint);
+        let mx = this.virtualMoveX;
+        let mz = this.virtualMoveZ;
+        if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
+        if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
+        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
+        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
 
-      const bounds = this.vallettaArena.getZoneBounds(this.run.zoneIndex);
-      const obstacles = this.vallettaArena.getObstacles(this.run.zoneIndex);
+        this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+        this.raycaster.ray.intersectPlane(this.groundPlane, this.aimWorldPoint);
 
-      this.combat.update(
-        dt,
-        this.run,
-        {
-          moveX: mx,
-          moveZ: mz,
-          aimX: this.aimWorldPoint.x,
-          aimZ: this.aimWorldPoint.z,
-          firing: this.mouseFiring,
-          autoFire: this.saveData.autoFire,
-          autoAim: this.saveData.autoAim,
-        },
-        bounds,
-        obstacles
-      );
+        const bounds = this.vallettaArena.getZoneBounds(this.run.zoneIndex);
+        const obstacles = this.vallettaArena.getObstacles(this.run.zoneIndex);
 
-      this.waveDirector.update(dt, this.run);
-      this.effects.updateVisuals(dt, this.camera, window.innerWidth, window.innerHeight);
+        this.combat.update(
+          stepDt,
+          this.run,
+          {
+            moveX: mx,
+            moveZ: mz,
+            aimX: this.aimWorldPoint.x,
+            aimZ: this.aimWorldPoint.z,
+            firing: this.mouseFiring,
+            autoFire: this.saveData.autoFire,
+            autoAim: this.saveData.autoAim,
+          },
+          bounds,
+          obstacles
+        );
+
+        this.waveDirector.update(stepDt, this.run);
+        this.effects.updateVisuals(stepDt, this.camera, window.innerWidth, window.innerHeight);
+
+        if (this.state !== 'PLAYING') break;
+      }
 
       if (this.combat.coopPeers.size > 0) {
         const labels = this.combat.getSnapshotPlayers(this.run, this.net.localPeerId).map((sp) => ({
@@ -864,10 +954,10 @@ export class GameEngine {
         this.effects.syncPlayerLabels(labels, this.camera, window.innerWidth, window.innerHeight);
       }
 
-      // Host broadcasts 20Hz authoritative snapshots to Co-op peers
+      // Host broadcasts 30Hz authoritative snapshots to Co-op peers over unreliable fast channel
       if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
         this.snapshotAccum += dt;
-        if (this.snapshotAccum >= 0.05) {
+        if (this.snapshotAccum >= 0.033) {
           this.snapshotAccum = 0;
           this.broadcastHostSnapshot();
         }
@@ -885,8 +975,8 @@ export class GameEngine {
 
     if (this.state === 'VICTORY') {
       this.vallettaArena.update(dt);
-      const targetPos = new THREE.Vector3(0, 16, 56);
-      const targetLook = new THREE.Vector3(0, 1.5, 44);
+      const targetPos = new THREE.Vector3(0, 16, 88);
+      const targetLook = new THREE.Vector3(0, 1.5, 74);
       this.camera.position.lerp(targetPos, Math.min(1, dt * 2.2));
       this.cameraLookCurrent.lerp(targetLook, Math.min(1, dt * 2.2));
       this.camera.lookAt(this.cameraLookCurrent);
@@ -914,17 +1004,21 @@ export class GameEngine {
     this.raycaster.setFromCamera(this.mouseNdc, this.camera);
     this.raycaster.ray.intersectPlane(this.groundPlane, this.aimWorldPoint);
 
+    let mx = this.virtualMoveX;
+    let mz = this.virtualMoveZ;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
+
+    if (this.run) {
+      this.clientMirror.applyLocalPrediction(this.net.localPeerId, mx, mz, this.run.stats.speed, dt);
+    }
+
     this.clientInputAccum += dt;
     if (this.clientInputAccum >= 0.033) {
       this.clientInputAccum = 0;
-      let mx = this.virtualMoveX;
-      let mz = this.virtualMoveZ;
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
-
-      this.net.sendToHost({
+      this.net.sendFastToHost({
         type: 'client_input',
         input: {
           mx,
@@ -962,7 +1056,7 @@ export class GameEngine {
     const busTriggered = busReady || this.lastBusTriggeredSent;
     if (busReady) this.lastBusTriggeredSent = true;
 
-    this.net.broadcast({
+    this.net.broadcastFast({
       type: 'world_snapshot',
       snapshot: {
         elapsedSec: this.run.elapsedSec,
@@ -986,6 +1080,8 @@ export class GameEngine {
           type: b.type,
           x: b.x,
           z: b.z,
+          vx: b.vx,
+          vz: b.vz,
           facing: b.visual.bodyGroup.rotation.y,
           hp: b.hp,
           maxHp: b.maxHp,
@@ -1095,7 +1191,7 @@ export class GameEngine {
 
       if (this.net.role !== 'client') {
         this.combat.playerX = this.combat.coopPeers.size > 0 ? -1.8 : 0;
-        this.combat.playerZ = -12.5 + 4.0 * easeOut;
+        this.combat.playerZ = -8.0 + 3.0 * easeOut;
         this.combat.playerVisual.root.position.set(this.combat.playerX, 0, this.combat.playerZ);
         this.combat.playerVisual.bodyGroup.rotation.y = 0;
         const walkSin = Math.sin(t2 * Math.PI * 6) * 0.4;
@@ -1104,9 +1200,9 @@ export class GameEngine {
       }
 
       const highCam = new THREE.Vector3(0, 38, -28);
-      const playCam = new THREE.Vector3(0, 21.5, -8.5 + 12.8);
+      const playCam = new THREE.Vector3(0, 21.5, -5.0 + 12.8);
       const highLook = new THREE.Vector3(0, 1, -15);
-      const playLook = new THREE.Vector3(0, 0.5, -8.5);
+      const playLook = new THREE.Vector3(0, 0.5, -5.0);
 
       this.camera.position.lerpVectors(highCam, playCam, easeOut);
       this.cameraLookCurrent.lerpVectors(highLook, playLook, easeOut);
@@ -1140,11 +1236,16 @@ export class GameEngine {
     });
 
     window.addEventListener('blur', () => {
+      this.windowFocused = false;
       this.keys.clear();
       this.virtualMoveX = 0;
       this.virtualMoveZ = 0;
       this.lastPinchDist = null;
       this.mouseFiring = false;
+    });
+
+    window.addEventListener('focus', () => {
+      this.windowFocused = true;
     });
 
     window.addEventListener('keydown', (e) => {

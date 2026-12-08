@@ -31,7 +31,9 @@ export class MultiplayerManager {
 
   private peer: Peer | null = null;
   private hostConnections = new Map<string, DataConnection>();
+  private hostFastConnections = new Map<string, DataConnection>();
   private clientConn: DataConnection | null = null;
+  private clientFastConn: DataConnection | null = null;
   private connectTimeoutId: number | null = null;
 
   private localName = 'Student';
@@ -89,6 +91,23 @@ export class MultiplayerManager {
 
     peer.on('connection', (conn) => {
       if (this.peer !== peer) return;
+      // Unreliable fast DataChannel for 30Hz snapshots/inputs
+      if (!conn.reliable) {
+        conn.on('open', () => {
+          this.hostFastConnections.set(conn.peer, conn);
+        });
+        conn.on('data', (raw) => {
+          const msg = raw as NetMessage;
+          if (msg && typeof msg === 'object') {
+            this.callbacks.onMessage(conn.peer, msg);
+          }
+        });
+        const dropFast = () => this.hostFastConnections.delete(conn.peer);
+        conn.on('close', dropFast);
+        conn.on('error', dropFast);
+        return;
+      }
+
       if (this.hostConnections.size >= 3) {
         conn.on('open', () => {
           conn.close();
@@ -128,6 +147,7 @@ export class MultiplayerManager {
       const handleDrop = () => {
         if (!this.hostConnections.has(conn.peer)) return;
         this.hostConnections.delete(conn.peer);
+        this.hostFastConnections.delete(conn.peer);
         this.members = this.members.filter((m) => m.id !== conn.peer);
         this.broadcastLobbyState();
         this.callbacks.onPeerDisconnected(conn.peer);
@@ -179,6 +199,14 @@ export class MultiplayerManager {
       this.localPeerId = id;
       const conn = peer.connect(`${ROOM_PREFIX}${cleanCode}`, { reliable: true });
       this.clientConn = conn;
+      const fastConn = peer.connect(`${ROOM_PREFIX}${cleanCode}`, { reliable: false });
+      this.clientFastConn = fastConn;
+      fastConn.on('data', (raw) => {
+        const msg = raw as NetMessage;
+        if (msg && typeof msg === 'object' && msg.type === 'world_snapshot') {
+          this.callbacks.onMessage('host', msg);
+        }
+      });
 
       conn.on('open', () => {
         if (this.connectTimeoutId !== null) {
@@ -278,6 +306,17 @@ export class MultiplayerManager {
     }
   }
 
+  broadcastFast(msg: NetMessage): void {
+    for (const [peerId, relConn] of this.hostConnections.entries()) {
+      const fast = this.hostFastConnections.get(peerId);
+      if (fast?.open) {
+        fast.send(msg);
+      } else if (relConn.open) {
+        relConn.send(msg);
+      }
+    }
+  }
+
   sendTo(peerId: string, msg: NetMessage): void {
     const conn = this.hostConnections.get(peerId);
     if (conn?.open) {
@@ -287,6 +326,14 @@ export class MultiplayerManager {
 
   sendToHost(msg: NetMessage): void {
     if (this.clientConn?.open) {
+      this.clientConn.send(msg);
+    }
+  }
+
+  sendFastToHost(msg: NetMessage): void {
+    if (this.clientFastConn?.open) {
+      this.clientFastConn.send(msg);
+    } else if (this.clientConn?.open) {
       this.clientConn.send(msg);
     }
   }
@@ -305,6 +352,15 @@ export class MultiplayerManager {
     }
     this.hostConnections.clear();
 
+    for (const conn of this.hostFastConnections.values()) {
+      try {
+        conn.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.hostFastConnections.clear();
+
     if (this.clientConn) {
       try {
         this.clientConn.close();
@@ -312,6 +368,15 @@ export class MultiplayerManager {
         // ignore
       }
       this.clientConn = null;
+    }
+
+    if (this.clientFastConn) {
+      try {
+        this.clientFastConn.close();
+      } catch {
+        // ignore
+      }
+      this.clientFastConn = null;
     }
 
     if (this.peer) {

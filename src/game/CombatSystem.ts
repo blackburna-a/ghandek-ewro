@@ -17,6 +17,7 @@ import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES } from '../data/config
 import { WEAPONS } from '../data/upgrades';
 import { createBeggarMesh, createStudentMesh } from '../scene/CharacterMeshes';
 import { EffectsManager } from '../scene/EffectsManager';
+import { VallettaArena } from '../scene/VallettaArena';
 import { SoundEngine } from '../audio/sound';
 import { RunState } from './RunState';
 
@@ -34,6 +35,8 @@ export interface CoopPeerState {
   classId: ClassId;
   x: number;
   z: number;
+  vx: number;
+  vz: number;
   facingAngle: number;
   moving: boolean;
   walkPhase: number;
@@ -81,6 +84,8 @@ export class CombatSystem {
   hostName = 'Host';
 
   private hostMoving = false;
+  private hostVx = 0;
+  private hostVz = 0;
   private hostReviveRing!: THREE.Mesh;
   private playerWalkPhase = 0;
   private playerHitInvuln = 0;
@@ -97,11 +102,14 @@ export class CombatSystem {
   private orbitHitTimers = new Map<number, number>();
   private nextBeggarId = 1;
 
+  private readonly arena: VallettaArena;
   private readonly effects: EffectsManager;
   private readonly sound: SoundEngine;
   private readonly callbacks: CombatCallbacks;
+  private flaskTickAccum = 0;
 
-  constructor(effects: EffectsManager, sound: SoundEngine, callbacks: CombatCallbacks) {
+  constructor(arena: VallettaArena, effects: EffectsManager, sound: SoundEngine, callbacks: CombatCallbacks) {
+    this.arena = arena;
     this.effects = effects;
     this.sound = sound;
     this.callbacks = callbacks;
@@ -116,7 +124,7 @@ export class CombatSystem {
 
     this.playerVisual = createStudentMesh(run.classId);
     this.playerX = coopMembers.length > 1 ? -1.8 : 0;
-    this.playerZ = -12.5;
+    this.playerZ = -5.5;
     this.playerVisual.root.position.set(this.playerX, 0, this.playerZ);
     this.actorGroup.add(this.playerVisual.root);
 
@@ -144,7 +152,7 @@ export class CombatSystem {
       const cls = STUDENT_CLASSES[m.classId];
       const visual = createStudentMesh(m.classId);
       const sx = idx === 0 ? 1.8 : idx === 1 ? -3.4 : 3.4;
-      const sz = -12.5 + (idx >= 2 ? 1.4 : 0);
+      const sz = -5.5 + (idx >= 2 ? 1.4 : 0);
       visual.root.position.set(sx, 0, sz);
       this.actorGroup.add(visual.root);
 
@@ -167,6 +175,8 @@ export class CombatSystem {
         classId: m.classId,
         x: sx,
         z: sz,
+        vx: 0,
+        vz: 0,
         facingAngle: 0,
         moving: false,
         walkPhase: 0,
@@ -303,6 +313,8 @@ export class CombatSystem {
         classId: run.classId,
         x: this.playerX,
         z: this.playerZ,
+        vx: this.hostVx,
+        vz: this.hostVz,
         facing: this.playerFacingAngle,
         moving: this.hostMoving,
         hp: run.stats.hp,
@@ -321,6 +333,8 @@ export class CombatSystem {
         classId: p.classId,
         x: p.x,
         z: p.z,
+        vx: p.vx,
+        vz: p.vz,
         facing: p.facingAngle,
         moving: p.moving,
         hp: p.hp,
@@ -467,6 +481,28 @@ export class CombatSystem {
       this.effects.spawnDecoy(sx, sz, 5.2, false);
       this.emitSpeech(sx, 2.3, sz, '"Iva ma, qiegħed ħdejn il-Funtana!"', true, 2.0);
       this.emitRing(sx, sz, 0x57d4ff, 0.8, 7.5, 0.4);
+    } else if (classId === 'sports') {
+      if (isHost) {
+        this.dashDirX = Math.sin(facing);
+        this.dashDirZ = Math.cos(facing);
+        this.dashTimeLeft = 0.34;
+        this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.6);
+      } else if (peer) {
+        peer.dashDirX = Math.sin(facing);
+        peer.dashDirZ = Math.cos(facing);
+        peer.dashTimeLeft = 0.34;
+        peer.hitInvuln = Math.max(peer.hitInvuln, 0.6);
+      }
+      this.emitRing(sx, sz, 0xffe066, 0.8, 7.2, 0.35);
+      this.emitBurst(sx, 0.8, sz, 0xffe066, 16, 8.0);
+      for (const b of this.beggars) {
+        const dx = b.x - sx;
+        const dz = b.z - sz;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < 7.2) {
+          this.damageBeggar(b, 42 * dmgMult, (dx / d) * 16, (dz / d) * 16, run, true);
+        }
+      }
     } else if (classId === 'engineering') {
       this.emitRing(sx, sz, 0xff9f2e, 0.8, 8.2, 0.4);
       this.emitBurst(sx, 1.0, sz, 0xffa630, 18, 9.0);
@@ -478,6 +514,45 @@ export class CombatSystem {
         if (d < 8.4) {
           this.damageBeggar(b, 36 * dmgMult, (dx / d) * 14, (dz / d) * 14, run, false);
           b.slowTimer = Math.max(b.slowTimer, 3.0);
+        }
+      }
+    } else if (classId === 'science') {
+      this.effects.spawnHazardZone('flask_splash', sx, sz, 5.2, 26 * dmgMult, 6.0, true);
+      this.emitRing(sx, sz, 0x52f7a2, 0.8, 6.5, 0.4);
+      for (const b of this.beggars) {
+        if (Math.hypot(b.x - sx, b.z - sz) < 5.5) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.2);
+        }
+      }
+    } else if (classId === 'maritime') {
+      this.emitRing(sx, sz, 0xf5c644, 1.0, 9.2, 0.45);
+      this.emitBurst(sx, 1.0, sz, 0x57d4ff, 18, 9.0);
+      if (isHost) this.callbacks.onCameraShake(0.4);
+      for (const b of this.beggars) {
+        const dx = b.x - sx;
+        const dz = b.z - sz;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < 9.2) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.4);
+          this.damageBeggar(b, 34 * dmgMult, (dx / d) * 15, (dz / d) * 15, run, false);
+        }
+      }
+    } else if (classId === 'health') {
+      if (isHost) {
+        const healed = run.heal(35);
+        this.emitFloatText(sx, 2.3, sz, `+${healed} Sabar`, 'heal');
+      } else if (peer) {
+        const before = peer.hp;
+        peer.hp = Math.min(peer.maxHp, peer.hp + 35);
+        this.emitFloatText(sx, 2.3, sz, `+${Math.round(peer.hp - before)} Sabar`, 'heal');
+      }
+      this.emitRing(sx, sz, 0xff70a6, 0.8, 6.8, 0.36);
+      for (const b of this.beggars) {
+        const dx = b.x - sx;
+        const dz = b.z - sz;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < 6.8) {
+          this.damageBeggar(b, 26 * dmgMult, (dx / d) * 13, (dz / d) * 13, run, false);
         }
       }
     } else if (classId === 'art') {
@@ -537,10 +612,11 @@ export class CombatSystem {
       }
     }
 
-    // Host movement & hazard check
+    // Host movement & enemy hazard check
     let hazardSlow = 1.0;
     if (!this.playerDowned) {
       for (const h of this.effects.hazardZones) {
+        if (h.fromPlayer) continue;
         if (Math.hypot(this.playerX - h.x, this.playerZ - h.z) <= h.radius) {
           hazardSlow = Math.min(hazardSlow, h.slowFactor);
           this.hazardDmgAccum += dt * h.dps;
@@ -550,6 +626,21 @@ export class CombatSystem {
         const dmg = Math.floor(this.hazardDmgAccum);
         this.hazardDmgAccum -= dmg;
         this.damagePlayer(dmg, run, true);
+      }
+    }
+
+    // Friendly flask chemical pools damaging & slowing beggars
+    this.flaskTickAccum += dt;
+    if (this.flaskTickAccum >= 0.4) {
+      this.flaskTickAccum = 0;
+      for (const h of this.effects.hazardZones) {
+        if (!h.fromPlayer) continue;
+        for (const b of this.beggars) {
+          if (Math.hypot(b.x - h.x, b.z - h.z) <= h.radius + b.radius) {
+            b.slowTimer = Math.max(b.slowTimer, 0.8);
+            this.damageBeggar(b, h.dps * 0.4, 0, 0, run, false);
+          }
+        }
       }
     }
 
@@ -579,6 +670,8 @@ export class CombatSystem {
     );
     this.playerX = nextPos.x;
     this.playerZ = nextPos.z;
+    this.hostVx = vx;
+    this.hostVz = vz;
 
     let targetAngle = Math.atan2(input.aimX - this.playerX, input.aimZ - this.playerZ);
     if (input.autoAim && this.beggars.length > 0) {
@@ -664,6 +757,7 @@ export class CombatSystem {
 
         let pHazardSlow = 1.0;
         for (const h of this.effects.hazardZones) {
+          if (h.fromPlayer) continue;
           if (Math.hypot(p.x - h.x, p.z - h.z) <= h.radius) {
             pHazardSlow = Math.min(pHazardSlow, h.slowFactor);
             p.hazardDmgAccum += dt * h.dps;
@@ -692,14 +786,18 @@ export class CombatSystem {
         const resolved = this.resolveCollisions(p.x + vx * dt, p.z + vz * dt, 0.56, bounds, obstacles);
         p.x = resolved.x;
         p.z = resolved.z;
+        p.vx = vx;
+        p.vz = vz;
         p.moving = Math.hypot(vx, vz) > 0.25;
         if (p.moving) p.walkPhase += dt * (p.dashTimeLeft > 0 ? 22 : 12);
         else p.walkPhase = 0;
 
         const nearest = this.findNearestBeggar(p.x, p.z);
-        p.facingAngle = nearest
+        const targetAng = nearest
           ? Math.atan2(nearest.x - p.x, nearest.z - p.z)
           : Math.atan2(p.input.aimX - p.x, p.input.aimZ - p.z);
+        const angDiff = Math.atan2(Math.sin(targetAng - p.facingAngle), Math.cos(targetAng - p.facingAngle));
+        p.facingAngle += angDiff * Math.min(1, dt * 14);
 
         // Fire peer's weapons
         if (p.input.firing) {
@@ -846,34 +944,107 @@ export class CombatSystem {
       const evoBrush = allowEvos && wId === 'brush_off' && run.hasEvolution('total_ghost_mode');
       const evoKinnie = allowEvos && wId === 'kinnie_spray' && run.hasEvolution('festa_sugar_rush');
       const evoCoin = allowEvos && wId === 'coin_toss' && run.hasEvolution('golden_euro_rain');
+      const evoBat = allowEvos && wId === 'baseball_bat' && run.hasEvolution('grand_slam');
+      const evoSling = allowEvos && wId === 'slingshot' && run.hasEvolution('railgun_slingshot');
+      const evoFlask = allowEvos && wId === 'lab_flask' && run.hasEvolution('valletta_lab_spill');
+      const evoHook = allowEvos && wId === 'maritime_hook' && run.hasEvolution('harbour_anchor');
 
-      const cdScale = evoBrush || evoKinnie || evoCoin ? 0.72 : 1.0;
+      const hasEvo = evoBrush || evoKinnie || evoCoin || evoBat || evoSling || evoFlask || evoHook;
+      const cdScale = hasEvo ? 0.72 : 1.0;
       timers.set(wId, spec.cooldown * cooldownMult * cdScale);
 
-      const dmg = spec.damage * damageMult * (evoBrush || evoKinnie || evoCoin ? 1.35 : 1);
+      const dmg = spec.damage * damageMult * (hasEvo ? 1.38 : 1);
+      const areaScale = spec.areaScale * run.stats.areaMult * (hasEvo ? 1.25 : 1);
+      const projSpeedMult = run.stats.projSpeedMult;
+      const bonusPierce = run.stats.bonusPierce;
 
-      if (wId === 'brush_off') {
+      if (wId === 'baseball_bat' || wId === 'maritime_hook') {
+        this.sound.playBackpackSwing();
+        const radius = spec.range * areaScale;
+        const ringColor = evoBat ? 0xffd147 : evoHook ? 0x6ee7ff : wId === 'baseball_bat' ? 0xffe066 : 0x57d4ff;
+        this.emitRing(ox, oz, ringColor, 0.7, radius, 0.25);
+        for (const b of this.beggars) {
+          const dx = b.x - ox;
+          const dz = b.z - oz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= radius + b.radius) {
+            const angTo = Math.atan2(dx, dz);
+            const diffAng = Math.abs(Math.atan2(Math.sin(angTo - facingAngle), Math.cos(angTo - facingAngle)));
+            if (hasEvo || spec.count >= 2 || diffAng < 1.95) {
+              this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false);
+              if (wId === 'maritime_hook') b.slowTimer = Math.max(b.slowTimer, evoHook ? 2.2 : 1.0);
+            }
+          }
+        }
+      } else if (wId === 'slingshot') {
+        this.sound.playBrushOff();
+        const count = evoSling ? 5 : spec.count;
+        for (let i = 0; i < count; i++) {
+          const offset = (i - (count - 1) / 2) * 0.12;
+          const ang = facingAngle + offset;
+          const speed = (evoSling ? 36 : 29) * projSpeedMult;
+          this.effects.spawnProjectile({
+            kind: 'slingshot_bolt',
+            x: ox + Math.sin(ang) * 0.7,
+            z: oz + Math.cos(ang) * 0.7,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.42 * areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: spec.pierce + bonusPierce + (evoSling ? 4 : 0),
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: evoSling ? 0x6ee7ff : 0xffd147,
+            scale: areaScale,
+          });
+        }
+      } else if (wId === 'lab_flask') {
+        this.sound.playKinnieSpray();
+        const count = evoFlask ? 3 : spec.count;
+        for (let i = 0; i < count; i++) {
+          const nearest = this.findNearestBeggar(ox, oz);
+          const baseAng = nearest ? Math.atan2(nearest.x - ox, nearest.z - oz) : facingAngle;
+          const ang = baseAng + (i - (count - 1) / 2) * 0.3;
+          const speed = 15 * projSpeedMult;
+          this.effects.spawnProjectile({
+            kind: 'lab_flask',
+            x: ox + Math.sin(ang) * 0.7,
+            z: oz + Math.cos(ang) * 0.7,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.55 * areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: 1,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: evoFlask ? 0x4af2a1 : 0x3cf296,
+            scale: areaScale,
+          });
+        }
+      } else if (wId === 'brush_off') {
         const count = evoBrush ? 5 : spec.count;
         const spread = 0.22;
         this.sound.playBrushOff();
         for (let i = 0; i < count; i++) {
           const offset = (i - (count - 1) / 2) * spread;
           const ang = facingAngle + offset;
-          const speed = 22;
+          const speed = 22 * projSpeedMult;
           this.effects.spawnProjectile({
             kind: 'brush_wave',
             x: ox + Math.sin(ang) * 0.8,
             z: oz + Math.cos(ang) * 0.8,
             vx: Math.sin(ang) * speed,
             vz: Math.cos(ang) * speed,
-            radius: 0.72 * spec.areaScale,
+            radius: 0.72 * areaScale,
             damage: dmg,
             knockback: spec.knockback,
-            pierceLeft: evoBrush ? 6 : spec.pierce,
+            pierceLeft: (evoBrush ? 6 : spec.pierce) + bonusPierce,
             life: spec.range / speed,
             fromEnemy: false,
             color: evoBrush ? 0x9ef7ff : 0x57d4ff,
-            scale: spec.areaScale,
+            scale: areaScale,
           });
         }
       } else if (wId === 'coin_toss') {
@@ -883,27 +1054,27 @@ export class CombatSystem {
           const nearest = this.findNearestBeggar(ox, oz);
           const baseAng = nearest ? Math.atan2(nearest.x - ox, nearest.z - oz) : facingAngle;
           const ang = baseAng + (i - (count - 1) / 2) * 0.25;
-          const speed = 24;
+          const speed = 24 * projSpeedMult;
           this.effects.spawnProjectile({
             kind: 'coin',
             x: ox,
             z: oz,
             vx: Math.sin(ang) * speed,
             vz: Math.cos(ang) * speed,
-            radius: 0.45 * spec.areaScale,
+            radius: 0.45 * areaScale,
             damage: dmg,
             knockback: spec.knockback,
-            pierceLeft: evoCoin ? 5 : spec.pierce,
-            ricochetLeft: evoCoin ? 5 : spec.pierce,
+            pierceLeft: (evoCoin ? 5 : spec.pierce) + bonusPierce,
+            ricochetLeft: (evoCoin ? 5 : spec.pierce) + bonusPierce,
             life: spec.range / speed,
             fromEnemy: false,
             color: evoCoin ? 0xffe45e : 0xf4c842,
-            scale: spec.areaScale,
+            scale: areaScale,
           });
         }
       } else if (wId === 'backpack_swing') {
         this.sound.playBackpackSwing();
-        const radius = spec.range * spec.areaScale;
+        const radius = spec.range * areaScale;
         this.emitRing(ox, oz, 0xffaa44, 0.7, radius, 0.26);
         for (const b of this.beggars) {
           const dx = b.x - ox;
@@ -922,27 +1093,27 @@ export class CombatSystem {
         this.sound.playKinnieSpray();
         for (let i = 0; i < count; i++) {
           const ang = facingAngle + (i - (count - 1) / 2) * (evoKinnie ? 0.16 : 0.2);
-          const speed = 17.5;
+          const speed = 17.5 * projSpeedMult;
           this.effects.spawnProjectile({
             kind: 'kinnie_orb',
             x: ox + Math.sin(ang) * 0.7,
             z: oz + Math.cos(ang) * 0.7,
             vx: Math.sin(ang) * speed,
             vz: Math.cos(ang) * speed,
-            radius: 0.48 * spec.areaScale,
+            radius: 0.48 * areaScale,
             damage: dmg,
             knockback: spec.knockback,
-            pierceLeft: evoKinnie ? 3 : spec.pierce,
+            pierceLeft: (evoKinnie ? 3 : spec.pierce) + bonusPierce,
             slowAmount: evoKinnie ? 2.5 : 1.5,
             life: spec.range / speed,
             fromEnemy: false,
             color: evoKinnie ? 0xff4d94 : 0xf27d24,
-            scale: spec.areaScale,
+            scale: areaScale,
           });
         }
       } else if (wId === 'noise_pulse') {
         this.sound.playNoisePulse();
-        const radius = spec.range * spec.areaScale;
+        const radius = spec.range * areaScale;
         this.emitRing(ox, oz, 0x8a7dff, 0.8, radius, 0.38);
         for (const b of this.beggars) {
           const dx = b.x - ox;
@@ -958,22 +1129,22 @@ export class CombatSystem {
           const target = this.findNearestBeggar(ox, oz);
           if (!target) break;
           const ang = Math.atan2(target.x - ox, target.z - oz) + i * 0.12;
-          const speed = 26;
+          const speed = 26 * projSpeedMult;
           this.effects.spawnProjectile({
             kind: 'phone_beam',
             x: ox,
             z: oz,
             vx: Math.sin(ang) * speed,
             vz: Math.cos(ang) * speed,
-            radius: 0.45 * spec.areaScale,
+            radius: 0.45 * areaScale,
             damage: dmg,
             knockback: spec.knockback,
-            pierceLeft: spec.pierce,
+            pierceLeft: spec.pierce + bonusPierce,
             confuseDuration: 1.1,
             life: spec.range / speed,
             fromEnemy: false,
             color: 0x3bf09c,
-            scale: spec.areaScale,
+            scale: areaScale,
           });
         }
       }
@@ -1110,6 +1281,10 @@ export class CombatSystem {
             run,
             false
           );
+          if (p.kind === 'lab_flask') {
+            this.effects.spawnHazardZone('flask_splash', p.x, p.z, 2.7 * p.scale, p.damage * 0.85, 4.2, true);
+            this.emitBurst(p.x, 0.6, p.z, 0x3cf296, 8, 4.5);
+          }
           if (p.slowAmount) b.slowTimer = Math.max(b.slowTimer, p.slowAmount);
           if (p.confuseDuration) b.confuseTimer = Math.max(b.confuseTimer, p.confuseDuration);
 
@@ -1232,81 +1407,116 @@ export class CombatSystem {
             else if (nearestTarget.peer) this.damagePeer(nearestTarget.peer, Math.round(b.damage * 0.85));
           }
         } else if (b.def.isBoss) {
+          const enraged = b.hp < b.maxHp * 0.5;
           if (b.type === 'boss_stinky') {
-            b.specialTimer = 2.8;
-            this.effects.spawnHazardZone('stink', b.x, b.z, 3.6, 8, 7.0);
-            this.emitRing(b.x, b.z, 0x7cd926, 0.8, 4.5, 0.4);
-            if (dist < 4.5) {
-              if (nearestTarget.kind === 'host') this.damagePlayer(Math.round(b.damage * 0.7), run);
-              else if (nearestTarget.peer) this.damagePeer(nearestTarget.peer, Math.round(b.damage * 0.7));
+            b.specialTimer = enraged ? 2.1 : 2.9;
+            this.effects.spawnHazardZone('stink', b.x, b.z, 3.8, 10, 7.5);
+            // Telegraphed 5.8m toxic nova slam
+            this.effects.spawnTelegraph(b.x, b.z, 5.8, 1.0, () => {
+              this.emitRing(b.x, b.z, 0x7cd926, 0.9, 5.8, 0.36);
+              if (!this.playerDowned && Math.hypot(this.playerX - b.x, this.playerZ - b.z) <= 5.8) {
+                this.damagePlayer(Math.round(b.damage * 0.9), run);
+              }
+              for (const cp of this.coopPeers.values()) {
+                if (!cp.downed && Math.hypot(cp.x - b.x, cp.z - b.z) <= 5.8) {
+                  this.damagePeer(cp, Math.round(b.damage * 0.9));
+                }
+              }
+            });
+            if (enraged && this.beggars.length < 40) {
+              this.spawnBeggar('swarmer', b.x + 2.5, b.z, run);
+              this.spawnBeggar('swarmer', b.x - 2.5, b.z, run);
             }
           } else if (b.type === 'boss_smoker') {
-            b.specialTimer = 2.4;
+            b.specialTimer = enraged ? 2.0 : 2.6;
             const aimAng = Math.atan2(dx, dz);
-            for (let k = -2; k <= 2; k++) {
-              const ang = aimAng + k * 0.22;
+            const coneCount = enraged ? 7 : 5;
+            const half = Math.floor(coneCount / 2);
+            for (let k = -half; k <= half; k++) {
+              const ang = aimAng + k * 0.2;
               this.effects.spawnProjectile({
                 kind: 'smoke_puff',
                 x: b.x + Math.sin(ang) * 0.8,
                 z: b.z + Math.cos(ang) * 0.8,
-                vx: Math.sin(ang) * 8.4,
-                vz: Math.cos(ang) * 8.4,
-                radius: 0.62,
-                damage: Math.round(b.damage * 0.65),
+                vx: Math.sin(ang) * 9.2,
+                vz: Math.cos(ang) * 9.2,
+                radius: 0.65,
+                damage: Math.round(b.damage * 0.72),
                 knockback: 0,
                 pierceLeft: 1,
-                life: 1.8,
+                life: 2.0,
                 fromEnemy: true,
                 color: 0x9aa3ab,
-                scale: 1.1,
+                scale: 1.15,
               });
             }
-            this.effects.spawnHazardZone('smoke', b.x, b.z, 3.2, 6.5, 5.5);
+            // Telegraphed ash mortar strikes around target student
+            for (let m = 0; m < (enraged ? 3 : 2); m++) {
+              const mx = nearestTarget.x + run.rng.range(-4.5, 4.5);
+              const mz = nearestTarget.z + run.rng.range(-4.5, 4.5);
+              this.effects.spawnTelegraph(mx, mz, 2.8, 1.15, () => {
+                this.effects.spawnHazardZone('smoke', mx, mz, 2.8, 9.0, 5.5);
+                if (!this.playerDowned && Math.hypot(this.playerX - mx, this.playerZ - mz) <= 2.8) {
+                  this.damagePlayer(Math.round(b.damage * 0.75), run);
+                }
+              });
+            }
           } else if (b.type === 'boss_two_euro') {
-            b.specialTimer = 2.2;
-            const spokes = 8;
+            b.specialTimer = enraged ? 1.85 : 2.35;
+            const spokes = enraged ? 12 : 8;
             for (let s = 0; s < spokes; s++) {
               const ang = (s / spokes) * Math.PI * 2 + run.elapsedSec;
               this.effects.spawnProjectile({
                 kind: 'two_euro_coin',
                 x: b.x,
                 z: b.z,
-                vx: Math.sin(ang) * 10.8,
-                vz: Math.cos(ang) * 10.8,
-                radius: 0.52,
-                damage: Math.round(b.damage * 0.82),
+                vx: Math.sin(ang) * 11.4,
+                vz: Math.cos(ang) * 11.4,
+                radius: 0.54,
+                damage: Math.round(b.damage * 0.85),
                 knockback: 0,
                 pierceLeft: 1,
-                life: 2.2,
+                life: 2.3,
                 fromEnemy: true,
                 stealEuros: 2,
                 color: 0xf7c93d,
               });
             }
-            b.knockVx += (dx / dist) * 8.5;
-            b.knockVz += (dz / dist) * 8.5;
+            b.knockVx += (dx / dist) * (enraged ? 13.5 : 9.5);
+            b.knockVz += (dz / dist) * (enraged ? 13.5 : 9.5);
+            if (enraged && this.beggars.length < 40 && run.rng.chance(0.45)) {
+              this.spawnBeggar('blocker', b.x + 2.8, b.z, run);
+            }
           } else {
-            b.specialTimer = b.type === 'boss_terminus' ? 2.1 : 2.6;
-            const spokes = b.type === 'boss_terminus' ? 10 : 7;
+            b.specialTimer = enraged ? 1.85 : b.type === 'boss_terminus' ? 2.1 : 2.5;
+            const spokes = enraged ? 14 : b.type === 'boss_terminus' ? 10 : 8;
             for (let s = 0; s < spokes; s++) {
               const ang = (s / spokes) * Math.PI * 2 + run.elapsedSec;
               this.effects.spawnProjectile({
                 kind: 'guilt_orb',
                 x: b.x,
                 z: b.z,
-                vx: Math.sin(ang) * 9.8,
-                vz: Math.cos(ang) * 9.8,
-                radius: 0.48,
-                damage: Math.round(b.damage * 0.78),
+                vx: Math.sin(ang) * 10.6,
+                vz: Math.cos(ang) * 10.6,
+                radius: 0.5,
+                damage: Math.round(b.damage * 0.82),
                 knockback: 0,
                 pierceLeft: 1,
-                life: 2.1,
+                life: 2.2,
                 fromEnemy: true,
                 color: 0xff5e42,
               });
             }
-            b.knockVx += (dx / dist) * 9.5;
-            b.knockVz += (dz / dist) * 9.5;
+            if (enraged) {
+              this.effects.spawnTelegraph(nearestTarget.x, nearestTarget.z, 3.6, 1.05, () => {
+                this.emitRing(nearestTarget.x, nearestTarget.z, 0xff4538, 0.6, 3.6, 0.35);
+                if (!this.playerDowned && Math.hypot(this.playerX - nearestTarget.x, this.playerZ - nearestTarget.z) <= 3.6) {
+                  this.damagePlayer(Math.round(b.damage * 0.9), run);
+                }
+              });
+            }
+            b.knockVx += (dx / dist) * 10.5;
+            b.knockVz += (dz / dist) * 10.5;
           }
         } else {
           b.specialTimer = 3.0;
@@ -1341,6 +1551,8 @@ export class CombatSystem {
         bounds,
         obstacles
       );
+      b.vx = totalVx;
+      b.vz = totalVz;
       b.x = resolved.x;
       b.z = resolved.z;
 
@@ -1588,11 +1800,12 @@ export class CombatSystem {
     x: number,
     z: number,
     radius: number,
-    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    _bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
     obstacles: readonly ArenaObstacle[]
   ): { x: number; z: number } {
-    let rx = Math.max(bounds.minX + radius, Math.min(bounds.maxX - radius, x));
-    let rz = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, z));
+    const constrained = this.arena.constrainPoint(x, z, radius, this.arena.getZoneIndex());
+    let rx = constrained.x;
+    let rz = constrained.z;
 
     for (const obs of obstacles) {
       if (obs.kind === 'circle') {
@@ -1621,8 +1834,6 @@ export class CombatSystem {
       }
     }
 
-    rx = Math.max(bounds.minX + radius, Math.min(bounds.maxX - radius, rx));
-    rz = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, rz));
-    return { x: rx, z: rz };
+    return this.arena.constrainPoint(rx, rz, radius, this.arena.getZoneIndex());
   }
 }

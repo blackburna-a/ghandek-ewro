@@ -33,6 +33,7 @@ const engine = new GameEngine(canvasHost, worldOverlay, sunFade, {
   onLobbyChanged: () => {
     if (engine.state === 'MENU') ui.renderState('MENU');
   },
+  onLevelUpTimerTick: (secondsLeft) => ui.updateLevelUpTimer(secondsLeft),
 });
 
 ui = new UIController(uiRoot, engine);

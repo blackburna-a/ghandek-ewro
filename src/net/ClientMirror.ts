@@ -17,9 +17,12 @@ interface MirrorPlayer {
   reviveRing: THREE.Mesh;
   targetX: number;
   targetZ: number;
+  vx: number;
+  vz: number;
   x: number;
   z: number;
   facing: number;
+  targetFacing: number;
   moving: boolean;
   downed: boolean;
   flash: boolean;
@@ -32,22 +35,31 @@ interface MirrorBeggar {
   visual: CharacterVisualHandle;
   targetX: number;
   targetZ: number;
+  vx: number;
+  vz: number;
   x: number;
   z: number;
   facing: number;
+  targetFacing: number;
   flash: boolean;
   walkPhase: number;
 }
 
+function shortestAngleLerp(current: number, target: number, alpha: number): number {
+  const diff = Math.atan2(Math.sin(target - current), Math.cos(target - current));
+  return current + diff * alpha;
+}
+
 /**
- * Renders and smoothly interpolates the Host's authoritative WorldSnapshot on Co-op Client browsers.
+ * Renders and smoothly interpolates the Host's authoritative WorldSnapshot on Co-op Client browsers
+ * using velocity-assisted dead-reckoning + exponential error correction + shortest-angle slerp.
  */
 export class ClientMirror {
   readonly root = new THREE.Group();
 
   private players = new Map<string, MirrorPlayer>();
   private beggars = new Map<number, MirrorBeggar>();
-  private projectiles = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number }>();
+  private projectiles = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; vx: number; vz: number }>();
   private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; bob: number }>();
   private hazards = new Map<number, THREE.Mesh>();
 
@@ -78,7 +90,6 @@ export class ClientMirror {
   applySnapshot(snap: WorldSnapshot, onAnnouncement: (t: string, s: string) => void): void {
     this.latestSnapshot = snap;
 
-    // 1. Sync Students
     const seenPlayers = new Set<string>();
     for (const sp of snap.players) {
       seenPlayers.add(sp.id);
@@ -102,9 +113,12 @@ export class ClientMirror {
           reviveRing,
           targetX: sp.x,
           targetZ: sp.z,
+          vx: sp.vx ?? 0,
+          vz: sp.vz ?? 0,
           x: sp.x,
           z: sp.z,
           facing: sp.facing,
+          targetFacing: sp.facing,
           moving: sp.moving,
           downed: sp.downed,
           flash: sp.flash,
@@ -114,7 +128,9 @@ export class ClientMirror {
       }
       mp.targetX = sp.x;
       mp.targetZ = sp.z;
-      mp.facing = sp.facing;
+      mp.vx = sp.vx ?? 0;
+      mp.vz = sp.vz ?? 0;
+      mp.targetFacing = sp.facing;
       mp.moving = sp.moving;
       mp.downed = sp.downed;
       mp.flash = sp.flash;
@@ -126,7 +142,6 @@ export class ClientMirror {
       }
     }
 
-    // 2. Sync Beggars
     const seenBeggars = new Set<number>();
     for (const sb of snap.beggars) {
       seenBeggars.add(sb.id);
@@ -141,9 +156,12 @@ export class ClientMirror {
           visual,
           targetX: sb.x,
           targetZ: sb.z,
+          vx: sb.vx ?? 0,
+          vz: sb.vz ?? 0,
           x: sb.x,
           z: sb.z,
           facing: sb.facing,
+          targetFacing: sb.facing,
           flash: sb.flash,
           walkPhase: 0,
         };
@@ -151,7 +169,9 @@ export class ClientMirror {
       }
       mb.targetX = sb.x;
       mb.targetZ = sb.z;
-      mb.facing = sb.facing;
+      mb.vx = sb.vx ?? 0;
+      mb.vz = sb.vz ?? 0;
+      mb.targetFacing = sb.facing;
       mb.flash = sb.flash;
     }
     for (const [id, mb] of this.beggars.entries()) {
@@ -161,7 +181,6 @@ export class ClientMirror {
       }
     }
 
-    // 3. Sync Projectiles
     const seenProj = new Set<number>();
     for (const pr of snap.projectiles) {
       seenProj.add(pr.id);
@@ -170,16 +189,22 @@ export class ClientMirror {
         const geo =
           pr.kind === 'coin' || pr.kind === 'two_euro_coin'
             ? new THREE.CylinderGeometry(0.24 * pr.scale, 0.24 * pr.scale, 0.08, 12)
-            : new THREE.SphereGeometry(0.24 * pr.scale, 10, 8);
+            : pr.kind === 'slingshot_bolt'
+              ? new THREE.ConeGeometry(0.15 * pr.scale, 0.56 * pr.scale, 10)
+              : pr.kind === 'lab_flask'
+                ? new THREE.CylinderGeometry(0.12 * pr.scale, 0.26 * pr.scale, 0.42 * pr.scale, 10)
+                : new THREE.SphereGeometry(0.24 * pr.scale, 10, 8);
         const mat = new THREE.MeshBasicMaterial({ color: pr.color });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.set(pr.x, 1.0, pr.z);
         this.root.add(mesh);
-        entry = { mesh, tx: pr.x, tz: pr.z };
+        entry = { mesh, tx: pr.x, tz: pr.z, vx: pr.vx, vz: pr.vz };
         this.projectiles.set(pr.id, entry);
       }
       entry.tx = pr.x;
       entry.tz = pr.z;
+      entry.vx = pr.vx;
+      entry.vz = pr.vz;
     }
     for (const [id, entry] of this.projectiles.entries()) {
       if (!seenProj.has(id)) {
@@ -188,7 +213,6 @@ export class ClientMirror {
       }
     }
 
-    // 4. Sync Pickups
     const seenPk = new Set<number>();
     for (const pk of snap.pickups) {
       seenPk.add(pk.id);
@@ -217,7 +241,6 @@ export class ClientMirror {
       }
     }
 
-    // 5. Sync Hazards
     const seenHz = new Set<number>();
     for (const hz of snap.hazards) {
       seenHz.add(hz.id);
@@ -225,7 +248,7 @@ export class ClientMirror {
         const mesh = new THREE.Mesh(
           new THREE.CircleGeometry(hz.radius, 24),
           new THREE.MeshBasicMaterial({
-            color: hz.kind === 'stink' ? 0x76cc24 : 0x8a9299,
+            color: hz.kind === 'stink' ? 0x76cc24 : hz.kind === 'flask_splash' ? 0x3ef29b : 0x8a9299,
             transparent: true,
             opacity: 0.36,
             depthWrite: false,
@@ -244,7 +267,6 @@ export class ClientMirror {
       }
     }
 
-    // 6. Replay discrete NetEvents
     for (const ev of snap.events) {
       if (ev.kind === 'speech') {
         this.effects.spawnSpeechBubble(ev.x, ev.y, ev.z, ev.text, ev.isStudent, ev.duration);
@@ -293,6 +315,18 @@ export class ClientMirror {
     }
   }
 
+  /** Instant client-side local prediction for the client's own student to eliminate input lag. */
+  applyLocalPrediction(peerId: string, mx: number, mz: number, speed: number, dt: number): void {
+    const mp = this.players.get(peerId);
+    if (!mp || mp.downed) return;
+    const len = Math.hypot(mx, mz);
+    if (len > 0.05) {
+      mp.x += (mx / len) * speed * dt * 0.45;
+      mp.z += (mz / len) * speed * dt * 0.45;
+      mp.moving = true;
+    }
+  }
+
   getPlayerPosition(peerId: string): { x: number; z: number } | null {
     const mp = this.players.get(peerId);
     if (!mp) return null;
@@ -304,12 +338,23 @@ export class ClientMirror {
   }
 
   update(dt: number): void {
-    const k = Math.min(1, dt * 16);
+    const corr = 1 - Math.exp(-14 * dt);
+    const rotAlpha = 1 - Math.exp(-16 * dt);
+
     for (const p of this.players.values()) {
-      p.x += (p.targetX - p.x) * k;
-      p.z += (p.targetZ - p.z) * k;
+      p.targetX += p.vx * dt;
+      p.targetZ += p.vz * dt;
+      if (Math.hypot(p.targetX - p.x, p.targetZ - p.z) > 6.0) {
+        p.x = p.targetX;
+        p.z = p.targetZ;
+      } else {
+        p.x += (p.targetX - p.x) * corr;
+        p.z += (p.targetZ - p.z) * corr;
+      }
+      p.facing = shortestAngleLerp(p.facing, p.targetFacing, rotAlpha);
       p.visual.root.position.set(p.x, 0, p.z);
       p.visual.bodyGroup.rotation.y = p.facing;
+
       if (p.downed) {
         p.visual.bodyGroup.rotation.x = 0.65;
         p.visual.bodyGroup.position.y = -0.35;
@@ -339,8 +384,16 @@ export class ClientMirror {
     }
 
     for (const b of this.beggars.values()) {
-      b.x += (b.targetX - b.x) * k;
-      b.z += (b.targetZ - b.z) * k;
+      b.targetX += b.vx * dt;
+      b.targetZ += b.vz * dt;
+      if (Math.hypot(b.targetX - b.x, b.targetZ - b.z) > 6.0) {
+        b.x = b.targetX;
+        b.z = b.targetZ;
+      } else {
+        b.x += (b.targetX - b.x) * corr;
+        b.z += (b.targetZ - b.z) * corr;
+      }
+      b.facing = shortestAngleLerp(b.facing, b.targetFacing, rotAlpha);
       b.visual.root.position.set(b.x, 0, b.z);
       b.visual.bodyGroup.rotation.y = b.facing;
       b.walkPhase += dt * 8;
@@ -354,15 +407,17 @@ export class ClientMirror {
     }
 
     for (const pr of this.projectiles.values()) {
-      pr.mesh.position.x += (pr.tx - pr.mesh.position.x) * k;
-      pr.mesh.position.z += (pr.tz - pr.mesh.position.z) * k;
+      pr.tx += pr.vx * dt;
+      pr.tz += pr.vz * dt;
+      pr.mesh.position.x += (pr.tx - pr.mesh.position.x) * corr;
+      pr.mesh.position.z += (pr.tz - pr.mesh.position.z) * corr;
       pr.mesh.rotation.y += dt * 12;
     }
 
     for (const pk of this.pickups.values()) {
       pk.bob += dt * 3.8;
-      pk.mesh.position.x += (pk.tx - pk.mesh.position.x) * k;
-      pk.mesh.position.z += (pk.tz - pk.mesh.position.z) * k;
+      pk.mesh.position.x += (pk.tx - pk.mesh.position.x) * corr;
+      pk.mesh.position.z += (pk.tz - pk.mesh.position.z) * corr;
       pk.mesh.position.y = 0.55 + Math.sin(pk.bob) * 0.14;
       pk.mesh.rotation.y += dt * 2.4;
     }

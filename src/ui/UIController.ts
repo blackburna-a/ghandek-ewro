@@ -41,8 +41,11 @@ export class UIController {
   private hudBossName: HTMLDivElement | null = null;
   private hudBossFill: HTMLDivElement | null = null;
   private hudLoadout: HTMLDivElement | null = null;
+  private lastLoadoutSignature = '';
   private hudMates: HTMLDivElement | null = null;
   private toastEl: HTMLDivElement | null = null;
+  private levelUpTimerText: HTMLDivElement | null = null;
+  private levelUpTimerFill: HTMLDivElement | null = null;
   private touchDashBtn: HTMLButtonElement | null = null;
   private touchSkillBtn: HTMLButtonElement | null = null;
 
@@ -74,6 +77,9 @@ export class UIController {
   renderState(state: GameState): void {
     this.uiRoot.innerHTML = '';
     this.minimapCanvas = null;
+    this.lastLoadoutSignature = '';
+    this.levelUpTimerText = null;
+    this.levelUpTimerFill = null;
 
     if (state === 'TITLE') {
       this.renderTitleScreen();
@@ -282,9 +288,25 @@ export class UIController {
     container.innerHTML = `
       <div class="section-label">1. Select Difficulty ${isClient ? '(Controlled by Host)' : '(Diffikultà)'}</div>
       <div class="grid-4">${diffCards}</div>
-      <div class="section-label">2. Select MCAST Student (Kors)</div>
+      <div class="section-label">2. Select MCAST Student Course (8 Institutes)</div>
       <div class="grid-4">${classCards}</div>
+      <div class="section-label">3. Run Settings</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn-secondary" id="btn-setup-speed">Speed: ${this.engine.saveData.gameSpeed}x</button>
+        <button class="btn-secondary" id="btn-setup-bg">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
+      </div>
     `;
+
+    container.querySelector('#btn-setup-speed')?.addEventListener('click', () => {
+      this.engine.sound.playMenuClick();
+      this.engine.toggleGameSpeed();
+      this.renderState('MENU');
+    });
+    container.querySelector('#btn-setup-bg')?.addEventListener('click', () => {
+      this.engine.sound.playMenuClick();
+      this.engine.toggleRunInBackground();
+      this.renderState('MENU');
+    });
 
     if (!isClient) {
       container.querySelectorAll('[data-diff]').forEach((el) => {
@@ -562,6 +584,7 @@ export class UIController {
             <canvas class="minimap-canvas" id="hud-minimap" width="124" height="156"></canvas>
           </div>
           <div class="hud-toggles ui-interactive">
+            <button class="icon-btn" id="btn-hud-speed">${this.engine.saveData.gameSpeed}x</button>
             <button class="icon-btn" id="btn-hud-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
             <button class="icon-btn" id="btn-hud-autoaim">${this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)'}</button>
             <button class="icon-btn" id="btn-hud-pause">⏸ Esc</button>
@@ -573,12 +596,12 @@ export class UIController {
         <div class="controls-hint">
           WASD Move • Space Dash • E / RMB Skill • Q Toggle Aim • Scroll Zoom • Seed: <strong>${this.esc(run.seed)}</strong>
         </div>
-        <div class="loadout-bar" id="hud-loadout"></div>
+        <div class="loadout-bar ui-interactive" id="hud-loadout"></div>
       </div>
 
       <div class="touch-controls">
         <div class="touch-joystick-zone ui-interactive" id="touch-joystick">
-          <div class="touch-joystick-base">
+          <div class="touch-joystick-base" id="touch-joystick-base">
             <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
           </div>
         </div>
@@ -614,6 +637,10 @@ export class UIController {
 
     this.refreshToastDom();
 
+    hud.querySelector('#btn-hud-speed')?.addEventListener('click', () => {
+      const spd = this.engine.toggleGameSpeed();
+      (hud.querySelector('#btn-hud-speed') as HTMLButtonElement).textContent = `${spd}x`;
+    });
     hud.querySelector('#btn-hud-autofire')?.addEventListener('click', () => {
       const val = this.engine.toggleAutoFire();
       (hud.querySelector('#btn-hud-autofire') as HTMLButtonElement).textContent =
@@ -739,18 +766,48 @@ export class UIController {
     }
 
     if (this.hudLoadout) {
-      const wPills = Array.from(run.weapons.entries())
-        .map(([id, lv]: [WeaponId, number]) => {
-          const def = WEAPONS[id];
-          const isEvo = def.evolutionId && run.hasEvolution(def.evolutionId);
-          const iconSrc = isEvo ? EVOLUTIONS[def.evolutionId!].icon : def.icon;
-          return `<div class="slot-pill ${isEvo ? 'evo' : ''}"><img class="slot-icon-img" src="${iconSrc}" alt="${this.esc(def.name)}" /> ${def.name.split(' ')[0]} Lv.${lv}</div>`;
-        })
-        .join('');
-      const rPills = run.relics
-        .map((r: RelicId) => `<div class="slot-pill"><img class="slot-icon-img" src="${RELICS[r].icon}" alt="${this.esc(RELICS[r].name)}" /></div>`)
-        .join('');
-      this.hudLoadout.innerHTML = wPills + rPills;
+      const sig = `${Array.from(run.weapons.entries()).map(([k, v]) => `${k}:${v}`).join(',')}|${run.relics.join(',')}|${run.evolutions.join(',')}`;
+      if (sig !== this.lastLoadoutSignature) {
+        this.lastLoadoutSignature = sig;
+        const wPills = Array.from(run.weapons.entries())
+          .map(([id, lv]: [WeaponId, number]) => {
+            const def = WEAPONS[id];
+            const isEvo = def.evolutionId && run.hasEvolution(def.evolutionId);
+            const evoDef = isEvo ? EVOLUTIONS[def.evolutionId!] : null;
+            const iconSrc = evoDef ? evoDef.icon : def.icon;
+            const spec = def.levels[Math.min(lv - 1, def.levels.length - 1)];
+            const title = evoDef ? `${evoDef.name} (Evolved)` : `${def.name} Lv.${lv}`;
+            const desc = evoDef ? evoDef.description : def.description;
+            return `
+              <div class="slot-pill ${isEvo ? 'evo' : ''}" tabindex="0">
+                <img class="slot-icon-img" src="${iconSrc}" alt="${this.esc(def.name)}" />
+                <span>${def.name.split(' ')[0]} Lv.${lv}</span>
+                <div class="slot-tooltip">
+                  <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(title)}</div>
+                  <div style="font-size:11px;color:#34d6c4;margin:2px 0">DMG ${spec.damage} • CD ${spec.cooldown.toFixed(2)}s • Count ${spec.count}</div>
+                  <div style="font-size:11px;color:#d8e6f2;line-height:1.35">${this.esc(desc)}</div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        const rPills = run.relics
+          .map((r: RelicId) => {
+            const rel = RELICS[r];
+            return `
+              <div class="slot-pill" tabindex="0">
+                <img class="slot-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
+                <div class="slot-tooltip">
+                  <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(rel.name)}</div>
+                  <div style="font-size:11px;color:#34d6c4;margin:2px 0">${this.esc(rel.malteseTag)}</div>
+                  <div style="font-size:11px;color:#d8e6f2;line-height:1.35">${this.esc(rel.description)}</div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        this.hudLoadout.innerHTML = wPills + rPills;
+      }
     }
 
     this.drawMinimap();
@@ -765,60 +822,58 @@ export class UIController {
 
     const w = canvas.width;
     const h = canvas.height;
-    // Map world x in [-32, 32], z in [-36, 58]
-    const toMx = (x: number) => ((x + 32) / 64) * w;
-    const toMz = (z: number) => ((z + 36) / 94) * h;
+    // Map world x in [-46, 46], z in [-124, 86] (Burger King -> City Gate Bridge -> Circular Plaza -> Bus Bay A4)
+    const toMx = (x: number) => ((x + 46) / 92) * w;
+    const toMz = (z: number) => ((z + 124) / 210) * h;
 
     ctx.fillStyle = '#152a3f';
     ctx.fillRect(0, 0, w, h);
 
-    // West Floriana lawn & East Valletta bastion flank
-    ctx.fillStyle = '#3f6132';
-    ctx.fillRect(0, 0, toMx(-22), h);
-    ctx.fillStyle = '#8a734a';
-    ctx.fillRect(toMx(22), 0, w - toMx(22), h);
+    // North Freedom Square & Republic Street up to Burger King
+    ctx.fillStyle = '#a89572';
+    ctx.fillRect(toMx(-18), toMz(-120), toMx(18) - toMx(-18), toMz(-73) - toMz(-120));
+    // Burger King badge at very top
+    ctx.fillStyle = '#e06d24';
+    ctx.fillRect(toMx(-12), toMz(-123), toMx(12) - toMx(-12), 4);
 
-    // Triton Plaza travertine
-    ctx.fillStyle = '#b9a786';
-    ctx.fillRect(toMx(-24), toMz(-31), toMx(24) - toMx(-24), toMz(8) - toMz(-31));
+    // City Gate Bridge across the ditch
+    ctx.fillStyle = '#cab898';
+    ctx.fillRect(toMx(-6), toMz(-74), toMx(6) - toMx(-6), toMz(-54) - toMz(-74));
 
-    // Turnaround Loop & Sunken Bus Terminus tarmac
+    // Giant Circular Triton Square
+    ctx.fillStyle = '#c4b18d';
+    ctx.beginPath();
+    ctx.arc(toMx(0), toMz(-14), (43.5 / 92) * w, 0, Math.PI * 2);
+    ctx.fill();
+
+    // South Turnaround Loop & Sunken Bus Terminus tarmac
     ctx.fillStyle = '#2d343d';
     ctx.beginPath();
-    ctx.arc(toMx(0), toMz(16.5), (14.5 / 64) * w, 0, Math.PI * 2);
+    ctx.arc(toMx(0), toMz(42), (14.5 / 92) * w, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillRect(toMx(-10.5), toMz(22), toMx(10.5) - toMx(-10.5), toMz(54) - toMz(22));
+    ctx.fillRect(toMx(-10.5), toMz(48), toMx(10.5) - toMx(-10.5), toMz(82) - toMz(48));
 
     // Circular terracotta turnaround island
     ctx.fillStyle = '#9b5862';
     ctx.beginPath();
-    ctx.arc(toMx(0), toMz(16.5), (4.2 / 64) * w, 0, Math.PI * 2);
+    ctx.arc(toMx(0), toMz(42), (4.2 / 92) * w, 0, Math.PI * 2);
     ctx.fill();
 
     // Triton Fountain circle
     ctx.fillStyle = '#36c7ca';
     ctx.beginPath();
-    ctx.arc(toMx(0), toMz(-17.5), (5.5 / 64) * w, 0, Math.PI * 2);
+    ctx.arc(toMx(0), toMz(-14), (5.8 / 92) * w, 0, Math.PI * 2);
     ctx.fill();
-
-    // Kiosks & Bay Canopies
-    ctx.fillStyle = '#c85b42';
-    ctx.fillRect(toMx(-18.5), toMz(1), 10, 6);
-    ctx.fillStyle = '#18968b';
-    ctx.fillRect(toMx(13), toMz(1), 10, 6);
-    ctx.fillStyle = '#d9e3ea';
-    ctx.fillRect(toMx(-13.8), toMz(28), 5, toMz(54) - toMz(28));
-    ctx.fillRect(toMx(11.2), toMz(28), 5, toMz(54) - toMz(28));
 
     // Bay A4 Bus extraction pad
     ctx.fillStyle = this.engine.vallettaArena.isBusReadyForBoarding() ? '#3ef29b' : '#f5c644';
-    ctx.fillRect(toMx(-4), toMz(43), 14, 6);
+    ctx.fillRect(toMx(-4), toMz(73), 10, 4);
 
     // Active zone barrier gate (Tallinja bus line)
     if (run.zoneIndex < 2) {
-      const gateZ = run.zoneIndex === 0 ? 7.4 : 26.8;
+      const gateZ = run.zoneIndex === 0 ? 30.2 : 54.0;
       ctx.strokeStyle = '#52c43e';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(toMx(-24), toMz(gateZ));
       ctx.lineTo(toMx(24), toMz(gateZ));
@@ -904,6 +959,14 @@ export class UIController {
                 : 'Level Up Bonus Active: +4 Max Sabar & +3% Damage per level • Pick an upgrade'
             }
           </div>
+          ${
+            !isWaiting
+              ? `<div class="levelup-timer-wrap">
+                  <div class="levelup-timer-label" id="levelup-timer-text">Auto-pick in ${Math.ceil(this.engine.levelUpTimeLeft)}s</div>
+                  <div class="progress-track"><div class="levelup-timer-fill" id="levelup-timer-fill" style="width:${((this.engine.levelUpTimeLeft / 15) * 100).toFixed(1)}%"></div></div>
+                </div>`
+              : ''
+          }
         </div>
         ${isWaiting ? '<div style="text-align:center;padding:30px;font-weight:800;color:#ffd94a">⏳ Waiting for teammates...</div>' : `<div class="grid-3">${cardsHtml}</div>`}
         <div class="modal-footer">
@@ -916,6 +979,8 @@ export class UIController {
       </div>
     `;
     this.uiRoot.appendChild(modal);
+    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
+    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelectorAll('[data-upg-idx]').forEach((el) => {
       el.addEventListener('click', (e) => {
@@ -934,6 +999,17 @@ export class UIController {
     modal.querySelector('#btn-reroll')?.addEventListener('click', () => {
       this.engine.rerollUpgradeChoices();
     });
+  }
+
+  updateLevelUpTimer(secondsLeft: number): void {
+    if (this.levelUpTimerText) {
+      this.levelUpTimerText.textContent = `Auto-pick in ${Math.max(0, Math.ceil(secondsLeft))}s`;
+    }
+    if (this.levelUpTimerFill) {
+      const pct = Math.max(0, Math.min(100, (secondsLeft / 15) * 100));
+      this.levelUpTimerFill.style.width = `${pct.toFixed(1)}%`;
+      this.levelUpTimerFill.classList.toggle('urgent', secondsLeft <= 5);
+    }
   }
 
   private renderRouteModal(choices: RouteOption[]): void {
@@ -967,6 +1043,8 @@ export class UIController {
       </div>
     `;
     this.uiRoot.appendChild(modal);
+    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
+    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
     modal.querySelectorAll('[data-route-idx]').forEach((el) => {
       el.addEventListener('click', () => {
         this.engine.selectRouteChoice(Number((el as HTMLElement).dataset.routeIdx));
@@ -1017,6 +1095,8 @@ export class UIController {
       </div>
     `;
     this.uiRoot.appendChild(modal);
+    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
+    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelectorAll('[data-shop-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1029,26 +1109,89 @@ export class UIController {
   }
 
   private renderPauseModal(): void {
+    const run = this.engine.run;
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
+
+    const weaponsHtml = run
+      ? Array.from(run.weapons.entries())
+          .map(([id, lv]) => {
+            const def = WEAPONS[id];
+            const isEvo = def.evolutionId && run.hasEvolution(def.evolutionId);
+            const evo = isEvo ? EVOLUTIONS[def.evolutionId!] : null;
+            const spec = def.levels[Math.min(lv - 1, def.levels.length - 1)];
+            return `
+              <div class="pause-skill-row">
+                <img class="shop-icon-img" src="${evo ? evo.icon : def.icon}" alt="${this.esc(def.name)}" />
+                <div>
+                  <div style="font-weight:800;font-size:13px;color:${evo ? '#ffd94a' : '#ffffff'}">${this.esc(evo ? `${evo.name} (Evolved)` : `${def.name} Lv.${lv}`)}</div>
+                  <div style="font-size:11px;color:#34d6c4">DMG ${spec.damage} • CD ${spec.cooldown.toFixed(2)}s • Shots ${spec.count}</div>
+                  <div style="font-size:11px;color:#b6c7d9">${this.esc(evo ? evo.description : def.description)}</div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : '';
+
+    const relicsHtml = run
+      ? run.relics
+          .map((r) => {
+            const rel = RELICS[r];
+            return `
+              <div class="pause-skill-row">
+                <img class="shop-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
+                <div>
+                  <div style="font-weight:800;font-size:13px;color:#f5c644">${this.esc(rel.name)}</div>
+                  <div style="font-size:11px;color:#b6c7d9">${this.esc(rel.description)}</div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : '';
+
+    const statsLine = run
+      ? `Sabar ${Math.ceil(run.stats.hp)}/${run.stats.maxHp} • DMG ${Math.round(run.stats.damageMult * 100)}% • Speed ${run.stats.speed.toFixed(1)} • Crit ${Math.round(run.stats.critChance * 100)}%`
+      : '';
+
     modal.innerHTML = `
-      <div class="modal-box" style="max-width:460px;text-align:center">
+      <div class="modal-box" style="max-width:760px;text-align:center">
         <div class="modal-header">
           <div class="modal-title">Commute Paused</div>
-          <div class="modal-sub">Catching your breath by the limestone walls</div>
+          <div class="modal-sub">${this.esc(statsLine)}</div>
         </div>
-        <div style="display:flex;flex-direction:column;gap:10px">
-          <button class="btn-primary" id="btn-pause-resume">Resume</button>
-          <button class="btn-secondary" id="btn-pause-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
-          <button class="btn-secondary" id="btn-pause-autoaim">${this.engine.saveData.autoAim ? 'Auto-Aim: ON' : 'Auto-Aim: OFF'}</button>
-          <button class="btn-secondary" id="btn-pause-mute">${this.engine.saveData.muted ? '🔇 Unmute Audio' : '🔊 Mute Audio'}</button>
-          <button class="btn-secondary" id="btn-pause-quit" style="border-color:#d63c3c;color:#ff9494">Abandon Run</button>
+        <div class="pause-grid">
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <button class="btn-primary" id="btn-pause-resume">Resume</button>
+            <button class="btn-secondary" id="btn-pause-speed">Run Speed: ${this.engine.saveData.gameSpeed}x</button>
+            <button class="btn-secondary" id="btn-pause-bg">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
+            <button class="btn-secondary" id="btn-pause-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
+            <button class="btn-secondary" id="btn-pause-autoaim">${this.engine.saveData.autoAim ? 'Auto-Aim: ON' : 'Auto-Aim: OFF'}</button>
+            <button class="btn-secondary" id="btn-pause-mute">${this.engine.saveData.muted ? '🔇 Unmute Audio' : '🔊 Mute Audio'}</button>
+            <button class="btn-secondary" id="btn-pause-quit" style="border-color:#d63c3c;color:#ff9494">Abandon Run</button>
+          </div>
+          <div class="pause-skills-panel">
+            <div class="section-label" style="margin-bottom:4px">Current Skills & Gear</div>
+            ${weaponsHtml}
+            ${relicsHtml ? `<div class="section-label" style="margin:10px 0 4px">Relics & Items</div>${relicsHtml}` : ''}
+          </div>
         </div>
       </div>
     `;
     this.uiRoot.appendChild(modal);
+    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
+    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelector('#btn-pause-resume')?.addEventListener('click', () => this.engine.togglePause());
+    modal.querySelector('#btn-pause-speed')?.addEventListener('click', () => {
+      this.engine.toggleGameSpeed();
+      this.renderState('PAUSED');
+    });
+    modal.querySelector('#btn-pause-bg')?.addEventListener('click', () => {
+      this.engine.toggleRunInBackground();
+      this.renderState('PAUSED');
+    });
     modal.querySelector('#btn-pause-autofire')?.addEventListener('click', () => {
       this.engine.toggleAutoFire();
       this.renderState('PAUSED');
@@ -1096,6 +1239,8 @@ export class UIController {
       </div>
     `;
     this.uiRoot.appendChild(modal);
+    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
+    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelector('#btn-endless')?.addEventListener('click', () => {
       this.engine.continueEndlessFromVictory();
@@ -1110,93 +1255,85 @@ export class UIController {
 
   private bindTouchControls(hud: HTMLElement): void {
     const joyZone = hud.querySelector('#touch-joystick') as HTMLDivElement | null;
+    const base = hud.querySelector('#touch-joystick-base') as HTMLDivElement | null;
     const knob = hud.querySelector('#touch-joystick-knob') as HTMLDivElement | null;
-    if (joyZone && knob) {
-      let activeTouchId: number | null = null;
-      const maxRadius = 42;
+    if (joyZone && base && knob) {
+      let activePointerId: number | null = null;
+      let originX = 0;
+      let originY = 0;
+      const maxRadius = 46;
+      const deadzone = 6;
 
       const updateStick = (clientX: number, clientY: number) => {
-        const rect = joyZone.getBoundingClientRect();
-        const cx = rect.left + rect.width * 0.5;
-        const cy = rect.top + rect.height * 0.5;
-        const dx = clientX - cx;
-        const dy = clientY - cy;
+        const dx = clientX - originX;
+        const dy = clientY - originY;
         const dist = Math.hypot(dx, dy);
+        if (dist < deadzone) {
+          knob.style.transform = 'translate3d(0, 0, 0)';
+          this.engine.setVirtualMove(0, 0);
+          return;
+        }
         const clamped = Math.min(maxRadius, dist);
         const ang = Math.atan2(dy, dx);
-        const kx = dist > 2 ? Math.cos(ang) * clamped : 0;
-        const ky = dist > 2 ? Math.sin(ang) * clamped : 0;
+        const kx = Math.cos(ang) * clamped;
+        const ky = Math.sin(ang) * clamped;
         knob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
         this.engine.setVirtualMove(kx / maxRadius, ky / maxRadius);
       };
 
       const resetStick = () => {
-        activeTouchId = null;
+        activePointerId = null;
+        base.style.transform = 'translate3d(0, 0, 0)';
         knob.style.transform = 'translate3d(0, 0, 0)';
         this.engine.setVirtualMove(0, 0);
       };
 
-      joyZone.addEventListener(
-        'touchstart',
-        (e) => {
-          if (activeTouchId !== null) return;
-          const t = e.changedTouches[0];
-          if (!t) return;
-          e.preventDefault();
-          activeTouchId = t.identifier;
-          updateStick(t.clientX, t.clientY);
-        },
-        { passive: false }
-      );
+      joyZone.addEventListener('pointerdown', (e) => {
+        if (activePointerId !== null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        activePointerId = e.pointerId;
+        joyZone.setPointerCapture(e.pointerId);
+        const rect = joyZone.getBoundingClientRect();
+        const defaultCx = rect.left + rect.width * 0.5;
+        const defaultCy = rect.top + rect.height * 0.5;
+        // Float base smoothly toward initial thumb touch inside zone
+        const offX = Math.max(-28, Math.min(28, e.clientX - defaultCx));
+        const offY = Math.max(-28, Math.min(28, e.clientY - defaultCy));
+        originX = defaultCx + offX;
+        originY = defaultCy + offY;
+        base.style.transform = `translate3d(${offX.toFixed(1)}px, ${offY.toFixed(1)}px, 0)`;
+        updateStick(e.clientX, e.clientY);
+      });
 
-      joyZone.addEventListener(
-        'touchmove',
-        (e) => {
-          if (activeTouchId === null) return;
-          for (let i = 0; i < e.changedTouches.length; i++) {
-            const t = e.changedTouches[i];
-            if (t.identifier === activeTouchId) {
-              e.preventDefault();
-              updateStick(t.clientX, t.clientY);
-              break;
-            }
-          }
-        },
-        { passive: false }
-      );
+      joyZone.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== activePointerId) return;
+        e.preventDefault();
+        updateStick(e.clientX, e.clientY);
+      });
 
-      const handleEnd = (e: TouchEvent) => {
-        if (activeTouchId === null) return;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === activeTouchId) {
-            resetStick();
-            break;
-          }
+      const endPointer = (e: PointerEvent) => {
+        if (e.pointerId !== activePointerId) return;
+        if (joyZone.hasPointerCapture(e.pointerId)) {
+          joyZone.releasePointerCapture(e.pointerId);
         }
+        resetStick();
       };
-      joyZone.addEventListener('touchend', handleEnd);
-      joyZone.addEventListener('touchcancel', handleEnd);
+      joyZone.addEventListener('pointerup', endPointer);
+      joyZone.addEventListener('pointercancel', endPointer);
     }
 
-    this.touchDashBtn?.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        this.engine.triggerMobileDash();
-      },
-      { passive: false }
-    );
-    this.touchDashBtn?.addEventListener('click', () => this.engine.triggerMobileDash());
+    this.touchDashBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.triggerMobileDash();
+    });
 
-    this.touchSkillBtn?.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        this.engine.triggerMobileSkill();
-      },
-      { passive: false }
-    );
-    this.touchSkillBtn?.addEventListener('click', () => this.engine.triggerMobileSkill());
+    this.touchSkillBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.triggerMobileSkill();
+    });
   }
 
   private formatClock(totalSeconds: number): string {

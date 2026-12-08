@@ -78,6 +78,9 @@ export class RunState implements RunSnapshotMutator {
       luck: 0,
       armor: 0,
       dashCooldown: BASE_PLAYER_STATS.dashCooldown,
+      areaMult: 1,
+      projSpeedMult: 1,
+      bonusPierce: 0,
     };
 
     this.recalculateStats(true);
@@ -103,6 +106,9 @@ export class RunState implements RunSnapshotMutator {
     let luck = meta.luck * META_UPGRADES.luck.perRankValue;
     let armor = 0;
     let dashCd = BASE_PLAYER_STATS.dashCooldown * (1 - cls.dashCdrBonus);
+    let areaMult = 1;
+    let projSpeedMult = 1;
+    let bonusPierce = 0;
 
     for (const r of this.relics) {
       switch (r) {
@@ -140,6 +146,23 @@ export class RunState implements RunSnapshotMutator {
           speed *= 1.12;
           critChance += 0.1;
           break;
+        case 'grip_tape':
+          areaMult += 0.22;
+          damageMult += 0.12;
+          break;
+        case 'steel_bearings':
+          projSpeedMult += 0.25;
+          bonusPierce += 2;
+          break;
+        case 'bunsen_catalyst':
+          areaMult += 0.25;
+          cooldownMult *= 0.9;
+          break;
+        case 'harbour_rope':
+          maxHp += 20;
+          armor += 2;
+          areaMult += 0.18;
+          break;
       }
     }
 
@@ -160,6 +183,9 @@ export class RunState implements RunSnapshotMutator {
     this.stats.luck = luck;
     this.stats.armor = armor;
     this.stats.dashCooldown = Math.max(0.95, dashCd);
+    this.stats.areaMult = areaMult;
+    this.stats.projSpeedMult = projSpeedMult;
+    this.stats.bonusPierce = bonusPierce;
   }
 
   hasRelic(id: RelicId): boolean {

@@ -10,6 +10,74 @@ import type {
 } from '../types';
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
+  baseball_bat: {
+    id: 'baseball_bat',
+    name: 'Varsity Baseball Bat',
+    malteseTag: 'MCAST Sports Swing',
+    icon: './icons/baseball_bat.svg',
+    description: 'Swings a heavy bat in a wide forward arc, launching crowding beggars backwards.',
+    maxLevel: 5,
+    evolutionId: 'grand_slam',
+    evolutionRelic: 'grip_tape',
+    levels: [
+      { damage: 28, cooldown: 1.05, count: 1, range: 4.5, knockback: 13.0, pierce: 99, areaScale: 1.05 },
+      { damage: 37, cooldown: 0.96, count: 1, range: 5.0, knockback: 14.5, pierce: 99, areaScale: 1.18 },
+      { damage: 47, cooldown: 0.86, count: 2, range: 5.5, knockback: 16.0, pierce: 99, areaScale: 1.3 },
+      { damage: 60, cooldown: 0.78, count: 2, range: 6.0, knockback: 17.5, pierce: 99, areaScale: 1.42 },
+      { damage: 76, cooldown: 0.68, count: 2, range: 6.6, knockback: 19.5, pierce: 99, areaScale: 1.56 },
+    ],
+  },
+  slingshot: {
+    id: 'slingshot',
+    name: 'Workshop Slingshot',
+    malteseTag: 'IET Bolt Launcher',
+    icon: './icons/slingshot.svg',
+    description: 'Fires high-velocity brass bolts that pierce cleanly through lines of beggars.',
+    maxLevel: 5,
+    evolutionId: 'railgun_slingshot',
+    evolutionRelic: 'steel_bearings',
+    levels: [
+      { damage: 24, cooldown: 0.78, count: 1, range: 20, knockback: 6.0, pierce: 3, areaScale: 1.0 },
+      { damage: 31, cooldown: 0.7, count: 2, range: 21, knockback: 6.5, pierce: 4, areaScale: 1.05 },
+      { damage: 40, cooldown: 0.62, count: 2, range: 22, knockback: 7.2, pierce: 5, areaScale: 1.12 },
+      { damage: 50, cooldown: 0.54, count: 3, range: 24, knockback: 8.0, pierce: 6, areaScale: 1.2 },
+      { damage: 64, cooldown: 0.46, count: 3, range: 26, knockback: 9.0, pierce: 7, areaScale: 1.3 },
+    ],
+  },
+  lab_flask: {
+    id: 'lab_flask',
+    name: 'Bubbling Lab Flask',
+    malteseTag: 'Taħlita tal-Lab',
+    icon: './icons/lab_flask.svg',
+    description: 'Lobs fizzing lab flasks that splash into slowing, damaging puddles on impact.',
+    maxLevel: 5,
+    evolutionId: 'valletta_lab_spill',
+    evolutionRelic: 'bunsen_catalyst',
+    levels: [
+      { damage: 20, cooldown: 1.25, count: 1, range: 15, knockback: 3.0, pierce: 1, areaScale: 1.0 },
+      { damage: 26, cooldown: 1.12, count: 1, range: 16, knockback: 3.4, pierce: 1, areaScale: 1.12 },
+      { damage: 33, cooldown: 1.0, count: 2, range: 17, knockback: 3.8, pierce: 1, areaScale: 1.24 },
+      { damage: 42, cooldown: 0.88, count: 2, range: 18, knockback: 4.2, pierce: 1, areaScale: 1.36 },
+      { damage: 54, cooldown: 0.76, count: 3, range: 19, knockback: 4.8, pierce: 1, areaScale: 1.5 },
+    ],
+  },
+  maritime_hook: {
+    id: 'maritime_hook',
+    name: 'Maritime Boat Hook',
+    malteseTag: 'Għal fuq il-Baħar',
+    icon: './icons/maritime_hook.svg',
+    description: 'Sweeps a heavy nautical hook 360° around you, dragging crowds clear of your path.',
+    maxLevel: 5,
+    evolutionId: 'harbour_anchor',
+    evolutionRelic: 'harbour_rope',
+    levels: [
+      { damage: 24, cooldown: 1.15, count: 2, range: 4.4, knockback: 10.5, pierce: 99, areaScale: 1.0 },
+      { damage: 31, cooldown: 1.04, count: 2, range: 4.9, knockback: 11.8, pierce: 99, areaScale: 1.12 },
+      { damage: 40, cooldown: 0.94, count: 2, range: 5.4, knockback: 13.0, pierce: 99, areaScale: 1.25 },
+      { damage: 51, cooldown: 0.84, count: 2, range: 5.9, knockback: 14.5, pierce: 99, areaScale: 1.38 },
+      { damage: 65, cooldown: 0.74, count: 2, range: 6.5, knockback: 16.0, pierce: 99, areaScale: 1.5 },
+    ],
+  },
   brush_off: {
     id: 'brush_off',
     name: 'Brush-Off Wave',
@@ -151,6 +219,42 @@ export const EVOLUTIONS: Record<EvolutionId, EvolutionDef> = {
     description:
       '10c Coin Toss + MCAST Student ID: Rapid-fires golden €1 coins that chain-ricochet across the whole plaza!',
   },
+  grand_slam: {
+    id: 'grand_slam',
+    name: 'Valletta Grand Slam',
+    weaponId: 'baseball_bat',
+    relicId: 'grip_tape',
+    icon: './icons/evo_grand_slam.svg',
+    description:
+      'Baseball Bat + Pro Grip Tape: Massive 360° stadium cleave that blasts entire crowds across the square!',
+  },
+  railgun_slingshot: {
+    id: 'railgun_slingshot',
+    name: 'Overclocked Rail-Sling',
+    weaponId: 'slingshot',
+    relicId: 'steel_bearings',
+    icon: './icons/evo_railgun.svg',
+    description:
+      'Workshop Slingshot + Steel Bearings: Fires 5 hyper-velocity piercing bolts that tear through lines!',
+  },
+  valletta_lab_spill: {
+    id: 'valletta_lab_spill',
+    name: 'Grand Lab Spill',
+    weaponId: 'lab_flask',
+    relicId: 'bunsen_catalyst',
+    icon: './icons/evo_lab_spill.svg',
+    description:
+      'Bubbling Lab Flask + Bunsen Catalyst: Hurls volatile triple flasks creating huge toxic-to-beggar pools!',
+  },
+  harbour_anchor: {
+    id: 'harbour_anchor',
+    name: 'Grand Harbour Anchor',
+    weaponId: 'maritime_hook',
+    relicId: 'harbour_rope',
+    icon: './icons/evo_anchor.svg',
+    description:
+      'Maritime Boat Hook + Harbour Rope: Huge sweeping anchor whirlpool that crushes and slows crowds!',
+  },
 };
 
 export const RELICS: Record<RelicId, RelicDef> = {
@@ -223,6 +327,34 @@ export const RELICS: Record<RelicId, RelicDef> = {
     malteseTag: 'Xinxillanti',
     icon: './icons/sunglasses.svg',
     description: '+12% Move Speed & +10% Crit Chance.',
+  },
+  grip_tape: {
+    id: 'grip_tape',
+    name: 'Pro Bat Grip Tape',
+    malteseTag: 'MCAST Sports Gear',
+    icon: './icons/grip_tape.svg',
+    description: '+22% Attack Area & +12% Melee Damage.',
+  },
+  steel_bearings: {
+    id: 'steel_bearings',
+    name: 'Precision Steel Bearings',
+    malteseTag: 'IET Workshop Stock',
+    icon: './icons/steel_bearings.svg',
+    description: '+25% Projectile Speed & +2 Pierce on all shots.',
+  },
+  bunsen_catalyst: {
+    id: 'bunsen_catalyst',
+    name: 'Bunsen Catalyst',
+    malteseTag: 'IAS Lab Reagent',
+    icon: './icons/bunsen_catalyst.svg',
+    description: '+25% Area Radius & -10% Weapon Cooldowns.',
+  },
+  harbour_rope: {
+    id: 'harbour_rope',
+    name: 'Braided Harbour Rope',
+    malteseTag: 'Maritime Rigging',
+    icon: './icons/harbour_rope.svg',
+    description: '+20 Max Sabar HP, +2 Armor & +18% Attack Area.',
   },
 };
 

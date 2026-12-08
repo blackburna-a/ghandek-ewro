@@ -8,7 +8,9 @@ export type ProjectileKind =
   | 'guilt_orb'
   | 'cane_wave'
   | 'smoke_puff'
-  | 'two_euro_coin';
+  | 'two_euro_coin'
+  | 'slingshot_bolt'
+  | 'lab_flask';
 
 export interface ProjectileInstance {
   id: number;
@@ -36,16 +38,28 @@ export interface ProjectileInstance {
 
 export interface HazardZone {
   id: number;
-  kind: 'stink' | 'smoke';
+  kind: 'stink' | 'smoke' | 'flask_splash';
   x: number;
   z: number;
   radius: number;
   dps: number;
   slowFactor: number;
+  fromPlayer: boolean;
   life: number;
   maxLife: number;
   mesh: THREE.Mesh;
   puffTimer: number;
+}
+
+export interface TelegraphZone {
+  x: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  outerMesh: THREE.Mesh;
+  innerMesh: THREE.Mesh;
+  onTrigger: () => void;
 }
 
 export interface PickupInstance {
@@ -110,6 +124,7 @@ export class EffectsManager {
   readonly pickups: PickupInstance[] = [];
   readonly decoys: DecoyInstance[] = [];
   readonly hazardZones: HazardZone[] = [];
+  private readonly telegraphs: TelegraphZone[] = [];
   private readonly particles: ParticleInstance[] = [];
   private readonly rings: RingEffect[] = [];
 
@@ -159,6 +174,12 @@ export class EffectsManager {
 
     for (const h of this.hazardZones) this.root.remove(h.mesh);
     this.hazardZones.length = 0;
+
+    for (const tg of this.telegraphs) {
+      this.root.remove(tg.outerMesh);
+      this.root.remove(tg.innerMesh);
+    }
+    this.telegraphs.length = 0;
 
     for (const pt of this.particles) this.root.remove(pt.mesh);
     this.particles.length = 0;
@@ -247,6 +268,20 @@ export class EffectsManager {
         })
       );
       mesh = m;
+    } else if (opts.kind === 'slingshot_bolt') {
+      const m = new THREE.Mesh(
+        new THREE.ConeGeometry(0.15 * scale, 0.56 * scale, 10),
+        new THREE.MeshStandardMaterial({ color: opts.color, metalness: 0.75, roughness: 0.2 })
+      );
+      m.rotation.x = Math.PI / 2;
+      m.rotation.z = -Math.atan2(opts.vx, opts.vz);
+      mesh = m;
+    } else if (opts.kind === 'lab_flask') {
+      const m = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12 * scale, 0.26 * scale, 0.42 * scale, 10),
+        new THREE.MeshStandardMaterial({ color: opts.color, emissive: 0x17804f, roughness: 0.25 })
+      );
+      mesh = m;
     } else if (opts.kind === 'kinnie_orb' || opts.kind === 'guilt_orb') {
       const m = new THREE.Mesh(
         new THREE.SphereGeometry(0.22 * scale, 12, 10),
@@ -288,8 +323,16 @@ export class EffectsManager {
     });
   }
 
-  spawnHazardZone(kind: 'stink' | 'smoke', x: number, z: number, radius: number, dps: number, life: number): void {
-    const color = kind === 'stink' ? 0x76cc24 : 0x8a9299;
+  spawnHazardZone(
+    kind: 'stink' | 'smoke' | 'flask_splash',
+    x: number,
+    z: number,
+    radius: number,
+    dps: number,
+    life: number,
+    fromPlayer = false
+  ): void {
+    const color = kind === 'stink' ? 0x76cc24 : kind === 'flask_splash' ? 0x3ef29b : 0x8a9299;
     const mesh = new THREE.Mesh(
       new THREE.CircleGeometry(radius, 28),
       new THREE.MeshBasicMaterial({
@@ -309,11 +352,41 @@ export class EffectsManager {
       z,
       radius,
       dps,
-      slowFactor: kind === 'smoke' ? 0.7 : 0.8,
+      slowFactor: kind === 'smoke' ? 0.68 : kind === 'flask_splash' ? 0.55 : 0.78,
+      fromPlayer,
       life,
       maxLife: life,
       mesh,
       puffTimer: 0.1,
+    });
+  }
+
+  spawnTelegraph(x: number, z: number, radius: number, duration: number, onTrigger: () => void): void {
+    const outerMesh = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.9, radius, 32),
+      new THREE.MeshBasicMaterial({ color: 0xff3d3d, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    outerMesh.rotation.x = -Math.PI / 2;
+    outerMesh.position.set(x, 0.08, z);
+
+    const innerMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 32),
+      new THREE.MeshBasicMaterial({ color: 0xff4538, transparent: true, opacity: 0.32, depthWrite: false })
+    );
+    innerMesh.rotation.x = -Math.PI / 2;
+    innerMesh.position.set(x, 0.07, z);
+    innerMesh.scale.setScalar(0.05);
+
+    this.root.add(outerMesh, innerMesh);
+    this.telegraphs.push({
+      x,
+      z,
+      radius,
+      life: duration,
+      maxLife: duration,
+      outerMesh,
+      innerMesh,
+      onTrigger,
     });
   }
 
@@ -506,10 +579,23 @@ export class EffectsManager {
           h.x + Math.cos(a) * r,
           0.35,
           h.z + Math.sin(a) * r,
-          h.kind === 'stink' ? 0x8de034 : 0xa5adb5,
+          h.kind === 'stink' ? 0x8de034 : h.kind === 'flask_splash' ? 0x5effb0 : 0xa5adb5,
           2,
           1.1
         );
+      }
+    }
+
+    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+      const tg = this.telegraphs[i];
+      tg.life -= dt;
+      const pct = Math.max(0.05, Math.min(1, 1 - tg.life / tg.maxLife));
+      tg.innerMesh.scale.setScalar(pct);
+      if (tg.life <= 0) {
+        this.root.remove(tg.outerMesh);
+        this.root.remove(tg.innerMesh);
+        this.telegraphs.splice(i, 1);
+        tg.onTrigger();
       }
     }
 

@@ -5,21 +5,82 @@ import { getWornFabricTexture } from '../utils/textures';
 
 function makeMat(
   color: number,
-  options: { map?: THREE.Texture | null; roughness?: number; metalness?: number; emissive?: number } = {}
+  options: { map?: THREE.Texture | null; roughness?: number; metalness?: number; emissive?: number; flat?: boolean } = {}
 ): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color,
     map: options.map ?? null,
     roughness: options.roughness ?? 0.72,
-    metalness: options.metalness ?? 0.05,
+    metalness: options.metalness ?? 0.06,
     emissive: options.emissive ?? 0x000000,
-    flatShading: false,
+    flatShading: options.flat ?? true,
   });
 }
 
+function attachClassWeaponProp(rightArm: THREE.Group, classId: ClassId): void {
+  if (classId === 'sports') {
+    const bat = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.065, 0.025, 0.92, 8),
+      makeMat(0xd49448, { roughness: 0.55 })
+    );
+    bat.rotation.x = Math.PI / 2 - 0.35;
+    bat.position.set(0.02, -0.45, 0.36);
+    rightArm.add(bat);
+  } else if (classId === 'engineering') {
+    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.24, 6), makeMat(0x52341c));
+    fork.position.set(0, -0.46, 0.14);
+    const prongL = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.16, 6), makeMat(0xcfd8e3, { metalness: 0.7 }));
+    prongL.position.set(-0.07, -0.34, 0.14);
+    prongL.rotation.z = 0.35;
+    const prongR = prongL.clone();
+    prongR.position.x = 0.07;
+    prongR.rotation.z = -0.35;
+    rightArm.add(fork, prongL, prongR);
+  } else if (classId === 'science') {
+    const flask = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.14, 0.28, 8),
+      makeMat(0x3ef29b, { emissive: 0x0e6e40, roughness: 0.25 })
+    );
+    flask.position.set(0, -0.48, 0.14);
+    rightArm.add(flask);
+  } else if (classId === 'maritime') {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.05, 7), makeMat(0x8c6239));
+    pole.rotation.x = Math.PI / 2 - 0.25;
+    pole.position.set(0, -0.45, 0.38);
+    const hook = new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.028, 6, 10, Math.PI * 1.2),
+      makeMat(0xd4dde6, { metalness: 0.75 })
+    );
+    hook.position.set(0, -0.32, 0.86);
+    hook.rotation.y = Math.PI / 2;
+    rightArm.add(pole, hook);
+  } else if (classId === 'ict') {
+    const phone = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.03, 0.2),
+      makeMat(0x45d8ff, { emissive: 0x0e5b78, roughness: 0.25 })
+    );
+    phone.position.set(0, -0.48, 0.14);
+    rightArm.add(phone);
+  } else if (classId === 'art') {
+    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.26, 8), makeMat(0xf27d24));
+    bottle.position.set(0, -0.46, 0.12);
+    rightArm.add(bottle);
+  } else if (classId === 'business') {
+    const briefcase = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.26, 0.34), makeMat(0x4a311e));
+    briefcase.position.set(0.05, -0.58, 0.04);
+    rightArm.add(briefcase);
+  } else if (classId === 'health') {
+    const kit = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.28), makeMat(0xf5f5f5));
+    kit.position.set(0.05, -0.56, 0.04);
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.1, 0.1), makeMat(0xd93644));
+    cross.position.set(0.05, -0.56, 0.04);
+    rightArm.add(kit, cross);
+  }
+}
+
 /**
- * Smooth stylized Maltese MCAST student with rounded head, sculpted hair, fitted hoodie,
- * lanyard ID badge, rounded backpack + Kinnie bottle, sneakers, and aim indicator.
+ * OSRS / Run-Escape-inspired stylized Maltese MCAST student with crisp 8-sided tapered torso,
+ * waist belt, shoulder straps, sculpted head/accessories, MCAST backpack, and held class weapon.
  */
 export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
   const cfg = STUDENT_CLASSES[classId];
@@ -31,13 +92,14 @@ export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
   const shirtMat = makeMat(cfg.primaryColor, { roughness: 0.68 });
   const accentMat = makeMat(cfg.accentColor, { roughness: 0.55 });
   const jeansMat = makeMat(0x283e56, { roughness: 0.8 });
+  const beltMat = makeMat(0x231b15, { roughness: 0.7 });
   const shoeMat = makeMat(0x242932, { roughness: 0.7 });
   const soleMat = makeMat(0xf4f6f8, { roughness: 0.6 });
   const hairMat = makeMat(classId === 'art' ? 0x3b2434 : 0x241c18, { roughness: 0.75 });
   const packMat = makeMat(0x1f2b38, { roughness: 0.72 });
 
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.62, 24),
+    new THREE.CircleGeometry(0.64, 24),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })
   );
   shadow.rotation.x = -Math.PI / 2;
@@ -46,112 +108,130 @@ export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
 
   const aimIndicator = new THREE.Group();
   const aimRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.66, 0.74, 24),
+    new THREE.RingGeometry(0.68, 0.76, 24),
     new THREE.MeshBasicMaterial({ color: cfg.accentColor, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
   );
   aimRing.rotation.x = -Math.PI / 2;
   aimRing.position.y = 0.03;
   const aimArrow = new THREE.Mesh(
-    new THREE.ConeGeometry(0.16, 0.36, 12),
+    new THREE.ConeGeometry(0.16, 0.36, 8),
     new THREE.MeshBasicMaterial({ color: cfg.accentColor, transparent: true, opacity: 0.9 })
   );
   aimArrow.rotation.x = Math.PI / 2;
-  aimArrow.position.set(0, 0.05, 0.88);
+  aimArrow.position.set(0, 0.05, 0.9);
   aimIndicator.add(aimRing, aimArrow);
   root.add(aimIndicator);
 
-  // Legs
+  // Legs (tapered OSRS-style low-poly cylinders + cuffed boots)
   const makeLeg = (x: number): THREE.Group => {
     const leg = new THREE.Group();
     leg.position.set(x, 0.68, 0);
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.34, 6, 12), jeansMat);
-    thigh.position.y = -0.26;
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.095, 0.54, 7), jeansMat);
+    thigh.position.y = -0.27;
     thigh.castShadow = true;
-    const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.14, 6, 10), shoeMat);
-    shoe.rotation.x = Math.PI / 2;
-    shoe.position.set(0, -0.56, 0.05);
-    const sole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 12), soleMat);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.13, 0.3), shoeMat);
+    boot.position.set(0, -0.57, 0.04);
+    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.045, 0.31), soleMat);
     sole.position.set(0, -0.64, 0.04);
-    leg.add(thigh, shoe, sole);
+    leg.add(thigh, boot, sole);
     return leg;
   };
   const leftLeg = makeLeg(-0.16);
   const rightLeg = makeLeg(0.16);
   bodyGroup.add(leftLeg, rightLeg);
 
-  // Torso (smooth capsule jacket + collar + MCAST lanyard)
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.38, 8, 16), shirtMat);
-  torso.scale.set(1.08, 1, 0.72);
+  // Tapered chest + waist belt + collar + MCAST lanyard
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.66, 8), shirtMat);
+  torso.scale.set(1.05, 1, 0.72);
   torso.position.y = 1.02;
   torso.castShadow = true;
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.055, 8, 16), accentMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.32;
-  const lanyard = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.32, 8), accentMat);
-  lanyard.position.set(0.08, 1.12, 0.19);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.09, 8), beltMat);
+  belt.scale.set(1.06, 1, 0.75);
+  belt.position.y = 0.72;
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.27, 0.1, 8), accentMat);
+  collar.scale.set(1.04, 1, 0.78);
+  collar.position.y = 1.34;
+  const lanyard = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.32, 0.03), accentMat);
+  lanyard.position.set(0.08, 1.13, 0.19);
   const badge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.03), makeMat(0xffffff));
   badge.position.set(0.08, 0.94, 0.21);
-  bodyGroup.add(torso, collar, lanyard, badge);
+  bodyGroup.add(torso, belt, collar, lanyard, badge);
 
-  // Rounded MCAST Backpack + Kinnie bottle
-  const pack = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.28, 8, 14), packMat);
-  pack.scale.set(1.1, 1, 0.65);
+  // Backpack + shoulder straps
+  const pack = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.52, 8), packMat);
+  pack.scale.set(1.1, 1, 0.58);
   pack.position.set(0, 1.04, -0.27);
   pack.castShadow = true;
-  const pocket = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.12, 6, 12), accentMat);
-  pocket.scale.set(1.15, 1, 0.55);
-  pocket.position.set(0, 0.9, -0.38);
-  const kinnie = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 10), makeMat(0xe87b24));
+  const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.1), accentMat);
+  pocket.position.set(0, 0.9, -0.39);
+  const kinnie = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 8), makeMat(0xe87b24));
   kinnie.position.set(0.24, 0.96, -0.27);
   bodyGroup.add(pack, pocket, kinnie);
 
-  // Smooth Head + sculpted hair
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 18, 14), skinMat);
-  head.position.y = 1.58;
+  // Faceted OSRS-style sculpted Head + Hair + Course Headgear
+  const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.255, 1), skinMat);
+  head.position.y = 1.59;
   head.castShadow = true;
   const eyeMat = makeMat(0x1a1a1a);
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), eyeMat);
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.04), eyeMat);
   eyeL.position.set(-0.09, 1.6, 0.22);
-  const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), eyeMat);
+  const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.04), eyeMat);
   eyeR.position.set(0.09, 1.6, 0.22);
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.265, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    hairMat
-  );
-  hairCap.position.set(0, 1.61, -0.02);
-  hairCap.rotation.x = -0.18;
+  const hairCap = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.18, 8), hairMat);
+  hairCap.position.set(0, 1.76, -0.02);
   bodyGroup.add(head, eyeL, eyeR, hairCap);
 
   if (classId === 'ict') {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.035, 8, 16, Math.PI), accentMat);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.035, 6, 12, Math.PI), accentMat);
     band.position.set(0, 1.62, 0);
-    const cupL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 12), accentMat);
+    const cupL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 8), accentMat);
     cupL.rotation.z = Math.PI / 2;
     cupL.position.set(-0.27, 1.58, 0);
     const cupR = cupL.clone();
     cupR.position.x = 0.27;
     bodyGroup.add(band, cupL, cupR);
   } else if (classId === 'art') {
-    const beret = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.09, 16), accentMat);
-    beret.position.set(0.05, 1.84, -0.02);
+    const beret = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.09, 8), accentMat);
+    beret.position.set(0.05, 1.86, -0.02);
     beret.rotation.z = -0.16;
     bodyGroup.add(beret);
+  } else if (classId === 'sports') {
+    const headband = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.075, 8), accentMat);
+    headband.position.set(0, 1.69, 0);
+    bodyGroup.add(headband);
+  } else if (classId === 'science') {
+    const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.14), accentMat);
+    goggles.position.set(0, 1.66, 0.22);
+    bodyGroup.add(goggles);
+  } else if (classId === 'maritime') {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.22, 0.14, 8), makeMat(0xffffff));
+    cap.position.set(0, 1.86, 0);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.035, 8, 1, false, -0.9, 1.8), makeMat(0x162436));
+    brim.position.set(0, 1.79, 0.14);
+    bodyGroup.add(cap, brim);
+  } else if (classId === 'health') {
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.04), makeMat(0xffffff));
+    crossH.position.set(-0.1, 1.06, 0.22);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.04), makeMat(0xffffff));
+    crossV.position.set(-0.1, 1.06, 0.22);
+    bodyGroup.add(crossH, crossV);
   }
 
-  // Arms
+  // Tapered Arms + Class Weapon Prop
   const makeArm = (x: number): THREE.Group => {
     const arm = new THREE.Group();
-    arm.position.set(x, 1.24, 0);
-    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.34, 6, 10), shirtMat);
+    arm.position.set(x, 1.26, 0);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.075, 0.44, 7), shirtMat);
     sleeve.position.y = -0.22;
     sleeve.castShadow = true;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), skinMat);
-    hand.position.y = -0.46;
+    const hand = new THREE.Mesh(new THREE.DodecahedronGeometry(0.08, 0), skinMat);
+    hand.position.y = -0.47;
     arm.add(sleeve, hand);
     return arm;
   };
   const leftArm = makeArm(-0.37);
   const rightArm = makeArm(0.37);
+  attachClassWeaponProp(rightArm, classId);
   bodyGroup.add(leftArm, rightArm);
 
   const flashMaterials = [shirtMat, skinMat, accentMat];
@@ -171,9 +251,9 @@ export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
 }
 
 /**
- * Smooth stylized Maltese beggars in classic run-down Maltese attire:
- * curved tweed flat caps (berritta), patched waistcoats (sidrija), frayed flokk vests,
- * draped xall shawls, suspenders (ċineg), gnarled canes (bastun), and tin cups.
+ * OSRS / Run-Escape-inspired Maltese beggars & bosses in classic run-down Maltese attire:
+ * belted patched waistcoats, ragged coat hems, berritta caps, xall shawls, bastun canes,
+ * lit cigarette on Toni tas-Sigaretti, stink aura on Il-Minten, and twin €2 tins.
  */
 export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   const root = new THREE.Group();
@@ -183,15 +263,15 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   const isBoss = type.startsWith('boss_');
   const scale =
     type === 'boss_terminus'
-      ? 1.82
+      ? 1.85
       : type === 'boss_two_euro' || type === 'boss_kiosk'
-        ? 1.7
+        ? 1.72
         : type === 'boss_smoker' || type === 'boss_triton'
-          ? 1.62
+          ? 1.64
           : type === 'boss_stinky'
-            ? 1.56
+            ? 1.58
             : type === 'blocker'
-              ? 1.22
+              ? 1.24
               : type === 'swarmer'
                 ? 0.86
                 : 1.0;
@@ -199,8 +279,7 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   bodyGroup.scale.setScalar(scale);
 
   const skinMat = makeMat(type === 'nanna' ? 0xd9b091 : 0xcfa07a, { roughness: 0.72 });
-  const shirtHex =
-    type === 'hustler' ? '#d8cfb8' : type === 'nanna' ? '#564759' : '#c9bfa6';
+  const shirtHex = type === 'hustler' ? '#d8cfb8' : type === 'nanna' ? '#564759' : '#c9bfa6';
   const patchHex =
     type === 'boss_stinky'
       ? '#6e8c35'
@@ -242,7 +321,7 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   const tinMat = makeMat(0xb8bec2, { roughness: 0.4, metalness: 0.6 });
 
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.58 * scale, 20),
+    new THREE.CircleGeometry(0.6 * scale, 20),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false })
   );
   shadow.rotation.x = -Math.PI / 2;
@@ -260,13 +339,8 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
             ? 0xf5c644
             : 0xff5a36;
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.12, 1.4, 32),
-      new THREE.MeshBasicMaterial({
-        color: ringColor,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.85,
-      })
+      new THREE.RingGeometry(1.12, 1.4, 24),
+      new THREE.MeshBasicMaterial({ color: ringColor, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.04;
@@ -274,15 +348,13 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
     bossRing = ring;
   }
 
-  // Legs
   const makeLeg = (x: number): THREE.Group => {
     const leg = new THREE.Group();
     leg.position.set(x, 0.64, 0);
-    const trouser = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.34, 6, 10), pantsMat);
+    const trouser = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.09, 0.5, 7), pantsMat);
     trouser.position.y = -0.25;
     trouser.castShadow = true;
-    const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.13, 6, 10), makeMat(0x2a241e));
-    shoe.rotation.x = Math.PI / 2;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.27), makeMat(0x2a241e));
     shoe.position.set(0, -0.54, 0.04);
     leg.add(trouser, shoe);
     return leg;
@@ -291,117 +363,111 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   const rightLeg = makeLeg(0.15);
   bodyGroup.add(leftLeg, rightLeg);
 
-  // Slightly hunched torso + patched waistcoat/vest
-  const torsoRadius = type === 'blocker' || isBoss ? 0.32 : 0.27;
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(torsoRadius, 0.38, 8, 16), shirtMat);
+  const torsoRadius = type === 'blocker' || isBoss ? 0.34 : 0.28;
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(torsoRadius, torsoRadius * 0.82, 0.64, 8), shirtMat);
   torso.scale.set(1.06, 1, 0.74);
   torso.position.y = 0.98;
   torso.castShadow = true;
-  const vest = new THREE.Mesh(new THREE.CylinderGeometry(torsoRadius * 1.05, torsoRadius * 1.08, 0.52, 16), vestMat);
-  vest.scale.set(1.05, 1, 0.76);
+  const vest = new THREE.Mesh(new THREE.CylinderGeometry(torsoRadius * 1.05, torsoRadius * 0.9, 0.52, 8), vestMat);
+  vest.scale.set(1.06, 1, 0.78);
   vest.position.y = 0.98;
-  bodyGroup.add(torso, vest);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(torsoRadius * 0.92, torsoRadius * 0.92, 0.08, 8), makeMat(0x2b2017));
+  belt.scale.set(1.06, 1, 0.8);
+  belt.position.y = 0.72;
+  bodyGroup.add(torso, vest, belt);
 
   if (type === 'blocker') {
     const strapMat = makeMat(0x8a3a2b);
     for (const sx of [-0.16, 0.16]) {
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.54, 0.42), strapMat);
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.54, 0.44), strapMat);
       strap.position.set(sx, 1.0, 0);
       bodyGroup.add(strap);
     }
   }
 
   if (type === 'nanna') {
-    // Draped traditional Maltese shoulder shawl (xall) & skirt
-    const shawl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.28, 16), makeMat(0x2c2530));
+    const shawl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 0.28, 8), makeMat(0x2c2530));
     shawl.scale.set(1.1, 1, 0.8);
     shawl.position.y = 1.2;
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 0.46, 16), makeMat(0x473a4c));
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.46, 8), makeMat(0x473a4c));
     skirt.position.y = 0.64;
     bodyGroup.add(shawl, skirt);
   }
 
   if (isBoss) {
-    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.45, 16), vestMat);
+    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.44, 0.45, 8), vestMat);
     coat.scale.set(1.08, 1, 0.78);
     coat.position.y = 0.65;
     bodyGroup.add(coat);
   }
 
-  // Head + classic Maltese headwear
+  // Faceted Head + Scruffy Beard/Brows + Maltese Berritta
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.5, 0.05);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 16, 12), skinMat);
+  const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.235, 1), skinMat);
   head.castShadow = true;
   const eyeMat = makeMat(0x1f1a17);
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeMat);
-  eyeL.position.set(-0.085, 0.02, 0.2);
-  const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeMat);
-  eyeR.position.set(0.085, 0.02, 0.2);
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.04), eyeMat);
+  eyeL.position.set(-0.085, 0.03, 0.2);
+  const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.04), eyeMat);
+  eyeR.position.set(0.085, 0.03, 0.2);
   headGroup.add(head, eyeL, eyeR);
 
+  if (type !== 'nanna') {
+    const beard = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.1), makeMat(0x5a4f44));
+    beard.position.set(0, -0.13, 0.16);
+    headGroup.add(beard);
+  }
+
   if (type === 'nanna') {
-    const scarf = new THREE.Mesh(
-      new THREE.SphereGeometry(0.25, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      makeMat(0x2a232e)
-    );
-    scarf.position.set(0, 0.03, -0.02);
-    scarf.rotation.x = -0.35;
+    const scarf = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.22, 8), makeMat(0x2a232e));
+    scarf.position.set(0, 0.14, -0.02);
     headGroup.add(scarf);
   } else if (type === 'boss_terminus' || type === 'boss_two_euro') {
-    const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.23, 0.18, 16), capMat);
+    const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.23, 0.18, 8), capMat);
     capCrown.position.y = 0.22;
-    const capBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.04, 16, 1, false, -0.9, 1.8), makeMat(0x16191e));
+    const capBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.04, 8, 1, false, -0.9, 1.8), makeMat(0x16191e));
     capBrim.position.set(0, 0.12, 0.14);
-    const crest = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), makeMat(0xf4c842));
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), makeMat(0xf4c842));
     crest.position.set(0, 0.22, 0.24);
     headGroup.add(capCrown, capBrim, crest);
   } else {
-    // Classic crooked Maltese berritta (smooth curved tweed flat cap)
     const capGroup = new THREE.Group();
     capGroup.rotation.z = type === 'hustler' ? -0.14 : 0.11;
     if (type === 'hustler') capGroup.rotation.y = Math.PI * 0.85;
-    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.255, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.42), capMat);
-    crown.scale.set(1.05, 0.65, 1.15);
-    crown.position.set(0, 0.14, 0.02);
-    const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.035, 14, 1, false, -0.9, 1.8), capMat);
-    visor.position.set(0, 0.13, 0.15);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.12, 8), capMat);
+    crown.scale.set(1.05, 1, 1.15);
+    crown.position.set(0, 0.2, 0.02);
+    const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.035, 8, 1, false, -0.9, 1.8), capMat);
+    visor.position.set(0, 0.14, 0.15);
     capGroup.add(crown, visor);
     headGroup.add(capGroup);
   }
+
   if (type === 'boss_smoker') {
-    // Lit cigarette sticking out of mouth with glowing orange ember
-    const cig = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 8), makeMat(0xf5f5f5));
+    const cig = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 6), makeMat(0xf5f5f5));
     cig.rotation.x = Math.PI / 2;
     cig.rotation.z = -0.2;
     cig.position.set(0.06, -0.07, 0.28);
-    const ember = new THREE.Mesh(
-      new THREE.SphereGeometry(0.028, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0xff5511 })
-    );
+    const ember = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff5511 }));
     ember.position.set(0.08, -0.07, 0.4);
     headGroup.add(cig, ember);
   }
   bodyGroup.add(headGroup);
 
-  // Arms — outstretched right arm begging with tin cup / ticket / bastun!
   const leftArm = new THREE.Group();
   leftArm.position.set(-torsoRadius * 1.15, 1.2, 0);
-  const lSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.34, 6, 10), shirtMat);
+  const lSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.44, 7), shirtMat);
   lSleeve.position.y = -0.2;
-  const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), skinMat);
+  const lHand = new THREE.Mesh(new THREE.DodecahedronGeometry(0.075, 0), skinMat);
   lHand.position.y = -0.45;
   leftArm.add(lSleeve, lHand);
   if (type === 'nanna') {
-    const bag = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.26, 10), makeMat(0x7d6546));
+    const bag = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.26, 7), makeMat(0x7d6546));
     bag.position.set(-0.04, -0.62, 0.04);
     leftArm.add(bag);
   } else if (type === 'boss_two_euro') {
-    // Second tin & €2 coin sign in left hand
-    const cupL = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.11, 0.28, 12),
-      makeMat(0xd9a838, { metalness: 0.65, roughness: 0.3 })
-    );
+    const cupL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.28, 8), makeMat(0xd9a838, { metalness: 0.65 }));
     cupL.position.set(0, -0.52, 0.06);
     leftArm.add(cupL);
   }
@@ -410,17 +476,17 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   const rightArm = new THREE.Group();
   rightArm.position.set(torsoRadius * 1.15, 1.2, 0.05);
   rightArm.rotation.x = -0.95;
-  const rSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.34, 6, 10), shirtMat);
+  const rSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.44, 7), shirtMat);
   rSleeve.position.y = -0.2;
-  const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), skinMat);
+  const rHand = new THREE.Mesh(new THREE.DodecahedronGeometry(0.075, 0), skinMat);
   rHand.position.y = -0.45;
   rightArm.add(rSleeve, rHand);
 
   if (type === 'blocker') {
     const caneMat = makeMat(0x523118);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.035, 0.94, 10), caneMat);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.035, 0.94, 7), caneMat);
     shaft.position.set(0, -0.68, 0.08);
-    const crook = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.032, 8, 12, Math.PI), caneMat);
+    const crook = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.032, 6, 8, Math.PI), caneMat);
     crook.position.set(0, -0.22, 0.14);
     crook.rotation.y = Math.PI / 2;
     rightArm.add(shaft, crook);
@@ -431,7 +497,7 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   } else {
     const cupMat = isBoss ? makeMat(0xd9a838, { metalness: 0.6, roughness: 0.35 }) : tinMat;
     const r = isBoss ? 0.13 : 0.085;
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.15, r * 0.9, r * 2.2, 12), cupMat);
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.15, r * 0.9, r * 2.2, 8), cupMat);
     cup.position.set(0, -0.52, 0.06);
     rightArm.add(cup);
   }

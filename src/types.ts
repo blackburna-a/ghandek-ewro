@@ -14,18 +14,37 @@ export type GameState =
 
 export type DifficultyId = 'festa' | 'rush_hour' | 'xirokk' | 'stipendju_day';
 
-export type ClassId = 'ict' | 'engineering' | 'art' | 'business';
+export type ClassId =
+  | 'sports'
+  | 'engineering'
+  | 'ict'
+  | 'science'
+  | 'art'
+  | 'maritime'
+  | 'business'
+  | 'health';
 
 export type WeaponId =
+  | 'baseball_bat'
+  | 'slingshot'
   | 'brush_off'
-  | 'coin_toss'
-  | 'backpack_swing'
+  | 'lab_flask'
   | 'kinnie_spray'
+  | 'maritime_hook'
+  | 'coin_toss'
   | 'noise_pulse'
+  | 'backpack_swing'
   | 'tallinja_orbit'
   | 'phone_decoy';
 
-export type EvolutionId = 'total_ghost_mode' | 'festa_sugar_rush' | 'golden_euro_rain';
+export type EvolutionId =
+  | 'total_ghost_mode'
+  | 'festa_sugar_rush'
+  | 'golden_euro_rain'
+  | 'grand_slam'
+  | 'railgun_slingshot'
+  | 'valletta_lab_spill'
+  | 'harbour_anchor';
 
 export type RelicId =
   | 'tallinja_card'
@@ -37,7 +56,11 @@ export type RelicId =
   | 'mcast_id'
   | 'luzzu_eye'
   | 'bus_schedule'
-  | 'xemxija';
+  | 'xemxija'
+  | 'grip_tape'
+  | 'steel_bearings'
+  | 'bunsen_catalyst'
+  | 'harbour_rope';
 
 export type BeggarType =
   | 'classic'
@@ -252,6 +275,8 @@ export interface SaveData {
   muted: boolean;
   autoFire: boolean;
   autoAim: boolean;
+  runInBackground: boolean;
+  gameSpeed: 1 | 2;
 }
 
 export interface CircleCollider {
@@ -323,6 +348,9 @@ export interface PlayerStats {
   luck: number;
   armor: number;
   dashCooldown: number;
+  areaMult: number;
+  projSpeedMult: number;
+  bonusPierce: number;
 }
 
 export type NetRole = 'solo' | 'host' | 'client';
@@ -358,6 +386,8 @@ export interface SnapshotPlayer {
   classId: ClassId;
   x: number;
   z: number;
+  vx: number;
+  vz: number;
   facing: number;
   moving: boolean;
   hp: number;
@@ -374,6 +404,8 @@ export interface SnapshotBeggar {
   type: BeggarType;
   x: number;
   z: number;
+  vx: number;
+  vz: number;
   facing: number;
   hp: number;
   maxHp: number;
@@ -382,7 +414,17 @@ export interface SnapshotBeggar {
 
 export interface SnapshotProjectile {
   id: number;
-  kind: 'brush_wave' | 'coin' | 'kinnie_orb' | 'phone_beam' | 'guilt_orb' | 'cane_wave' | 'smoke_puff' | 'two_euro_coin';
+  kind:
+    | 'brush_wave'
+    | 'coin'
+    | 'kinnie_orb'
+    | 'phone_beam'
+    | 'guilt_orb'
+    | 'cane_wave'
+    | 'smoke_puff'
+    | 'two_euro_coin'
+    | 'slingshot_bolt'
+    | 'lab_flask';
   x: number;
   z: number;
   vx: number;
@@ -400,7 +442,7 @@ export interface SnapshotPickup {
 
 export interface SnapshotHazard {
   id: number;
-  kind: 'stink' | 'smoke';
+  kind: 'stink' | 'smoke' | 'flask_splash';
   x: number;
   z: number;
   radius: number;
