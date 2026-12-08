@@ -1121,6 +1121,7 @@ body.is-touch .hud-bottom {
   }
 
   .zone-banner {
+    min-width: 112px;
     padding: 6px 8px;
   }
 
@@ -1129,7 +1130,8 @@ body.is-touch .hud-bottom {
   }
 
   .hud-timer-box {
-    font-size: 18px;
+    font-size: 15px;
+    white-space: nowrap;
   }
 
   .hud-timer-sub {

@@ -290,23 +290,7 @@ export class UIController {
       <div class="grid-4">${diffCards}</div>
       <div class="section-label">2. Select MCAST Student Course (8 Institutes)</div>
       <div class="grid-4">${classCards}</div>
-      <div class="section-label">3. Run Settings</div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <button class="btn-secondary" id="btn-setup-speed">Speed: ${this.engine.saveData.gameSpeed}x</button>
-        <button class="btn-secondary" id="btn-setup-bg">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
-      </div>
     `;
-
-    container.querySelector('#btn-setup-speed')?.addEventListener('click', () => {
-      this.engine.sound.playMenuClick();
-      this.engine.toggleGameSpeed();
-      this.renderState('MENU');
-    });
-    container.querySelector('#btn-setup-bg')?.addEventListener('click', () => {
-      this.engine.sound.playMenuClick();
-      this.engine.toggleRunInBackground();
-      this.renderState('MENU');
-    });
 
     if (!isClient) {
       container.querySelectorAll('[data-diff]').forEach((el) => {
@@ -584,7 +568,6 @@ export class UIController {
             <canvas class="minimap-canvas" id="hud-minimap" width="124" height="156"></canvas>
           </div>
           <div class="hud-toggles ui-interactive">
-            <button class="icon-btn" id="btn-hud-speed">${this.engine.saveData.gameSpeed}x</button>
             <button class="icon-btn" id="btn-hud-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
             <button class="icon-btn" id="btn-hud-autoaim">${this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)'}</button>
             <button class="icon-btn" id="btn-hud-pause">⏸ Esc</button>
@@ -637,10 +620,6 @@ export class UIController {
 
     this.refreshToastDom();
 
-    hud.querySelector('#btn-hud-speed')?.addEventListener('click', () => {
-      const spd = this.engine.toggleGameSpeed();
-      (hud.querySelector('#btn-hud-speed') as HTMLButtonElement).textContent = `${spd}x`;
-    });
     hud.querySelector('#btn-hud-autofire')?.addEventListener('click', () => {
       const val = this.engine.toggleAutoFire();
       (hud.querySelector('#btn-hud-autofire') as HTMLButtonElement).textContent =
@@ -822,19 +801,29 @@ export class UIController {
 
     const w = canvas.width;
     const h = canvas.height;
-    // Map world x in [-46, 46], z in [-124, 86] (Burger King -> City Gate Bridge -> Circular Plaza -> Bus Bay A4)
+    // Map world x in [-46, 46], z in [-128, 86] (Republic St/BK -> City Gate Bridge -> Circular Plaza -> Bus Bay A4)
     const toMx = (x: number) => ((x + 46) / 92) * w;
-    const toMz = (z: number) => ((z + 124) / 210) * h;
+    const toMz = (z: number) => ((z + 128) / 214) * h;
 
     ctx.fillStyle = '#152a3f';
     ctx.fillRect(0, 0, w, h);
 
-    // North Freedom Square & Republic Street up to Burger King
+    // North Freedom Square & Republic Street up to northern police barriers
     ctx.fillStyle = '#a89572';
-    ctx.fillRect(toMx(-18), toMz(-120), toMx(18) - toMx(-18), toMz(-73) - toMz(-120));
-    // Burger King badge at very top
-    ctx.fillStyle = '#e06d24';
-    ctx.fillRect(toMx(-12), toMz(-123), toMx(12) - toMx(-12), 4);
+    ctx.fillRect(toMx(-17), toMz(-124), toMx(17) - toMx(-17), toMz(-73) - toMz(-124));
+    // Parliament House & Royal Opera House on East side
+    ctx.fillStyle = '#dfd0b0';
+    ctx.fillRect(toMx(17.5), toMz(-122), toMx(28) - toMx(17.5), toMz(-79) - toMz(-122));
+    // Burger King Valletta inside West Arched Colonnade
+    ctx.fillStyle = '#e05024';
+    ctx.fillRect(toMx(-22), toMz(-122), toMx(-17) - toMx(-22), toMz(-109) - toMz(-122));
+    // Northern police barrier line across Republic St
+    ctx.strokeStyle = '#92b9db';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(toMx(-17), toMz(-124));
+    ctx.lineTo(toMx(17), toMz(-124));
+    ctx.stroke();
 
     // City Gate Bridge across the ditch
     ctx.fillStyle = '#cab898';
@@ -1164,8 +1153,8 @@ export class UIController {
         <div class="pause-grid">
           <div style="display:flex;flex-direction:column;gap:10px">
             <button class="btn-primary" id="btn-pause-resume">Resume</button>
-            <button class="btn-secondary" id="btn-pause-speed">Run Speed: ${this.engine.saveData.gameSpeed}x</button>
-            <button class="btn-secondary" id="btn-pause-bg">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
+            <button class="btn-secondary" id="btn-pause-speed" style="${this.engine.saveData.gameSpeed === 2 ? 'border-color:#ffd94a;color:#ffd94a;background:rgba(48,72,32,0.72)' : ''}">Run Speed: ${this.engine.saveData.gameSpeed === 2 ? '2x (Fast)' : '1x (Normal)'}</button>
+            <button class="btn-secondary" id="btn-pause-bg" style="${this.engine.saveData.runInBackground ? 'border-color:#34d6c4;color:#8ff7ea;background:rgba(16,86,94,0.68)' : ''}">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
             <button class="btn-secondary" id="btn-pause-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
             <button class="btn-secondary" id="btn-pause-autoaim">${this.engine.saveData.autoAim ? 'Auto-Aim: ON' : 'Auto-Aim: OFF'}</button>
             <button class="btn-secondary" id="btn-pause-mute">${this.engine.saveData.muted ? '🔇 Unmute Audio' : '🔊 Mute Audio'}</button>

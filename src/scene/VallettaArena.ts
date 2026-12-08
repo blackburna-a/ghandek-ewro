@@ -4,9 +4,10 @@ import {
   getAwningTexture,
   getBastionStoneTexture,
   getBaySignTexture,
-  getBurgerKingSignTexture,
+  getBurgerKingArcadeSignTexture,
   getLimestonePlazaTexture,
   getMalteseBuildingTexture,
+  getParliamentFacadeTexture,
   getTallinjaLedTexture,
   getTallinjaSideTexture,
   getTarmacTexture,
@@ -348,141 +349,321 @@ export class VallettaArena {
   }
 
   /**
-   * Walkable North Valletta Entry:
-   * City Gate Bridge (over Valletta Ditch) -> City Gate Breach -> Freedom Square & Parliament House
-   * -> Royal Opera House Ruins -> Republic Street ending right at BURGER KING VALLETTA!
+   * Walkable North Valletta Entry matching Valletta Street View layout:
+   * City Gate Bridge (over Valletta Ditch) + twin tall steel masts & sloped bastions
+   * -> Twin Grand Staircases (with poster kiosk) -> Freedom Square, Parliament House (East cantilevered),
+   * Arched Colonnade & Burger King Valletta (West), Royal Opera House Ruins (East)
+   * -> Republic Street continuation sealed at the end by Malta Police barriers.
    */
   private buildNorthBridgeToBurgerKing(): void {
     const plazaMat = new THREE.MeshStandardMaterial({ map: getLimestonePlazaTexture(), roughness: 0.85 });
     const bastionMat = new THREE.MeshStandardMaterial({ map: getBastionStoneTexture(), color: 0xeddcb8, roughness: 0.86 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0xe6d2aa, roughness: 0.8 });
+    const stepMat = new THREE.MeshStandardMaterial({ color: 0xd9c6a3, roughness: 0.85 });
     const ditchMat = new THREE.MeshStandardMaterial({ color: 0x5c6648, roughness: 0.95 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa6b2, metalness: 0.65, roughness: 0.35 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xc2cbd4, metalness: 0.68, roughness: 0.3 });
+    const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x2b343e, metalness: 0.55, roughness: 0.45 });
+    const greenFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#21614c'), roughness: 0.82 });
+    const maroonFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#6e2c26'), roughness: 0.82 });
+    const blueFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#274c73'), roughness: 0.82 });
+    const parliamentMat = new THREE.MeshStandardMaterial({ map: getParliamentFacadeTexture(), roughness: 0.78 });
 
     // Deep Valletta Ditch (Il-Foss) spanning beneath the bridge at z = -64
-    const ditch = new THREE.Mesh(new THREE.BoxGeometry(190, 0.4, 18), ditchMat);
-    ditch.position.set(0, -6.5, -64);
+    const ditch = new THREE.Mesh(new THREE.BoxGeometry(220, 0.4, 20), ditchMat);
+    ditch.position.set(0, -7.2, -64);
     ditch.receiveShadow = true;
     this.root.add(ditch);
 
-    // Towering flanking Valletta Bastions at z = -65 (with open 12m City Gate breach!)
-    const leftBastion = new THREE.Mesh(new THREE.BoxGeometry(68, 11.5, 11), bastionMat);
-    leftBastion.position.set(-40.5, 4.6, -66);
+    // Outer Valletta Bastions flanking City Gate (with wide sloped breach around x in [-16, +16])
+    const leftBastion = new THREE.Mesh(new THREE.BoxGeometry(74, 12.2, 12), bastionMat);
+    leftBastion.position.set(-51, 5.1, -67);
     leftBastion.castShadow = true;
     leftBastion.receiveShadow = true;
-    const rightBastion = new THREE.Mesh(new THREE.BoxGeometry(68, 11.5, 11), bastionMat);
-    rightBastion.position.set(40.5, 4.6, -66);
+    const rightBastion = new THREE.Mesh(new THREE.BoxGeometry(74, 12.2, 12), bastionMat);
+    rightBastion.position.set(51, 5.1, -67);
     rightBastion.castShadow = true;
     rightBastion.receiveShadow = true;
     this.root.add(leftBastion, rightBastion);
 
-    // Walkable Renzo Piano City Gate Bridge (x in [-6, 6], z in [-54, -74])
-    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.65, 22), trimMat);
+    // Inward-sloping Renzo Piano City Gate bastion wings (matching photo 4)
+    for (const side of [-1, 1]) {
+      const wingShape = new THREE.Shape();
+      wingShape.moveTo(0, -1.0);
+      wingShape.lineTo(10.5, -1.0);
+      wingShape.lineTo(10.5, 11.4);
+      wingShape.lineTo(2.4, 11.4);
+      wingShape.closePath();
+
+      const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 7.4, bevelEnabled: false });
+      const wing = new THREE.Mesh(wingGeo, bastionMat);
+      wing.scale.x = -side;
+      wing.position.set(side * 16.5, 0, -73.8);
+      wing.castShadow = true;
+      wing.receiveShadow = true;
+      this.root.add(wing);
+
+      // Iconic towering slender silver masts with angled V-strut tripod braces on inner bastion faces
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.22, 24, 10), steelMat);
+      mast.position.set(side * 6.8, 12.0, -70.6);
+      mast.castShadow = true;
+      this.root.add(mast);
+
+      for (const braceZ of [-71.8, -69.4]) {
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 4.4, 8), steelMat);
+        strut.position.set(side * 8.1, 6.2, braceZ);
+        strut.rotation.z = side * 0.62;
+        strut.rotation.x = braceZ < -70.6 ? -0.22 : 0.22;
+        this.root.add(strut);
+      }
+    }
+
+    // Historic building with dark-green gallariji peeking over left City Gate bastion wing
+    const westGateHouse = new THREE.Mesh(new THREE.BoxGeometry(12, 8.5, 8.5), greenFacade);
+    westGateHouse.position.set(-20.5, 13.5, -70);
+    westGateHouse.castShadow = true;
+    this.root.add(westGateHouse);
+
+    // Walkable Renzo Piano City Gate Bridge (x in [-6.3, 6.3], z in [-54, -74])
+    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.65, 22), trimMat);
     bridgeDeck.position.set(0, -0.32, -64);
     bridgeDeck.receiveShadow = true;
     this.root.add(bridgeDeck);
 
-    // Bridge side balustrades + City Gate monumental steel blades
-    for (const sx of [-5.8, 5.8]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.15, 20), steelMat);
-      rail.position.set(sx, 0.58, -64);
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.6, 12.2, 5.5), trimMat);
-      blade.position.set(sx + Math.sign(sx) * 0.6, 6.0, -67);
-      blade.castShadow = true;
-      this.root.add(rail, blade);
+    // Bridge low sloped parapets & brushed steel rails (matching photos 3 & 4)
+    for (const sx of [-5.95, 5.95]) {
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.05, 20.5), trimMat);
+      parapet.position.set(sx, 0.52, -64);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 20.5), steelMat);
+      topRail.position.set(sx, 1.08, -64);
+      this.root.add(parapet, topRail);
+    }
+    for (const bx of [-4.2, 4.2]) {
+      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.9, 10), darkSteelMat);
+      bollard.position.set(bx, 0.45, -55.4);
+      this.root.add(bollard);
     }
 
-    // Maltese Flag flying above City Gate
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 5.0, 10), steelMat);
-    pole.position.set(-6.8, 14.5, -66);
+    // Maltese Flagpole on Parliament promenade & animated flag
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 13.0, 10), steelMat);
+    pole.position.set(16.2, 6.5, -88);
     this.root.add(pole);
-    const flagW = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 0.08), new THREE.MeshStandardMaterial({ color: 0xf8f8f8 }));
-    flagW.position.set(-6.05, 16.1, -66);
-    const flagR = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 0.08), new THREE.MeshStandardMaterial({ color: 0xcf232b }));
-    flagR.position.set(-4.75, 16.1, -66);
+    const flagW = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.15, 0.08), new THREE.MeshStandardMaterial({ color: 0xf8f8f8 }));
+    flagW.position.set(15.55, 12.1, -88);
+    const flagR = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.15, 0.08), new THREE.MeshStandardMaterial({ color: 0xcf232b }));
+    flagR.position.set(14.45, 12.1, -88);
     this.root.add(flagW, flagR);
     this.flagMeshes.push(flagW, flagR);
 
-    // Freedom Square & Republic Street paved ground up to Burger King (z in [-73, -124])
-    const northSquare = new THREE.Mesh(new THREE.BoxGeometry(40, 0.5, 53), plazaMat);
-    northSquare.position.set(0, -0.25, -99);
+    // Freedom Square & Republic Street paved ground up to z = -125, plus visual continuation to -174
+    const northSquare = new THREE.Mesh(new THREE.BoxGeometry(40, 0.5, 102), plazaMat);
+    northSquare.position.set(0, -0.25, -123.5);
     northSquare.receiveShadow = true;
     this.root.add(northSquare);
 
-    // Malta Parliament House on East side of Freedom Square (x = 20..34, z = -76..-98)
-    const parliamentBody = new THREE.Mesh(new THREE.BoxGeometry(14, 10.5, 22), trimMat);
-    parliamentBody.position.set(25.5, 7.6, -86);
-    parliamentBody.castShadow = true;
-    this.root.add(parliamentBody);
-    for (let pz = -94; pz <= -78; pz += 4) {
-      const piloti = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 3.2, 10), trimMat);
-      piloti.position.set(19.6, 1.6, pz);
-      this.root.add(piloti);
+    // Twin Monumental Grand Staircases flanking Freedom Square entrance (z = -74.5..-81.5)
+    for (const side of [-1, 1]) {
+      const stepsCount = 12;
+      for (let i = 0; i < stepsCount; i++) {
+        const sx = side * (17.2 + i * 1.45);
+        const sy = 0.25 + i * 0.48;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(1.55, sy * 2, 7.2), stepMat);
+        step.position.set(sx, sy * 0.5, -78.0);
+        step.receiveShadow = true;
+        this.root.add(step);
+      }
+
+      // Police metal barriers across the foot of each Grand Staircase
+      const stairBarA = this.createPoliceBarrier(3.8);
+      stairBarA.position.set(side * 16.6, 0, -76.2);
+      stairBarA.rotation.y = Math.PI / 2;
+      const stairBarB = this.createPoliceBarrier(3.8);
+      stairBarB.position.set(side * 16.6, 0, -79.8);
+      stairBarB.rotation.y = Math.PI / 2;
+      this.root.add(stairBarA, stairBarB);
     }
 
-    // Royal Opera House (Pjazza Teatru Rjal) classical columns on East Republic St (z = -102..-114)
-    const operaStage = new THREE.Mesh(new THREE.BoxGeometry(12, 0.9, 13), trimMat);
-    operaStage.position.set(24, 0.45, -108);
-    this.root.add(operaStage);
-    for (let cz = -113; cz <= -103; cz += 3.2) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 7.8, 12), trimMat);
-      col.position.set(19.5, 4.2, cz);
-      col.castShadow = true;
-      this.root.add(col);
+    // Sloped limestone retaining wall + upper gallariji along north edge of West Staircase (photo 1)
+    const westRetaining = new THREE.Mesh(new THREE.BoxGeometry(20, 8.2, 2.2), trimMat);
+    westRetaining.position.set(-26, 4.1, -82.4);
+    westRetaining.castShadow = true;
+    const westUpper = new THREE.Mesh(new THREE.BoxGeometry(20, 7.5, 8.5), greenFacade);
+    westUpper.position.set(-26, 11.4, -85.8);
+    this.root.add(westRetaining, westUpper);
+
+    // Poster kiosk box at foot of West Staircase (photo 1)
+    const kioskBox = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.3, 1.4), darkSteelMat);
+    kioskBox.position.set(-14.2, 1.15, -77.6);
+    kioskBox.castShadow = true;
+    const kioskPoster = new THREE.Mesh(
+      new THREE.BoxGeometry(1.44, 1.75, 1.1),
+      new THREE.MeshStandardMaterial({ color: 0xb9372a, roughness: 0.55 })
+    );
+    kioskPoster.position.set(-14.2, 1.2, -77.6);
+    this.root.add(kioskBox, kioskPoster);
+    this.staticObstacles.push({ kind: 'box', minX: -15.0, maxX: -13.4, minZ: -78.4, maxZ: -76.8, label: 'Poster Kiosk' });
+
+    // Vertical dark-grey steel slot pillars along East Staircase south bastion face (photo 2)
+    for (let sx = 18; sx <= 30; sx += 4.2) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 11.5, 0.55), darkSteelMat);
+      pillar.position.set(sx, 5.75, -73.8);
+      this.root.add(pillar);
     }
 
-    // West Cavalier Staircase & Maltese townhouses lining Freedom Square & Republic St
-    for (let sz = -78; sz >= -118; sz -= 10) {
-      const house = new THREE.Mesh(
-        new THREE.BoxGeometry(14, 12 + (Math.abs(sz) % 3) * 2, 9.5),
-        new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture(sz % 20 === 0 ? '#6e2c26' : '#21614c'), roughness: 0.82 })
+    // MALTA PARLIAMENT HOUSE (East side: x = +16.6..+32, z = -79..-102) matching photos 2, 5 & 6
+    for (const pz of [-84.5, -96.5]) {
+      const upperBlock = new THREE.Mesh(new THREE.BoxGeometry(15, 10.6, 11.2), parliamentMat);
+      upperBlock.position.set(24.0, 9.5, pz);
+      upperBlock.castShadow = true;
+      upperBlock.receiveShadow = true;
+      this.root.add(upperBlock);
+
+      // Recessed ground glass lobby under the cantilevered overhang
+      const lobby = new THREE.Mesh(
+        new THREE.BoxGeometry(10, 4.2, 9.8),
+        new THREE.MeshStandardMaterial({ color: 0x1a2630, roughness: 0.35 })
       );
-      house.position.set(-25.5, 6, sz);
-      house.castShadow = true;
-      this.root.add(house);
+      lobby.position.set(26.5, 2.1, pz);
+      this.root.add(lobby);
+
+      // Angled V-stilts supporting the overhang
+      for (const sz of [pz - 3.6, pz + 3.6]) {
+        const legA = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 4.5, 8), darkSteelMat);
+        legA.position.set(19.2, 2.1, sz);
+        legA.rotation.x = 0.18;
+        const legB = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 4.5, 8), darkSteelMat);
+        legB.position.set(19.2, 2.1, sz);
+        legB.rotation.x = -0.18;
+        this.root.add(legA, legB);
+      }
     }
 
-    // Police barriers lining Freedom Square & Republic Street sides
-    for (let bz = -77; bz >= -117; bz -= 5) {
-      const bL = this.createPoliceBarrier(4.4);
-      bL.position.set(-18.2, 0, bz);
-      bL.rotation.y = Math.PI / 2;
-      const bR = this.createPoliceBarrier(4.4);
-      bR.position.set(18.2, 0, bz);
-      bR.rotation.y = Math.PI / 2;
-      this.root.add(bL, bR);
+    // ROYAL OPERA HOUSE RUINS (Pjazza Teatru Rjal: East side, z = -105..-122) matching photo 6
+    const operaPlinth = new THREE.Mesh(new THREE.BoxGeometry(13.5, 1.5, 16.5), trimMat);
+    operaPlinth.position.set(24.2, 0.75, -113.5);
+    operaPlinth.receiveShadow = true;
+    this.root.add(operaPlinth);
+
+    const colSpecs: [number, number, number][] = [
+      [18.8, -106.8, 7.2],
+      [18.8, -110.2, 8.6],
+      [18.8, -113.6, 9.2],
+      [18.8, -117.0, 8.0],
+      [22.4, -108.4, 7.6],
+      [22.4, -113.6, 8.8],
+      [22.4, -118.8, 6.8],
+    ];
+    for (const [cx, cz, ch] of colSpecs) {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.7, 1.3), trimMat);
+      base.position.set(cx, 1.85, cz);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, ch, 14), trimMat);
+      col.position.set(cx, 2.2 + ch * 0.5, cz);
+      col.castShadow = true;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.55, 1.28), trimMat);
+      cap.position.set(cx, 2.2 + ch + 0.25, cz);
+      this.root.add(base, col, cap);
+    }
+    const operaBack = new THREE.Mesh(new THREE.BoxGeometry(12, 13.5, 18), maroonFacade);
+    operaBack.position.set(34.5, 6.75, -113.5);
+    this.root.add(operaBack);
+
+    // WEST ARCHED COLONNADE (City Gate Arcade) & BURGER KING VALLETTA (z = -84..-124) matching photo 8
+    const archSpan = 4.6;
+    const archShape = new THREE.Shape();
+    archShape.moveTo(0, 0);
+    archShape.lineTo(0, 5.4);
+    archShape.lineTo(archSpan, 5.4);
+    archShape.lineTo(archSpan, 0);
+    archShape.lineTo(archSpan - 0.85, 0);
+    archShape.lineTo(archSpan - 0.85, 3.0);
+    archShape.absarc(archSpan * 0.5, 3.0, archSpan * 0.5 - 0.85, 0, Math.PI, false);
+    archShape.lineTo(0.85, 0);
+    archShape.closePath();
+
+    const archGeo = new THREE.ExtrudeGeometry(archShape, { depth: 1.15, bevelEnabled: false, curveSegments: 16 });
+    archGeo.rotateY(Math.PI / 2); // face East along Republic St (x = -17.8)
+
+    for (let az = -84; az >= -121; az -= archSpan) {
+      const archMesh = new THREE.Mesh(archGeo, trimMat);
+      archMesh.position.set(-18.2, 0, az);
+      archMesh.castShadow = true;
+      archMesh.receiveShadow = true;
+      this.root.add(archMesh);
     }
 
-    // BURGER KING VALLETTA (36 Republic Street) closing the northern avenue at z = -124!
-    const bkFacade = new THREE.Mesh(
-      new THREE.BoxGeometry(36, 13.5, 10),
-      new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#21614c'), roughness: 0.82 })
-    );
-    bkFacade.position.set(0, 6.75, -126);
-    bkFacade.castShadow = true;
-    this.root.add(bkFacade);
+    // Upper historic Maltese stories & green gallariji crowning the West Arched Colonnade
+    const westUpperBody = new THREE.Mesh(new THREE.BoxGeometry(11, 8.8, 42), greenFacade);
+    westUpperBody.position.set(-22.5, 9.8, -104);
+    westUpperBody.castShadow = true;
+    this.root.add(westUpperBody);
 
-    const bkStorefront = new THREE.Mesh(
-      new THREE.BoxGeometry(18, 4.4, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0x3b1f14, roughness: 0.6 })
+    // Recessed shaded arcade shopfront wall & floor (x = -18..-24.5, z = -83..-125)
+    const arcadeFloor = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.45, 43), plazaMat);
+    arcadeFloor.position.set(-21.0, -0.22, -104.5);
+    const arcadeWall = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 5.4, 43),
+      new THREE.MeshStandardMaterial({ color: 0x1b2026, roughness: 0.7 })
     );
-    bkStorefront.position.set(0, 2.2, -121.2);
-    const bkSign = new THREE.Mesh(
-      new THREE.BoxGeometry(11.5, 4.6, 0.3),
-      new THREE.MeshBasicMaterial({ map: getBurgerKingSignTexture() })
-    );
-    bkSign.position.set(0, 6.4, -120.7);
-    const bkGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(14, 2.8, 0.2),
-      new THREE.MeshStandardMaterial({ color: 0xffd578, emissive: 0xd9841c, emissiveIntensity: 0.65 })
-    );
-    bkGlow.position.set(0, 1.8, -120.0);
-    this.root.add(bkStorefront, bkSign, bkGlow);
+    arcadeWall.position.set(-23.8, 2.7, -104.5);
+    this.root.add(arcadeFloor, arcadeWall);
 
-    // Police barriers cleanly sealing Republic St right in front of Burger King (z = -119.5)
-    for (let bx = -15; bx <= 15; bx += 4.3) {
-      const bar = this.createPoliceBarrier(4.0);
-      bar.position.set(bx, 0, -119.6);
+    // BURGER KING VALLETTA inside the northern arcade arches (z = -110..-122, facing East!)
+    const bkSignMat = new THREE.MeshBasicMaterial({ map: getBurgerKingArcadeSignTexture() });
+    const bkBacklitSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 2.0, 8.8),
+      bkSignMat
+    );
+    bkBacklitSign.position.set(-19.1, 3.05, -116.0);
+    const bkDoorGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 2.4, 5.6),
+      new THREE.MeshStandardMaterial({ color: 0xffe49c, emissive: 0xe08d28, emissiveIntensity: 0.72 })
+    );
+    bkDoorGlow.position.set(-22.8, 1.35, -116.0);
+    this.root.add(bkBacklitSign, bkDoorGlow);
+
+    // Sidewalk A-frame Burger King menu board + outdoor arcade café tables (photo 8)
+    const aFrame = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.35, 0.75), darkSteelMat);
+    aFrame.position.set(-16.1, 0.68, -113.8);
+    aFrame.castShadow = true;
+    const aFrameFace = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.78), bkSignMat);
+    aFrameFace.position.set(-16.1, 0.92, -113.8);
+    this.root.add(aFrame, aFrameFace);
+    for (const tz of [-114.6, -117.4, -120.2]) {
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.08, 12), darkSteelMat);
+      table.position.set(-19.5, 0.76, tz);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, 0.76, 8), darkSteelMat);
+      leg.position.set(-19.5, 0.38, tz);
+      this.root.add(table, leg);
+    }
+
+    // Lush Freedom Square greenery planter partway along West sidewalk (photo 5)
+    this.addMediterraneanTree(-14.6, -95.0, true, 1.12, true);
+
+    // Visual continuation of Republic Street north past the barriers (z = -125..-172)
+    for (let sz = -130; sz >= -170; sz -= 13) {
+      const houseL = new THREE.Mesh(
+        new THREE.BoxGeometry(13, 13 + (Math.abs(sz) % 3) * 2, 12),
+        Math.abs(sz) % 2 === 0 ? blueFacade : maroonFacade
+      );
+      houseL.position.set(-23.5, 6.5, sz);
+      const houseR = new THREE.Mesh(
+        new THREE.BoxGeometry(13, 13 + (Math.abs(sz + 5) % 3) * 2, 12),
+        Math.abs(sz) % 2 === 0 ? greenFacade : blueFacade
+      );
+      houseR.position.set(23.5, 6.5, sz);
+      this.root.add(houseL, houseR);
+    }
+    // Red Maltese festa/street banner overhead in distance along Republic St (photo 6)
+    const banner = new THREE.Mesh(
+      new THREE.BoxGeometry(28, 1.35, 0.15),
+      new THREE.MeshStandardMaterial({ color: 0xb52929, roughness: 0.7 })
+    );
+    banner.position.set(0, 8.8, -140);
+    this.root.add(banner);
+
+    // Northern Malta Police Metal Barriers sealing Republic Street right at Burger King (z = -124.0)
+    for (let bx = -14.4; bx <= 14.4; bx += 4.1) {
+      const bar = this.createPoliceBarrier(3.9);
+      bar.position.set(bx, 0, -124.0);
       this.root.add(bar);
     }
   }
@@ -633,52 +814,127 @@ export class VallettaArena {
     const bastionMat = new THREE.MeshStandardMaterial({ map: getBastionStoneTexture(), color: 0xf2e1be, roughness: 0.86 });
     const lawnMat = new THREE.MeshStandardMaterial({ color: 0x678f3c, roughness: 0.92 });
     const roadMat = new THREE.MeshStandardMaterial({ color: 0x454c54, roughness: 0.88 });
+    const tarmacMat = new THREE.MeshStandardMaterial({ map: getTarmacTexture(), roughness: 0.9 });
     const facadeTeal = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#21614c'), roughness: 0.82 });
     const facadeMaroon = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#6e2c26'), roughness: 0.82 });
     const facadeBlue = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#274c73'), roughness: 0.82 });
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe6d2aa, roughness: 0.84 });
     const facades = [facadeTeal, facadeMaroon, facadeBlue];
 
-    // East Valletta Bastion wall along the bus terminus
-    const eastBastion = new THREE.Mesh(new THREE.BoxGeometry(30, 14.5, 130), bastionMat);
-    eastBastion.position.set(37, 7.2, 65);
+    // Outer bus lane ring outside Triton Square barriers (strictly West -> South -> East crescent, clearing north ditch)
+    const busRingShape = new THREE.Shape();
+    busRingShape.absarc(0, 0, 59.5, Math.PI - 0.28, Math.PI * 2 + 0.28, false);
+    busRingShape.absarc(0, 0, 44.8, Math.PI * 2 + 0.28, Math.PI - 0.28, true);
+    const busRingGeo = new THREE.ExtrudeGeometry(busRingShape, { depth: 0.16, bevelEnabled: false, curveSegments: 48 });
+    busRingGeo.rotateX(-Math.PI / 2);
+    const busRing = new THREE.Mesh(busRingGeo, tarmacMat);
+    busRing.position.set(0, -0.34, -14);
+    busRing.receiveShadow = true;
+    this.root.add(busRing);
+
+    // Tallinja Buses & Cantilevered Bay Canopies parked behind the Triton Square police barriers
+    const outerBusSpecs: { angle: number; r: number; canopy?: string }[] = [
+      { angle: -0.05, r: 51.5, canopy: 'A1' },
+      { angle: 0.22, r: 52.0, canopy: 'A2' },
+      { angle: 0.48, r: 51.2 },
+      { angle: 0.72, r: 52.5, canopy: 'A3' },
+      { angle: 1.0, r: 51.5 },
+      { angle: 2.15, r: 51.8, canopy: 'C1' },
+      { angle: 2.42, r: 52.2 },
+      { angle: 2.68, r: 51.4, canopy: 'C2' },
+      { angle: 2.94, r: 52.0, canopy: 'C3' },
+      { angle: 3.18, r: 51.5 },
+      { angle: 3.44, r: 52.2, canopy: 'C4' },
+    ];
+    for (const sp of outerBusSpecs) {
+      const bx = Math.cos(sp.angle) * sp.r;
+      const bz = -14 + Math.sin(sp.angle) * sp.r;
+      const bus = this.createTallinjaBusMesh(false);
+      bus.position.set(bx, 0, bz);
+      bus.rotation.y = -sp.angle;
+      this.root.add(bus);
+
+      if (sp.canopy) {
+        const cx = Math.cos(sp.angle) * (sp.r - 3.6);
+        const cz = -14 + Math.sin(sp.angle) * (sp.r - 3.6);
+        this.addCantileveredBayCanopy(cx, cz, 12, Math.cos(sp.angle) < 0, sp.canopy, false);
+      }
+    }
+
+    // Lush Mediterranean trees behind the police barriers & bus ring (r = 49..67)
+    for (let i = 0; i < 28; i++) {
+      const a = 0.08 + (i / 27) * (Math.PI * 2 - 0.16);
+      const tr = 49 + (i % 3) * 6.5;
+      const tx = Math.cos(a) * tr;
+      const tz = -14 + Math.sin(a) * tr;
+      if (tz < -44 && Math.abs(tx) < 20) continue; // keep ditch/bridge open
+      if (tz > 22 && Math.abs(tx) < 26) continue; // keep turnaround/terminus open
+      if (tz > -34 && tz < 12 && Math.abs(tx) > 46 && Math.abs(tx) < 57) continue; // skip bus lanes
+      this.addMediterraneanTree(tx, tz, false, 1.25 + (i % 3) * 0.16, false);
+    }
+
+    // Hotel Phoenicia Malta & Floriana limestone palazzi ringing behind the trees & buses (r = 68..84)
+    const phoenicia = new THREE.Mesh(new THREE.BoxGeometry(20, 16, 36), stoneMat);
+    phoenicia.position.set(-72, 8.0, -24);
+    phoenicia.castShadow = true;
+    const phoeniciaWing = new THREE.Mesh(new THREE.BoxGeometry(18, 12, 14), facadeTeal);
+    phoeniciaWing.position.set(-70, 6.0, 2);
+    this.root.add(phoenicia, phoeniciaWing);
+
+    for (let i = 0; i < 16; i++) {
+      const a = -0.18 + (i / 15) * (Math.PI + 0.36);
+      const br = 74 + (i % 2) * 8;
+      const px = Math.cos(a) * br;
+      const pz = -14 + Math.sin(a) * br;
+      if (pz > 28 && Math.abs(px) < 34) continue;
+      if (Math.hypot(px + 72, pz + 24) < 20) continue;
+      const bh = 14 + (i % 4) * 3.5;
+      const palazzo = new THREE.Mesh(new THREE.BoxGeometry(17, bh, 16), facades[i % 3]);
+      palazzo.position.set(px, bh * 0.5, pz);
+      palazzo.rotation.y = -a + Math.PI / 2;
+      this.root.add(palazzo);
+    }
+
+    // East Valletta Bastion wall strictly flanking the Sunken Bus Terminus (z = 51..133, clear of Triton Square)
+    const eastBastion = new THREE.Mesh(new THREE.BoxGeometry(28, 14.5, 82), bastionMat);
+    eastBastion.position.set(36, 7.2, 92);
     eastBastion.castShadow = true;
     eastBastion.receiveShadow = true;
     this.root.add(eastBastion);
 
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 6; i++) {
       const bh = 13 + (i % 3) * 4;
       const b = new THREE.Mesh(new THREE.BoxGeometry(16, bh, 15), facades[i % 3]);
-      b.position.set(60 + (i % 2) * 8, bh * 0.5 + 8, -10 + i * 18);
+      b.position.set(60 + (i % 2) * 8, bh * 0.5 + 8, 52 + i * 18);
       this.root.add(b);
     }
 
-    // West Floriana lawn, retaining wall, & upper car-park viaduct
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(4.5, 8.5, 120), bastionMat);
-    westWall.position.set(-25, 4.2, 65);
+    // West Floriana retaining wall (z = 51..133), lawn (x <= -54), & upper viaduct (clear of Triton Square)
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(4.5, 8.5, 82), bastionMat);
+    westWall.position.set(-24, 4.2, 92);
     this.root.add(westWall);
 
-    const westLawn = new THREE.Mesh(new THREE.BoxGeometry(46, 1.2, 160), lawnMat);
-    westLawn.position.set(-54, 0.2, 30);
+    const westLawn = new THREE.Mesh(new THREE.BoxGeometry(36, 1.2, 160), lawnMat);
+    westLawn.position.set(-72, 0.2, 30);
     westLawn.receiveShadow = true;
     this.root.add(westLawn);
 
     for (let tz = -35; tz <= 105; tz += 18) {
-      this.addMediterraneanTree(-48 - (tz % 4), tz, false, 1.3, false);
+      this.addMediterraneanTree(-60 - (tz % 4), tz, false, 1.35, false);
     }
 
     const viaduct = new THREE.Mesh(new THREE.BoxGeometry(24, 9.2, 95), bastionMat);
-    viaduct.position.set(-66, 4.6, 75);
+    viaduct.position.set(-68, 4.6, 85);
     this.root.add(viaduct);
     const viaductDeck = new THREE.Mesh(new THREE.BoxGeometry(22, 0.3, 92), roadMat);
-    viaductDeck.position.set(-66, 9.3, 75);
+    viaductDeck.position.set(-68, 9.3, 85);
     this.root.add(viaductDeck);
 
-    // Far North Valletta skyline behind Burger King
+    // Far North Valletta skyline behind Republic St continuation
     for (let nx = -68; nx <= 68; nx += 18) {
-      const bh = 15 + (Math.abs(nx) % 4) * 3;
+      const bh = 16 + (Math.abs(nx) % 4) * 3;
       const b = new THREE.Mesh(new THREE.BoxGeometry(16, bh, 16), facades[Math.abs(nx) % 3]);
-      b.position.set(nx, bh * 0.5, -142);
+      b.position.set(nx, bh * 0.5, -182);
       this.root.add(b);
     }
 
@@ -905,28 +1161,28 @@ export class VallettaArena {
 
   /**
    * Constrains movement cleanly inside the union of:
-   * - Republic St & Freedom Square up to Burger King (z in [-118.5, -73], x in [-17.4, 17.4])
-   * - Walkable City Gate Bridge (z in [-75, -53], x in [-5.3, 5.3])
-   * - Enlarged Circular Triton Square (r = 42.6 around (0, -14))
-   * - South Turnaround Loop (zone >= 1, z in [24, 54], x in [-22, 22])
+   * - Republic St & Freedom Square up to Burger King / Police barriers (z in [-123.0, -73.5], x in [-16.2, 16.2])
+   * - Walkable City Gate Bridge (z in [-73.5, -54], x in [-5.4, 5.4])
+   * - Enlarged Circular Triton Square (r = 43.2 around (0, -14))
+   * - South Turnaround Loop (zone >= 1, z in [24, 54], x in [-19.5, 19.5])
    * - Sunken Bus Terminus Canyon (zone >= 2, z in [52, 81], x in [-10.5, 10.5])
    */
   constrainPoint(x: number, z: number, radius: number, zoneIndex: number): { x: number; z: number } {
     let rx = x;
-    let rz = Math.max(-118.5 + radius, z);
+    let rz = Math.max(-123.0 + radius, z);
 
     const maxSouth = zoneIndex === 0 ? 29.0 : zoneIndex === 1 ? 52.8 : 80.8;
     rz = Math.min(maxSouth - radius, rz);
 
     if (rz <= -73.5) {
-      // Freedom Square & Republic Street up to Burger King
-      rx = Math.max(-17.4 + radius, Math.min(17.4 - radius, rx));
+      // Freedom Square & Republic Street up to Northern Police Barriers / Burger King
+      rx = Math.max(-16.2 + radius, Math.min(16.2 - radius, rx));
     } else if (rz < -54.0) {
       // City Gate Bridge over Valletta Ditch
-      rx = Math.max(-5.3 + radius, Math.min(5.3 - radius, rx));
+      rx = Math.max(-5.4 + radius, Math.min(5.4 - radius, rx));
     } else if (rz <= 27.5) {
       // Giant Circular Triton Square (with open bridge entry at north & bus exit at south)
-      const inNorthEntry = rz < -48 && Math.abs(rx) < 5.3;
+      const inNorthEntry = rz < -48 && Math.abs(rx) < 5.4;
       const inSouthExit = zoneIndex >= 1 && rz > 22 && Math.abs(rx) < 16.0;
       if (!inNorthEntry && !inSouthExit) {
         const dx = rx - this.plazaCenterX;
@@ -998,7 +1254,7 @@ export class VallettaArena {
     return {
       minX: -43.0,
       maxX: 43.0,
-      minZ: -118.5,
+      minZ: -123.0,
       maxZ: zMax,
     };
   }

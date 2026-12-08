@@ -694,3 +694,104 @@ export function getSunGlintTexture(): THREE.CanvasTexture {
   tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
+
+/** Carved Maltese globigerina limestone brise-soleil texture for Renzo Piano's Parliament House. */
+export function getParliamentFacadeTexture(): THREE.CanvasTexture {
+  return makeSmoothTexture(
+    'malta_parliament_v1',
+    512,
+    512,
+    (ctx, w, h) => {
+      // Warm pale globigerina limestone base
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#eee0c2');
+      grad.addColorStop(0.5, '#e7d6b4');
+      grad.addColorStop(1, '#dcc79f');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle limestone block ashlar seams
+      ctx.strokeStyle = 'rgba(164, 142, 108, 0.25)';
+      ctx.lineWidth = 1.5;
+      for (let y = 0; y <= h; y += 64) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+
+      // Carved stone brise-soleil louver/honeycomb window perforation panels
+      const panels: [number, number, number, number][] = [
+        [44, 56, 192, 184],
+        [276, 56, 192, 184],
+        [44, 276, 192, 184],
+        [276, 276, 192, 184],
+      ];
+
+      for (const [px, py, pw, ph] of panels) {
+        // Outer recessed stone frame
+        ctx.fillStyle = 'rgba(130, 108, 76, 0.28)';
+        ctx.fillRect(px - 4, py - 4, pw + 8, ph + 8);
+        ctx.fillStyle = '#e3cfab';
+        ctx.fillRect(px, py, pw, ph);
+
+        // Staggered carved geometric shadow perforations (Renzo Piano honeycomb louvers)
+        const cols = 10;
+        const rows = 9;
+        const cw = pw / cols;
+        const ch = ph / rows;
+        for (let r = 0; r < rows; r++) {
+          const offset = (r % 2) * (cw * 0.45);
+          for (let c = 0; c < cols; c++) {
+            const x = px + 4 + ((c * cw + offset) % (pw - 12));
+            const y = py + 5 + r * ch;
+            // Deep recessed shadow slot
+            ctx.fillStyle = '#5c4b37';
+            ctx.fillRect(x, y, cw * 0.52, ch * 0.56);
+            // Sunlit bottom limestone bevel highlight
+            ctx.fillStyle = 'rgba(255, 245, 224, 0.55)';
+            ctx.fillRect(x, y + ch * 0.56, cw * 0.52, 2);
+          }
+        }
+      }
+    },
+    2,
+    1
+  );
+}
+
+/** Backlit pale cream fascia sign with crisp glowing red BURGER KING lettering inside the Valletta Arcade. */
+export function getBurgerKingArcadeSignTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'burger_king_arcade_sign_v1',
+    512,
+    160,
+    (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#fff7e8');
+      grad.addColorStop(0.5, '#f6ebd4');
+      grad.addColorStop(1, '#e8d8b8');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#c8aa78';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(4, 4, w - 8, h - 8);
+
+      // Subtle warm glow behind letters
+      ctx.shadowColor = 'rgba(230, 38, 12, 0.45)';
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = '#d62300';
+      ctx.font = '900 58px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BURGER KING', w / 2, h / 2 + 2);
+      ctx.shadowBlur = 0;
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
