@@ -4,21 +4,33 @@ import type {
   ClassId,
   DifficultyId,
   GameState,
+  MapId,
   MetaUpgradeId,
   NetEvent,
   NetMessage,
+  NetRouteChoiceSummary,
   RouteOption,
   SaveData,
   ShopItem,
   UpgradeOption,
 } from '../types';
-import { META_UPGRADES } from '../data/config';
+import {
+  META_UPGRADES,
+  STUDENT_CLASSES,
+  getMetaUpgradeCost,
+  isRelicUnlocked,
+} from '../data/config';
+import { MAP_CONFIGS } from '../data/maps';
 import { buildKioskShopItems, RELICS, ROUTE_CHOICES } from '../data/upgrades';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
+import type { GameArena } from '../scene/ArenaTypes';
 import { VallettaArena } from '../scene/VallettaArena';
+import { RabatSerkinArena } from '../scene/RabatSerkinArena';
+import { UomCampusArena } from '../scene/UomCampusArena';
+import { McastMostaArena } from '../scene/McastMostaArena';
 import { EffectsManager } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
-import { loadSave, saveProgress } from '../utils/storage';
+import { loadSave, resetAllSaveData, saveProgress, unlockEverythingSave } from '../utils/storage';
 import { randomSeedCode } from '../utils/rng';
 import { MultiplayerManager } from '../net/MultiplayerManager';
 import { ClientMirror } from '../net/ClientMirror';
@@ -36,7 +48,21 @@ export interface EngineCallbacks {
   onSaveChanged: () => void;
   onLobbyChanged: () => void;
   onLevelUpTimerTick: (secondsLeft: number) => void;
+  onMapSelectHoverChanged?: (hoveredMap: MapId | null) => void;
 }
+
+const KONAMI_SEQUENCE = [
+  'ArrowUp',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowLeft',
+  'ArrowRight',
+  'KeyB',
+  'KeyA',
+];
 
 export class GameEngine {
   readonly renderer: THREE.WebGLRenderer;
@@ -44,6 +70,8 @@ export class GameEngine {
   readonly camera: THREE.PerspectiveCamera;
   readonly maltaDiorama: MaltaDiorama;
   readonly vallettaArena: VallettaArena;
+  readonly arenas: Record<MapId, GameArena>;
+  activeArena: GameArena;
   readonly effects: EffectsManager;
   readonly sound: SoundEngine;
   readonly combat: CombatSystem;
@@ -52,19 +80,30 @@ export class GameEngine {
   readonly clientMirror: ClientMirror;
   readonly isMobile: boolean;
 
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly warmRimLight: THREE.DirectionalLight;
+  private readonly playerNightLight: THREE.PointLight;
+
   saveData: SaveData;
   state: GameState = 'TITLE';
   run: RunState | null = null;
   selectedDifficulty: DifficultyId = 'rush_hour';
   selectedClass: ClassId = 'sports';
+  selectedMap: MapId = 'valletta';
+  nightMode = false;
+  hoveredMap: MapId | null = null;
   seedInput = randomSeedCode();
   playerName = `Student-${Math.floor(10 + Math.random() * 89)}`;
   joinRoomInput = '';
   waitingForTeammates = false;
+  pausedByName = '';
 
   currentUpgradeChoices: UpgradeOption[] = [];
   currentRouteChoices: RouteOption[] = [];
+  currentNetRouteChoices: NetRouteChoiceSummary[] = [];
   currentShopItems: ShopItem[] = [];
+  currentShopReason: 'zone' | 'level_cap' = 'zone';
 
   private readonly callbacks: EngineCallbacks;
   private readonly fadeEl: HTMLDivElement;
@@ -80,6 +119,7 @@ export class GameEngine {
   private targetCameraZoom = 1.0;
 
   private keys = new Set<string>();
+  private konamiIndex = 0;
   private virtualMoveX = 0;
   private virtualMoveZ = 0;
   private pendingTouchDash = false;
@@ -101,11 +141,17 @@ export class GameEngine {
   private clientInputAccum = 0;
   private endSummaryStipendju = 0;
 
-  // Co-op host tracking for level-up draft barriers & 15s auto-pick timer
-  levelUpTimeLeft = 15.0;
+  // Co-op barriers & timers
+  levelUpTimeLeft = 20.0;
   private pendingLevelUpPeers = new Map<string, UpgradeOption[]>();
   private hostLevelUpPicked = false;
   private teamLevelUpDeadline = 0;
+
+  private pendingShopPeers = new Set<string>();
+  private peerShopItems = new Map<string, ShopItem[]>();
+  private hostShopDone = false;
+  private teamShopDeadline = 0;
+
   private pendingNetAnnouncements: NetEvent[] = [];
   private lastBusTriggeredSent = false;
 
@@ -116,6 +162,8 @@ export class GameEngine {
     callbacks: EngineCallbacks
   ) {
     this.saveData = loadSave();
+    this.selectedMap = this.saveData.selectedMap ?? 'valletta';
+    this.nightMode = Boolean(this.saveData.nightMode);
     this.callbacks = callbacks;
     this.fadeEl = fadeEl;
     this.isMobile =
@@ -152,38 +200,52 @@ export class GameEngine {
 
     const initPortrait = window.innerWidth / Math.max(1, window.innerHeight) < 0.85;
     this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.35, 1200);
-    this.camera.position.set(-1.6, initPortrait ? 11.4 : 9.6, initPortrait ? 28.0 : 22.8);
+    this.camera.position.set(-1.6, initPortrait ? 14.5 : 9.6, initPortrait ? 37.5 : 22.8);
     this.camera.lookAt(this.cameraLookCurrent);
 
-    const hemi = new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 0.85);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 0.85);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xfff1cc, 1.55);
-    sun.position.set(28, 44, 22);
-    sun.castShadow = true;
+    this.sunLight = new THREE.DirectionalLight(0xfff1cc, 1.55);
+    this.sunLight.position.set(28, 44, 22);
+    this.sunLight.castShadow = true;
     const shadowRes = this.isMobile ? 1024 : 2048;
-    sun.shadow.mapSize.set(shadowRes, shadowRes);
-    sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 220;
-    sun.shadow.camera.left = -75;
-    sun.shadow.camera.right = 75;
-    sun.shadow.camera.top = 130;
-    sun.shadow.camera.bottom = -95;
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
+    this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 220;
+    this.sunLight.shadow.camera.left = -85;
+    this.sunLight.shadow.camera.right = 85;
+    this.sunLight.shadow.camera.top = 140;
+    this.sunLight.shadow.camera.bottom = -115;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
 
-    const warmRim = new THREE.DirectionalLight(0xffcf88, 0.55);
-    warmRim.position.set(55, 22, -75);
-    this.scene.add(warmRim);
+    this.warmRimLight = new THREE.DirectionalLight(0xffcf88, 0.55);
+    this.warmRimLight.position.set(55, 22, -75);
+    this.scene.add(this.warmRimLight);
+
+    this.playerNightLight = new THREE.PointLight(0xffcf7a, 0, 22, 1.6);
+    this.playerNightLight.position.set(0, 5.5, 0);
+    this.scene.add(this.playerNightLight);
 
     this.maltaDiorama = new MaltaDiorama();
     this.scene.add(this.maltaDiorama.root);
 
     this.vallettaArena = new VallettaArena();
-    this.vallettaArena.root.visible = false;
-    this.scene.add(this.vallettaArena.root);
+    this.arenas = {
+      valletta: this.vallettaArena,
+      rabat: new RabatSerkinArena(),
+      uom: new UomCampusArena(),
+      mcast_mosta: new McastMostaArena(),
+    };
+    for (const arena of Object.values(this.arenas)) {
+      arena.root.visible = false;
+      this.scene.add(arena.root);
+    }
+    this.activeArena = this.vallettaArena;
 
     this.effects = new EffectsManager(overlayLayer);
+    this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
     this.effects.root.visible = false;
     this.scene.add(this.effects.root);
 
@@ -191,8 +253,9 @@ export class GameEngine {
     this.clientMirror.root.visible = false;
     this.scene.add(this.clientMirror.root);
 
-    this.combat = new CombatSystem(this.vallettaArena, this.effects, this.sound, {
+    this.combat = new CombatSystem(this.activeArena, this.effects, this.sound, {
       onLevelUp: () => this.openLevelUpModal(),
+      onPostCapShop: () => this.openPostCapShopModal(),
       onPlayerDied: () => this.finishRun(false),
       onBossDefeated: (type) => {
         if (this.run) this.waveDirector.onBossDefeated(type, this.run);
@@ -205,7 +268,7 @@ export class GameEngine {
     this.combat.actorGroup.visible = false;
     this.scene.add(this.combat.actorGroup);
 
-    this.waveDirector = new WaveDirector(this.vallettaArena, this.combat, {
+    this.waveDirector = new WaveDirector(this.activeArena, this.combat, {
       onAnnouncement: (t, s) => {
         this.callbacks.onAnnouncement(t, s);
         if (this.net.role === 'host') {
@@ -229,6 +292,10 @@ export class GameEngine {
         this.combat.removePeer(peerId);
         if (this.pendingLevelUpPeers.delete(peerId)) {
           this.checkTeamLevelUpComplete();
+        }
+        this.peerShopItems.delete(peerId);
+        if (this.pendingShopPeers.delete(peerId)) {
+          this.checkTeamShopComplete();
         }
       },
       onHostDisconnected: (reason) => {
@@ -255,9 +322,10 @@ export class GameEngine {
     };
     this.rafId = requestAnimationFrame(tick);
 
-    // Fallback background ticker when "Run Unfocused" is enabled and rAF is throttled
+    // Fallback background ticker when "Run Unfocused" is enabled OR in multiplayer (locked ON)
     this.bgTimerId = window.setInterval(() => {
-      if (!this.saveData.runInBackground) return;
+      const mustRunInBg = this.saveData.runInBackground || this.net.role !== 'solo';
+      if (!mustRunInBg) return;
       if (!document.hidden && this.windowFocused) return;
       const now = performance.now();
       const elapsed = (now - this.lastStepTimestamp) / 1000;
@@ -293,12 +361,37 @@ export class GameEngine {
 
   setSelectedDifficulty(diff: DifficultyId): void {
     this.selectedDifficulty = diff;
-    this.net.updateHostSettings(diff, this.seedInput);
+    this.net.updateHostSettings(diff, this.seedInput, this.selectedMap, this.nightMode);
+  }
+
+  setSelectedMap(mapId: MapId): void {
+    this.selectedMap = mapId;
+    this.saveData.selectedMap = mapId;
+    saveProgress(this.saveData);
+    this.maltaDiorama.setBeaconSelection(mapId, this.hoveredMap);
+    this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, mapId, this.nightMode);
+    this.callbacks.onSaveChanged();
+  }
+
+  setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    this.saveData.nightMode = enabled;
+    saveProgress(this.saveData);
+    this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, this.selectedMap, enabled);
+    this.callbacks.onSaveChanged();
   }
 
   setSeedInput(seed: string): void {
     this.seedInput = seed;
-    this.net.updateHostSettings(this.selectedDifficulty, seed);
+    this.net.updateHostSettings(this.selectedDifficulty, seed, this.selectedMap, this.nightMode);
+  }
+
+  setEffectOpacity(val: number): void {
+    const clamped = Math.max(0, Math.min(1, val));
+    this.saveData.effectOpacity = clamped;
+    this.effects.setEffectOpacity(clamped);
+    saveProgress(this.saveData);
+    this.callbacks.onSaveChanged();
   }
 
   private setState(next: GameState): void {
@@ -308,6 +401,7 @@ export class GameEngine {
       this.virtualMoveZ = 0;
       this.mouseFiring = false;
     }
+    this.maltaDiorama.setMapBeaconsMode(next === 'MAP_SELECT');
     this.callbacks.onStateChanged(next);
   }
 
@@ -347,56 +441,123 @@ export class GameEngine {
     this.setState('MENU');
   }
 
+  openMapSelect(): void {
+    if (this.net.role === 'client') return;
+    this.sound.playMenuClick();
+    this.hoveredMap = null;
+    this.maltaDiorama.setBeaconSelection(this.selectedMap, null);
+    this.setState('MAP_SELECT');
+  }
+
   returnToTitle(): void {
     this.sound.playMenuClick();
     this.showMaltaDiorama();
     this.setState('TITLE');
   }
 
+  private applyArenaAtmosphere(isNight: boolean): void {
+    document.body.classList.toggle('night-mode', isNight);
+    this.activeArena.setNightMode(isNight);
+    if (isNight) {
+      this.scene.background = new THREE.Color(0x060b16);
+      this.scene.fog = new THREE.Fog(0x060b16, 10, 26);
+      this.hemiLight.intensity = 0.22;
+      this.hemiLight.color.setHex(0x4b6899);
+      this.hemiLight.groundColor.setHex(0x101824);
+      this.sunLight.intensity = 0.25;
+      this.sunLight.color.setHex(0x6d90c4);
+      this.warmRimLight.intensity = 0.14;
+      this.playerNightLight.intensity = 3.6;
+      this.renderer.toneMappingExposure = 0.88;
+    } else {
+      this.scene.background = new THREE.Color(0x6cb8eb);
+      this.scene.fog = new THREE.Fog(0xb5dbf2, 72, 235);
+      this.hemiLight.intensity = 0.85;
+      this.hemiLight.color.setHex(0xfff6dc);
+      this.hemiLight.groundColor.setHex(0x3b6e8c);
+      this.sunLight.intensity = 1.55;
+      this.sunLight.color.setHex(0xfff1cc);
+      this.warmRimLight.intensity = 0.55;
+      this.playerNightLight.intensity = 0;
+      this.renderer.toneMappingExposure = 1.08;
+    }
+  }
+
   private showMaltaDiorama(): void {
+    document.body.classList.remove('night-mode');
     this.maltaDiorama.root.visible = true;
-    this.vallettaArena.root.visible = false;
+    for (const arena of Object.values(this.arenas)) {
+      arena.root.visible = false;
+      arena.setNightMode(false);
+    }
     this.effects.root.visible = false;
     this.combat.actorGroup.visible = false;
     this.clientMirror.root.visible = false;
     this.effects.clearAll();
     this.combat.clearEntities();
     this.clientMirror.clear();
+
     this.scene.background = new THREE.Color(0xcce7f7);
     this.scene.fog = new THREE.Fog(0xd0e9f7, 95, 500);
+    this.hemiLight.intensity = 0.85;
+    this.hemiLight.color.setHex(0xfff6dc);
+    this.hemiLight.groundColor.setHex(0x3b6e8c);
+    this.sunLight.intensity = 1.55;
+    this.sunLight.color.setHex(0xfff1cc);
+    this.warmRimLight.intensity = 0.55;
+    this.playerNightLight.intensity = 0;
+    this.renderer.toneMappingExposure = 1.08;
   }
 
-  startNewRun(seed?: string): void {
+  private activateArena(mapId: MapId): void {
+    for (const [id, arena] of Object.entries(this.arenas) as [MapId, GameArena][]) {
+      arena.root.visible = id === mapId;
+    }
+    this.activeArena = this.arenas[mapId];
+    this.combat.setArena(this.activeArena);
+    this.waveDirector.setArena(this.activeArena);
+  }
+
+  startNewRun(seed?: string, mapIdOverride?: MapId, nightOverride?: boolean): void {
     if (this.net.role === 'client') return;
     this.sound.playZoomStart();
     const chosenSeed = (seed ?? this.seedInput).trim() || randomSeedCode();
     this.seedInput = chosenSeed;
+    const chosenMap = mapIdOverride ?? this.selectedMap;
+    const chosenNight = nightOverride ?? this.nightMode;
+    this.selectedMap = chosenMap;
+    this.nightMode = chosenNight;
 
     const isHost = this.net.role === 'host';
     if (isHost) {
-      this.net.updateHostSettings(this.selectedDifficulty, chosenSeed);
+      this.net.updateHostSettings(this.selectedDifficulty, chosenSeed, chosenMap, chosenNight);
       this.net.broadcast({
         type: 'start_game',
         seed: chosenSeed,
         difficulty: this.selectedDifficulty,
+        mapId: chosenMap,
+        nightMode: chosenNight,
         members: this.net.members,
       });
     }
 
-    this.run = new RunState(chosenSeed, this.selectedDifficulty, this.selectedClass, this.saveData);
+    this.activateArena(chosenMap);
+    this.run = new RunState(chosenSeed, this.selectedDifficulty, this.selectedClass, this.saveData, chosenMap, chosenNight);
     this.recordDiscoveredWeapon(this.run.weapons.keys().next().value!);
     this.recordDiscoveredRelic(this.run.relics[0]);
 
     this.effects.clearAll();
+    this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
     this.clientMirror.clear();
     this.combat.recordNetEvents = isHost;
     this.combat.initRun(this.run, this.net.members, this.net.localPeerId);
     this.waveDirector.resetForNewRun(this.run);
     this.lastBusTriggeredSent = false;
     this.pendingNetAnnouncements.length = 0;
+    this.waitingForTeammates = false;
 
     this.maltaDiorama.root.visible = true;
-    this.vallettaArena.root.visible = false;
+    for (const arena of Object.values(this.arenas)) arena.root.visible = false;
     this.effects.root.visible = false;
     this.combat.actorGroup.visible = false;
     this.clientMirror.root.visible = false;
@@ -410,18 +571,22 @@ export class GameEngine {
     this.setState('ZOOMING');
   }
 
-  private startClientRun(seed: string, difficulty: DifficultyId): void {
+  private startClientRun(seed: string, difficulty: DifficultyId, mapId: MapId, nightMode: boolean): void {
     this.sound.playZoomStart();
-    this.run = new RunState(seed, difficulty, this.selectedClass, this.saveData);
+    this.selectedMap = mapId;
+    this.nightMode = nightMode;
+    this.activateArena(mapId);
+    this.run = new RunState(seed, difficulty, this.selectedClass, this.saveData, mapId, nightMode);
     this.effects.clearAll();
+    this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
     this.combat.clearEntities();
     this.clientMirror.clear();
-    this.vallettaArena.setZone(0);
-    this.vallettaArena.resetBusState();
+    this.activeArena.setZone(0);
+    this.activeArena.resetBusState();
     this.waitingForTeammates = false;
 
     this.maltaDiorama.root.visible = true;
-    this.vallettaArena.root.visible = false;
+    for (const arena of Object.values(this.arenas)) arena.root.visible = false;
     this.effects.root.visible = false;
     this.combat.actorGroup.visible = false;
     this.clientMirror.root.visible = false;
@@ -433,6 +598,76 @@ export class GameEngine {
     this.cameraZoom = 1.0;
     this.targetCameraZoom = 1.0;
     this.setState('ZOOMING');
+  }
+
+  private applyShopItemToRun(item: ShopItem, targetPeerId?: string): boolean {
+    if (!this.run || item.sold || this.run.euros < item.cost) return false;
+    this.run.euros -= item.cost;
+    item.sold = true;
+    this.sound.playPickupEuro();
+
+    if (targetPeerId && targetPeerId !== this.net.localPeerId) {
+      const peer = this.combat.coopPeers.get(targetPeerId);
+      if (peer) {
+        switch (item.kind) {
+          case 'heal':
+            peer.hp = Math.min(peer.maxHp, peer.hp + Math.round(peer.maxHp * 0.5));
+            break;
+          case 'max_hp':
+            peer.maxHp += 20;
+            peer.hp = Math.min(peer.maxHp, peer.hp + 25);
+            break;
+          case 'speed':
+            peer.speed *= 1.1;
+            break;
+          case 'damage':
+            peer.damageMult += 0.15;
+            break;
+          case 'reroll':
+            this.run.rerollsLeft += 2;
+            break;
+          case 'relic':
+            peer.damageMult += 0.12;
+            peer.cooldownMult = Math.max(0.6, peer.cooldownMult * 0.92);
+            break;
+        }
+      }
+      return true;
+    }
+
+    const maxRelLv = this.run.getMaxRelicLevel();
+    switch (item.kind) {
+      case 'heal':
+        this.run.healPercent(0.5);
+        break;
+      case 'max_hp':
+        this.run.stats.maxHp += 20;
+        this.run.heal(25);
+        break;
+      case 'speed':
+        this.run.addTempSpeedBonus(0.1);
+        break;
+      case 'damage':
+        this.run.addTempDamageBonus(0.15);
+        break;
+      case 'reroll':
+        this.run.rerollsLeft += 2;
+        break;
+      case 'relic':
+        if (item.relicId) {
+          if (!this.run.hasRelic(item.relicId) && this.run.relics.length < this.run.maxAccessorySlots) {
+            this.run.relics.push(item.relicId);
+            this.run.relicLevels.set(item.relicId, 1);
+            this.run.recalculateStats(false);
+            this.recordDiscoveredRelic(item.relicId);
+          } else if (this.run.hasRelic(item.relicId) && this.run.getRelicLevel(item.relicId) < maxRelLv) {
+            this.run.relicLevels.set(item.relicId, this.run.getRelicLevel(item.relicId) + 1);
+            this.run.recalculateStats(false);
+          }
+        }
+        break;
+    }
+    return true;
   }
 
   private handleNetMessage(fromPeerId: string, msg: NetMessage): void {
@@ -446,13 +681,43 @@ export class GameEngine {
         }
         this.pendingLevelUpPeers.delete(fromPeerId);
         this.checkTeamLevelUpComplete();
+      } else if (msg.type === 'pause_sync') {
+        if (msg.paused && this.state === 'PLAYING') {
+          this.pausedByName = msg.pausedBy || 'Teammate';
+          this.sound.playMenuClick();
+          this.net.broadcast({ type: 'pause_sync', paused: true, pausedBy: this.pausedByName });
+          this.setState('PAUSED');
+        } else if (!msg.paused && this.state === 'PAUSED') {
+          this.pausedByName = '';
+          this.sound.playMenuClick();
+          this.net.broadcast({ type: 'pause_sync', paused: false, pausedBy: '' });
+          this.setState('PLAYING');
+        }
+      } else if (msg.type === 'shop_buy') {
+        const peerItems = this.peerShopItems.get(fromPeerId) ?? this.currentShopItems;
+        const item = peerItems[msg.itemIndex];
+        if (item && this.applyShopItemToRun(item, fromPeerId)) {
+          this.net.sendTo(fromPeerId, {
+            type: 'shop_buy_ack',
+            itemIndex: msg.itemIndex,
+            wallet: this.run?.euros ?? 0,
+          });
+          if (this.state === 'SHOP') {
+            this.callbacks.onShopOpened(this.currentShopItems);
+          }
+        }
+      } else if (msg.type === 'shop_done') {
+        this.peerShopItems.delete(fromPeerId);
+        if (this.pendingShopPeers.delete(fromPeerId)) {
+          this.checkTeamShopComplete();
+        }
       }
       return;
     }
 
     // Client handling messages from Host
     if (msg.type === 'start_game') {
-      this.startClientRun(msg.seed, msg.difficulty);
+      this.startClientRun(msg.seed, msg.difficulty, msg.mapId ?? 'valletta', Boolean(msg.nightMode));
     } else if (msg.type === 'world_snapshot') {
       if (!this.run) return;
       const s = msg.snapshot;
@@ -476,31 +741,74 @@ export class GameEngine {
         this.run.activeSkillCooldown = me.skillCd;
       }
 
-      if (this.vallettaArena.getZoneIndex() !== s.zoneIndex) {
-        this.vallettaArena.setZone(s.zoneIndex);
+      if (s.endlessMode && this.activeArena.mapId === 'valletta') {
+        this.activeArena.prepareForEndless();
+      } else if (this.activeArena.getZoneIndex() !== s.zoneIndex) {
+        this.activeArena.setZone(s.zoneIndex);
       }
-      if (s.busTriggered && !this.vallettaArena.isBusReadyForBoarding()) {
-        this.vallettaArena.triggerExtractionBus();
+      if (s.busTriggered && !this.activeArena.isBusReadyForBoarding()) {
+        this.activeArena.triggerExtractionBus();
       }
       if (s.busDeparting) {
-        this.vallettaArena.startBusDeparture();
+        this.activeArena.startBusDeparture();
       }
 
       this.clientMirror.applySnapshot(s, (t, sub) => this.callbacks.onAnnouncement(t, sub));
+    } else if (msg.type === 'pause_sync') {
+      if (msg.paused && this.state === 'PLAYING') {
+        this.pausedByName = msg.pausedBy || 'Host';
+        this.sound.playMenuClick();
+        this.setState('PAUSED');
+      } else if (!msg.paused && this.state === 'PAUSED') {
+        this.pausedByName = '';
+        this.sound.playMenuClick();
+        this.setState('PLAYING');
+      }
     } else if (msg.type === 'level_up_offer') {
       if (this.run) this.run.level = msg.level;
       this.waitingForTeammates = false;
-      this.levelUpTimeLeft = 15.0;
+      this.levelUpTimeLeft = 20.0;
       this.currentUpgradeChoices = msg.choices;
+      if (this.saveData.autoPickUpgrades) {
+        const bestIdx = this.pickBestAutoUpgradeIndex(msg.choices);
+        const picked = msg.choices[bestIdx];
+        if (picked) {
+          this.callbacks.onAnnouncement(`Auto-Picked: ${picked.title}`, `Level ${msg.level}`);
+        }
+        this.state = 'LEVEL_UP';
+        this.selectUpgradeChoice(bestIdx);
+        return;
+      }
       this.setState('LEVEL_UP');
       this.callbacks.onLevelUpChoices(msg.choices);
+    } else if (msg.type === 'shop_offer') {
+      this.waitingForTeammates = false;
+      this.currentShopReason = msg.reason;
+      this.currentShopItems = msg.items.map((it) => ({ ...it }));
+      if (this.run) {
+        this.run.zoneIndex = msg.zoneIndex;
+        this.run.euros = msg.wallet;
+      }
+      this.setState('SHOP');
+      this.callbacks.onShopOpened(this.currentShopItems);
+    } else if (msg.type === 'shop_buy_ack') {
+      if (this.run) this.run.euros = msg.wallet;
+      const it = this.currentShopItems[msg.itemIndex];
+      if (it) it.sold = true;
+      this.sound.playPickupEuro();
+      if (this.state === 'SHOP') {
+        this.callbacks.onShopOpened(this.currentShopItems);
+      }
     } else if (msg.type === 'resume_play') {
       this.waitingForTeammates = false;
+      this.pausedByName = '';
       if (this.state !== 'ZOOMING') {
         this.setState('PLAYING');
       }
     } else if (msg.type === 'route_selected') {
-      this.vallettaArena.setZone(msg.zoneIndex);
+      this.waitingForTeammates = false;
+      this.activeArena.setZone(msg.zoneIndex);
+      if (this.run) this.run.zoneIndex = msg.zoneIndex;
       this.setState('PLAYING');
     } else if (msg.type === 'run_ended') {
       this.finishClientRun(msg.victory, msg.score, msg.kills, msg.stipendju);
@@ -529,25 +837,56 @@ export class GameEngine {
     return this.saveData.autoAim;
   }
 
-  toggleGameSpeed(): 1 | 2 {
-    this.saveData.gameSpeed = this.saveData.gameSpeed === 2 ? 1 : 2;
+  setGameSpeed(speed: 1 | 2 | 3 | 4 | 5): 1 | 2 | 3 | 4 | 5 {
+    if (this.net.role !== 'solo') {
+      return 1;
+    }
+    this.saveData.gameSpeed = speed;
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
     return this.saveData.gameSpeed;
   }
 
+  toggleGameSpeed(): 1 | 2 | 3 | 4 | 5 {
+    if (this.net.role !== 'solo') return 1;
+    const order: (1 | 2 | 3 | 4 | 5)[] = [1, 2, 3, 4, 5];
+    const next = order[(order.indexOf(this.saveData.gameSpeed) + 1) % order.length];
+    return this.setGameSpeed(next);
+  }
+
+  toggleAutoPickUpgrades(): boolean {
+    this.saveData.autoPickUpgrades = !this.saveData.autoPickUpgrades;
+    saveProgress(this.saveData);
+    this.callbacks.onSaveChanged();
+    return this.saveData.autoPickUpgrades;
+  }
+
   toggleRunInBackground(): boolean {
+    if (this.net.role !== 'solo') return true;
     this.saveData.runInBackground = !this.saveData.runInBackground;
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
     return this.saveData.runInBackground;
   }
 
+  unlockClass(id: ClassId): boolean {
+    if (this.saveData.unlockedClasses.includes(id)) return true;
+    const cfg = STUDENT_CLASSES[id];
+    if (this.saveData.stipendju < cfg.unlockCost) return false;
+    this.saveData.stipendju -= cfg.unlockCost;
+    this.saveData.unlockedClasses.push(id);
+    this.setSelectedClass(id);
+    saveProgress(this.saveData);
+    this.sound.playPickupEuro();
+    this.callbacks.onSaveChanged();
+    return true;
+  }
+
   buyMetaUpgrade(id: MetaUpgradeId): boolean {
     const cfg = META_UPGRADES[id];
     const rank = this.saveData.metaUpgrades[id];
     if (rank >= cfg.maxRank) return false;
-    const cost = cfg.baseCost + rank * cfg.costStep;
+    const cost = getMetaUpgradeCost(id, this.saveData);
     if (this.saveData.stipendju < cost) return false;
 
     this.saveData.stipendju -= cost;
@@ -558,13 +897,33 @@ export class GameEngine {
     return true;
   }
 
+  activateKonamiUnlock(): void {
+    this.saveData = unlockEverythingSave(this.saveData);
+    this.sound.playLevelUp();
+    this.callbacks.onAnnouncement('KONAMI CODE ACTIVATED!', 'All MCAST classes, Codex entries & items unlocked!');
+    this.callbacks.onSaveChanged();
+  }
+
+  resetSaveFromScratch(): void {
+    this.saveData = resetAllSaveData();
+    this.selectedClass = 'sports';
+    this.selectedMap = 'valletta';
+    this.nightMode = false;
+    this.effects.setEffectOpacity(this.saveData.effectOpacity);
+    this.sound.setMuted(this.saveData.muted);
+    this.sound.playMenuClick();
+    this.callbacks.onSaveChanged();
+  }
+
   private openLevelUpModal(): void {
     if (!this.run) return;
     if (this.run.pendingLevelUps > 0) {
       this.run.pendingLevelUps -= 1;
     }
 
-    if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
+    const isCoopHost = this.net.role === 'host' && this.combat.coopPeers.size > 0;
+
+    if (isCoopHost) {
       this.hostLevelUpPicked = false;
       this.waitingForTeammates = false;
       this.pendingLevelUpPeers.clear();
@@ -579,16 +938,77 @@ export class GameEngine {
       }
     }
 
+    if (this.saveData.autoPickUpgrades) {
+      if (isCoopHost) {
+        const choices = this.run.buildLevelUpChoices(3);
+        this.currentUpgradeChoices = choices;
+        const bestIdx = this.pickBestAutoUpgradeIndex(choices);
+        const chosen = choices[bestIdx] ?? choices[0];
+        if (chosen) {
+          this.applyHostChoice(chosen);
+          this.callbacks.onAnnouncement(`Auto-Picked: ${chosen.title}`, `Waiting for teammates (Lv.${this.run.level})`);
+        }
+        this.hostLevelUpPicked = true;
+        this.waitingForTeammates = this.pendingLevelUpPeers.size > 0;
+        if (this.waitingForTeammates) {
+          this.teamLevelUpDeadline = 21.0;
+          this.setState('LEVEL_UP');
+          this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
+        } else {
+          this.checkTeamLevelUpComplete();
+        }
+        return;
+      }
+
+      let lastTitle = '';
+      let remaining = 1 + this.run.pendingLevelUps;
+      this.run.pendingLevelUps = 0;
+      while (remaining-- > 0) {
+        const choices = this.run.buildLevelUpChoices(3);
+        const bestIdx = this.pickBestAutoUpgradeIndex(choices);
+        const chosen = choices[bestIdx] ?? choices[0];
+        if (chosen) {
+          this.applyHostChoice(chosen);
+          lastTitle = chosen.title;
+        }
+      }
+      if (lastTitle) {
+        this.callbacks.onAnnouncement(`Auto-Picked: ${lastTitle}`, `Level ${this.run.level} reached!`);
+      }
+      return;
+    }
+
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
-    this.levelUpTimeLeft = 15.0;
-    this.teamLevelUpDeadline = 16.0;
+    this.levelUpTimeLeft = 20.0;
+    this.teamLevelUpDeadline = 21.0;
     this.setState('LEVEL_UP');
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
   }
 
-  private pickBestAutoUpgradeIndex(): number {
-    const evoIdx = this.currentUpgradeChoices.findIndex((c) => c.kind === 'evolution');
-    return evoIdx >= 0 ? evoIdx : 0;
+  private applyHostChoice(opt: UpgradeOption): void {
+    if (!this.run) return;
+    this.run.applyUpgradeOption(opt);
+    if (opt.weaponId) this.recordDiscoveredWeapon(opt.weaponId);
+    if (opt.relicId) this.recordDiscoveredRelic(opt.relicId);
+    if (opt.evolutionId && !this.saveData.discoveredEvolutions.includes(opt.evolutionId)) {
+      this.saveData.discoveredEvolutions.push(opt.evolutionId);
+      saveProgress(this.saveData);
+    }
+  }
+
+  private pickBestAutoUpgradeIndex(choices: UpgradeOption[] = this.currentUpgradeChoices): number {
+    const evoIdx = choices.findIndex((c) => c.kind === 'evolution');
+    if (evoIdx >= 0) return evoIdx;
+    const legIdx = choices.findIndex((c) => c.rarity === 'legendary');
+    if (legIdx >= 0) return legIdx;
+    if (this.run) {
+      const ownWpnIdx = choices.findIndex((c) => c.kind === 'weapon' && c.weaponId && this.run!.weapons.has(c.weaponId));
+      if (ownWpnIdx >= 0) return ownWpnIdx;
+      const ownRelIdx = choices.findIndex((c) => c.kind === 'relic' && c.relicId && this.run!.hasRelic(c.relicId));
+      if (ownRelIdx >= 0) return ownRelIdx;
+    }
+    const nonStatIdx = choices.findIndex((c) => c.kind !== 'stat');
+    return nonStatIdx >= 0 ? nonStatIdx : 0;
   }
 
   selectUpgradeChoice(index: number): void {
@@ -604,13 +1024,7 @@ export class GameEngine {
       return;
     }
 
-    this.run.applyUpgradeOption(opt);
-    if (opt.weaponId) this.recordDiscoveredWeapon(opt.weaponId);
-    if (opt.relicId) this.recordDiscoveredRelic(opt.relicId);
-    if (opt.evolutionId && !this.saveData.discoveredEvolutions.includes(opt.evolutionId)) {
-      this.saveData.discoveredEvolutions.push(opt.evolutionId);
-      saveProgress(this.saveData);
-    }
+    this.applyHostChoice(opt);
 
     if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
       this.hostLevelUpPicked = true;
@@ -644,8 +1058,11 @@ export class GameEngine {
     if (!this.run || this.state !== 'LEVEL_UP' || this.run.rerollsLeft <= 0 || this.net.role === 'client') return;
     this.sound.playMenuClick();
     this.run.rerollsLeft -= 1;
+    this.levelUpTimeLeft = 20.0;
+    this.teamLevelUpDeadline = Math.max(this.teamLevelUpDeadline, 21.0);
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
+    this.callbacks.onLevelUpTimerTick(this.levelUpTimeLeft);
   }
 
   banishUpgradeChoice(index: number): void {
@@ -674,14 +1091,46 @@ export class GameEngine {
     if (!opt) return;
     this.sound.playMenuClick();
     opt.applyEffect(this.run);
+    this.openKioskShop('zone');
+  }
 
+  private openPostCapShopModal(): void {
+    if (!this.run) return;
+    this.openKioskShop('level_cap');
+  }
+
+  private openKioskShop(reason: 'zone' | 'level_cap'): void {
+    if (!this.run) return;
     const rngPickRelic = () => {
       const avail = (Object.keys(RELICS) as (keyof typeof RELICS)[]).filter(
-        (id) => !this.run!.hasRelic(id)
+        (id) => !this.run!.hasRelic(id) && isRelicUnlocked(id, this.saveData)
       );
       return avail.length > 0 ? this.run!.rng.pick(avail) : null;
     };
-    this.currentShopItems = buildKioskShopItems(this.run.relics, rngPickRelic);
+    const costMult = this.run.mapId === 'rabat' ? 0.55 : 1.0;
+    this.currentShopReason = reason;
+    this.currentShopItems = buildKioskShopItems(this.run.relics, rngPickRelic, costMult);
+
+    if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
+      this.hostShopDone = false;
+      this.waitingForTeammates = false;
+      this.pendingShopPeers.clear();
+      this.peerShopItems.clear();
+      for (const peerId of this.combat.coopPeers.keys()) {
+        const peerCopy = this.currentShopItems.map((it) => ({ ...it }));
+        this.peerShopItems.set(peerId, peerCopy);
+        this.pendingShopPeers.add(peerId);
+        this.net.sendTo(peerId, {
+          type: 'shop_offer',
+          items: peerCopy,
+          reason,
+          zoneIndex: this.run.zoneIndex,
+          wallet: this.run.euros,
+        });
+      }
+      this.teamShopDeadline = 28.0;
+    }
+
     this.setState('SHOP');
     this.callbacks.onShopOpened(this.currentShopItems);
   }
@@ -691,70 +1140,101 @@ export class GameEngine {
     const item = this.currentShopItems[index];
     if (!item || item.sold || this.run.euros < item.cost) return false;
 
-    this.run.euros -= item.cost;
-    item.sold = true;
-    this.sound.playPickupEuro();
-
-    switch (item.kind) {
-      case 'heal':
-        this.run.healPercent(0.5);
-        break;
-      case 'max_hp':
-        this.run.stats.maxHp += 20;
-        this.run.heal(25);
-        break;
-      case 'speed':
-        this.run.addTempSpeedBonus(0.1);
-        break;
-      case 'damage':
-        this.run.addTempDamageBonus(0.15);
-        break;
-      case 'reroll':
-        this.run.rerollsLeft += 2;
-        break;
-      case 'relic':
-        if (item.relicId && !this.run.hasRelic(item.relicId)) {
-          this.run.relics.push(item.relicId);
-          this.run.recalculateStats(false);
-          this.recordDiscoveredRelic(item.relicId);
-        }
-        break;
+    if (this.net.role === 'client') {
+      this.net.sendToHost({ type: 'shop_buy', itemIndex: index });
+      return true;
     }
-    this.callbacks.onShopOpened(this.currentShopItems);
-    return true;
+
+    if (this.applyShopItemToRun(item)) {
+      this.callbacks.onShopOpened(this.currentShopItems);
+      return true;
+    }
+    return false;
   }
 
   leaveShopToNextZone(): void {
     if (!this.run || this.state !== 'SHOP') return;
     this.sound.playMenuClick();
-    this.waveDirector.advanceToNextZone(this.run);
-    if (this.net.role === 'host') {
+
+    if (this.net.role === 'client') {
+      this.waitingForTeammates = true;
+      this.net.sendToHost({ type: 'shop_done' });
+      this.callbacks.onShopOpened(this.currentShopItems);
+      return;
+    }
+
+    if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
+      this.hostShopDone = true;
+      this.waitingForTeammates = this.pendingShopPeers.size > 0;
+      if (this.waitingForTeammates) {
+        this.callbacks.onShopOpened(this.currentShopItems);
+        return;
+      }
+      this.checkTeamShopComplete();
+      return;
+    }
+
+    if (this.currentShopReason === 'zone') {
+      this.waveDirector.advanceToNextZone(this.run);
+    }
+    this.setState('PLAYING');
+  }
+
+  private checkTeamShopComplete(): void {
+    if (!this.run || this.net.role !== 'host' || !this.hostShopDone || this.pendingShopPeers.size > 0) return;
+    this.peerShopItems.clear();
+    this.waitingForTeammates = false;
+    if (this.currentShopReason === 'zone') {
+      this.waveDirector.advanceToNextZone(this.run);
       this.net.broadcast({ type: 'route_selected', zoneIndex: this.run.zoneIndex });
+    } else {
+      this.net.broadcast({ type: 'resume_play' });
     }
     this.setState('PLAYING');
   }
 
   togglePause(): void {
-    if (this.net.role === 'client') return;
-    if (this.state === 'PLAYING') {
-      this.sound.playMenuClick();
-      this.setState('PAUSED');
-    } else if (this.state === 'PAUSED') {
-      this.sound.playMenuClick();
-      this.setState('PLAYING');
+    if (this.state !== 'PLAYING' && this.state !== 'PAUSED') return;
+    const nextPaused = this.state === 'PLAYING';
+    this.sound.playMenuClick();
+
+    if (this.net.role === 'client') {
+      this.pausedByName = nextPaused ? this.playerName : '';
+      this.net.sendToHost({
+        type: 'pause_sync',
+        paused: nextPaused,
+        pausedBy: this.playerName,
+      });
+      this.setState(nextPaused ? 'PAUSED' : 'PLAYING');
+      return;
     }
+
+    this.pausedByName = nextPaused ? this.playerName : '';
+    if (this.net.role === 'host') {
+      this.net.broadcast({
+        type: 'pause_sync',
+        paused: nextPaused,
+        pausedBy: this.playerName,
+      });
+    }
+    this.setState(nextPaused ? 'PAUSED' : 'PLAYING');
   }
 
   continueEndlessFromVictory(): void {
     if (!this.run || this.state !== 'VICTORY' || this.net.role === 'client') return;
     this.sound.playMenuClick();
     this.waveDirector.startEndlessMode(this.run);
+    if (this.net.role === 'host') {
+      this.net.broadcast({ type: 'resume_play' });
+    }
     this.setState('PLAYING');
   }
 
   abandonRunToMenu(): void {
     this.sound.playMenuClick();
     this.run = null;
+    this.waitingForTeammates = false;
+    this.pausedByName = '';
     this.showMaltaDiorama();
     this.setState('MENU');
   }
@@ -804,6 +1284,8 @@ export class GameEngine {
     this.saveData.runHistory.unshift({
       dateIso: new Date().toISOString(),
       seed: this.run.seed,
+      mapId: this.run.mapId,
+      nightMode: this.run.nightMode,
       difficulty: this.run.difficultyId,
       classId: this.run.classId,
       victory,
@@ -843,22 +1325,28 @@ export class GameEngine {
   private update(dt: number): void {
     this.sound.update(dt);
 
-    if (this.state === 'TITLE' || this.state === 'MENU') {
-      const rotSpd = this.state === 'TITLE' ? 0.095 : 0.045;
+    if (this.state === 'TITLE' || this.state === 'MENU' || this.state === 'MAP_SELECT') {
+      const rotSpd = this.state === 'TITLE' ? 0.085 : this.state === 'MAP_SELECT' ? 0.015 : 0.04;
       this.maltaDiorama.update(dt, rotSpd);
       this.titleSwayTime += dt;
 
       const aspect = window.innerWidth / Math.max(1, window.innerHeight);
       const portrait = aspect < 0.85;
-      const swayX = Math.sin(this.titleSwayTime * 0.22) * 1.1;
-      const swayY = Math.sin(this.titleSwayTime * 0.3) * 0.3;
+      const swayX = Math.sin(this.titleSwayTime * 0.22) * (this.state === 'MAP_SELECT' ? 0.2 : 1.0);
+      const swayY = Math.sin(this.titleSwayTime * 0.3) * 0.28;
 
       const targetCamPos =
         this.state === 'TITLE'
-          ? new THREE.Vector3(-1.6 + swayX, (portrait ? 11.4 : 9.6) + swayY, portrait ? 28.0 : 22.8)
-          : new THREE.Vector3(2.5, 7.6, 13.8);
+          ? new THREE.Vector3(-1.8 + swayX, (portrait ? 14.5 : 9.8) + swayY, portrait ? 37.5 : 23.2)
+          : this.state === 'MAP_SELECT'
+            ? new THREE.Vector3(-1.8 + swayX, portrait ? 16.5 : 12.2, portrait ? 31.0 : 18.8)
+            : new THREE.Vector3(2.2, 8.2, 15.2);
       const targetLook =
-        this.state === 'TITLE' ? new THREE.Vector3(-1.4, 1.35, -1.5) : new THREE.Vector3(1.8, 0.95, -1.3);
+        this.state === 'MAP_SELECT'
+          ? new THREE.Vector3(-1.6, 0.4, -1.2)
+          : this.state === 'TITLE'
+            ? new THREE.Vector3(-2.4, 0.85, -1.5)
+            : new THREE.Vector3(1.6, 0.9, -1.3);
 
       this.camera.position.lerp(targetCamPos, Math.min(1, dt * 3.0));
       this.cameraLookCurrent.lerp(targetLook, Math.min(1, dt * 3.0));
@@ -888,6 +1376,17 @@ export class GameEngine {
       return;
     }
 
+    if (this.state === 'SHOP') {
+      if (this.net.role === 'host' && this.hostShopDone && this.pendingShopPeers.size > 0) {
+        this.teamShopDeadline -= dt;
+        if (this.teamShopDeadline <= 0) {
+          this.pendingShopPeers.clear();
+          this.checkTeamShopComplete();
+        }
+      }
+      return;
+    }
+
     if (this.state === 'ZOOMING') {
       this.updateZoomCinematic(dt);
       return;
@@ -899,13 +1398,14 @@ export class GameEngine {
         return;
       }
 
-      const simTotal = dt * (this.saveData.gameSpeed === 2 ? 2 : 1);
-      const substeps = simTotal > 0.035 ? 2 : 1;
+      const effectiveSpeed = this.net.role === 'solo' ? this.saveData.gameSpeed : 1;
+      const simTotal = dt * effectiveSpeed;
+      const substeps = Math.max(1, Math.min(8, Math.ceil(simTotal / 0.02)));
       const stepDt = simTotal / substeps;
 
       for (let s = 0; s < substeps; s++) {
         this.run.elapsedSec += stepDt;
-        this.vallettaArena.update(stepDt);
+        this.activeArena.update(stepDt);
 
         let mx = this.virtualMoveX;
         let mz = this.virtualMoveZ;
@@ -917,8 +1417,8 @@ export class GameEngine {
         this.raycaster.setFromCamera(this.mouseNdc, this.camera);
         this.raycaster.ray.intersectPlane(this.groundPlane, this.aimWorldPoint);
 
-        const bounds = this.vallettaArena.getZoneBounds(this.run.zoneIndex);
-        const obstacles = this.vallettaArena.getObstacles(this.run.zoneIndex);
+        const bounds = this.activeArena.getZoneBounds(this.run.zoneIndex);
+        const obstacles = this.activeArena.getObstacles(this.run.zoneIndex);
 
         this.combat.update(
           stepDt,
@@ -942,6 +1442,10 @@ export class GameEngine {
         if (this.state !== 'PLAYING') break;
       }
 
+      if (this.run.nightMode) {
+        this.playerNightLight.position.set(this.combat.playerX, 5.2, this.combat.playerZ);
+      }
+
       if (this.combat.coopPeers.size > 0) {
         const labels = this.combat.getSnapshotPlayers(this.run, this.net.localPeerId).map((sp) => ({
           id: sp.id,
@@ -954,7 +1458,6 @@ export class GameEngine {
         this.effects.syncPlayerLabels(labels, this.camera, window.innerWidth, window.innerHeight);
       }
 
-      // Host broadcasts 30Hz authoritative snapshots to Co-op peers over unreliable fast channel
       if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
         this.snapshotAccum += dt;
         if (this.snapshotAccum >= 0.033) {
@@ -974,9 +1477,10 @@ export class GameEngine {
     }
 
     if (this.state === 'VICTORY') {
-      this.vallettaArena.update(dt);
-      const targetPos = new THREE.Vector3(0, 16, 88);
-      const targetLook = new THREE.Vector3(0, 1.5, 74);
+      this.activeArena.update(dt);
+      const ex = this.activeArena.extractionPos;
+      const targetPos = new THREE.Vector3(ex.x, 16, ex.z + 14);
+      const targetLook = new THREE.Vector3(ex.x, 1.5, ex.z);
       this.camera.position.lerp(targetPos, Math.min(1, dt * 2.2));
       this.cameraLookCurrent.lerp(targetLook, Math.min(1, dt * 2.2));
       this.camera.lookAt(this.cameraLookCurrent);
@@ -984,7 +1488,7 @@ export class GameEngine {
   }
 
   private updateClientPlaying(dt: number): void {
-    this.vallettaArena.update(dt);
+    this.activeArena.update(dt);
     this.clientMirror.update(dt);
     this.effects.updateVisuals(dt, this.camera, window.innerWidth, window.innerHeight);
 
@@ -1035,8 +1539,11 @@ export class GameEngine {
     }
 
     const myPos = this.clientMirror.getPlayerPosition(this.net.localPeerId);
-    const fx = myPos?.x ?? 0;
-    const fz = myPos?.z ?? -8.5;
+    const fx = myPos?.x ?? this.activeArena.playerSpawnPos.x;
+    const fz = myPos?.z ?? this.activeArena.playerSpawnPos.z;
+    if (this.run?.nightMode) {
+      this.playerNightLight.position.set(fx, 5.2, fz);
+    }
     this.updateTopDownCamera(dt, fx, fz);
 
     this.hudAccum += dt;
@@ -1052,7 +1559,7 @@ export class GameEngine {
     this.combat.netEvents.length = 0;
     this.pendingNetAnnouncements.length = 0;
 
-    const busReady = this.vallettaArena.isBusReadyForBoarding();
+    const busReady = this.activeArena.isBusReadyForBoarding();
     const busTriggered = busReady || this.lastBusTriggeredSent;
     if (busReady) this.lastBusTriggeredSent = true;
 
@@ -1102,6 +1609,12 @@ export class GameEngine {
           kind: pk.kind,
           x: pk.x,
           z: pk.z,
+          tier:
+            pk.kind === 'xp'
+              ? this.effects.getXpTier(pk.value)
+              : pk.kind === 'euro'
+                ? this.effects.getEuroTier(pk.value)
+                : undefined,
         })),
         hazards: this.effects.hazardZones.map((h) => ({
           id: h.id,
@@ -1116,9 +1629,10 @@ export class GameEngine {
   }
 
   private updateTopDownCamera(dt: number, targetX: number, targetZ: number): void {
-    this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
-    const shakeX = (Math.random() - 0.5) * this.cameraShake;
-    const shakeZ = (Math.random() - 0.5) * this.cameraShake;
+    this.cameraShake = Math.max(0, this.cameraShake - dt * 2.1);
+    const shakeX = (Math.random() - 0.5) * this.cameraShake * 1.15;
+    const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.72;
+    const shakeZ = (Math.random() - 0.5) * this.cameraShake * 1.15;
 
     const lookOffsetX = Math.max(-2.2, Math.min(2.2, (this.aimWorldPoint.x - targetX) * 0.12));
     const lookOffsetZ = Math.max(-2.2, Math.min(2.2, (this.aimWorldPoint.z - targetZ) * 0.12));
@@ -1129,7 +1643,7 @@ export class GameEngine {
     const effZoom = this.cameraZoom * portraitBoost;
     const desiredPos = new THREE.Vector3(
       targetX + lookOffsetX + shakeX,
-      21.5 * effZoom,
+      21.5 * effZoom + shakeY,
       targetZ + 12.8 * effZoom + lookOffsetZ + shakeZ
     );
     const desiredLook = new THREE.Vector3(
@@ -1149,24 +1663,25 @@ export class GameEngine {
     this.zoomTimer += dt;
 
     if (this.zoomTimer < swapAt) {
-      this.maltaDiorama.update(dt, 0.03);
+      this.maltaDiorama.update(dt, 0.02);
       const t = this.zoomTimer / swapAt;
       const ease = t * t * (3 - 2 * t);
 
-      const tritonPos = this.maltaDiorama.getTritonWorldPosition();
-      const diveCam = new THREE.Vector3(tritonPos.x + 0.5, tritonPos.y + 1.4, tritonPos.z + 2.2);
+      const targetPos = this.maltaDiorama.getLocationWorldPosition(this.selectedMap);
+      const diveCam = new THREE.Vector3(targetPos.x + 0.5, targetPos.y + 1.4, targetPos.z + 2.2);
 
       this.camera.position.lerpVectors(this.zoomStartPos, diveCam, ease);
-      this.cameraLookCurrent.lerpVectors(this.zoomStartLook, tritonPos, ease);
+      this.cameraLookCurrent.lerpVectors(this.zoomStartLook, targetPos, ease);
       this.camera.lookAt(this.cameraLookCurrent);
 
       const mist = Math.max(0, (t - 0.72) / 0.28);
       this.fadeEl.style.opacity = mist.toFixed(2);
     } else {
+      const sp = this.activeArena.playerSpawnPos;
       if (!this.zoomSwapped) {
         this.zoomSwapped = true;
         this.maltaDiorama.root.visible = false;
-        this.vallettaArena.root.visible = true;
+        this.activeArena.root.visible = true;
         this.effects.root.visible = true;
         if (this.net.role === 'client') {
           this.combat.actorGroup.visible = false;
@@ -1175,23 +1690,22 @@ export class GameEngine {
           this.combat.actorGroup.visible = true;
           this.clientMirror.root.visible = false;
         }
-        this.scene.background = new THREE.Color(0x6cb8eb);
-        this.scene.fog = new THREE.Fog(0xb5dbf2, 72, 235);
+        this.applyArenaAtmosphere(Boolean(this.run?.nightMode));
 
-        this.camera.position.set(0, 38, -28);
-        this.cameraLookCurrent.set(0, 1, -15);
+        this.camera.position.set(sp.x, 38, sp.z - 22);
+        this.cameraLookCurrent.set(sp.x, 1, sp.z - 8);
         this.camera.lookAt(this.cameraLookCurrent);
       }
 
-      this.vallettaArena.update(dt);
+      this.activeArena.update(dt);
       const t2 = Math.min(1, (this.zoomTimer - swapAt) / (duration - swapAt));
       const easeOut = 1 - Math.pow(1 - t2, 3);
 
       this.fadeEl.style.opacity = Math.max(0, 1 - t2 * 2.4).toFixed(2);
 
       if (this.net.role !== 'client') {
-        this.combat.playerX = this.combat.coopPeers.size > 0 ? -1.8 : 0;
-        this.combat.playerZ = -8.0 + 3.0 * easeOut;
+        this.combat.playerX = sp.x + (this.combat.coopPeers.size > 0 ? -1.8 : 0);
+        this.combat.playerZ = sp.z - 3.0 + 3.0 * easeOut;
         this.combat.playerVisual.root.position.set(this.combat.playerX, 0, this.combat.playerZ);
         this.combat.playerVisual.bodyGroup.rotation.y = 0;
         const walkSin = Math.sin(t2 * Math.PI * 6) * 0.4;
@@ -1199,10 +1713,10 @@ export class GameEngine {
         this.combat.playerVisual.rightLeg.rotation.x = -walkSin;
       }
 
-      const highCam = new THREE.Vector3(0, 38, -28);
-      const playCam = new THREE.Vector3(0, 21.5, -5.0 + 12.8);
-      const highLook = new THREE.Vector3(0, 1, -15);
-      const playLook = new THREE.Vector3(0, 0.5, -5.0);
+      const highCam = new THREE.Vector3(sp.x, 38, sp.z - 22);
+      const playCam = new THREE.Vector3(sp.x, 21.5, sp.z + 12.8);
+      const highLook = new THREE.Vector3(sp.x, 1, sp.z - 8);
+      const playLook = new THREE.Vector3(sp.x, 0.5, sp.z);
 
       this.camera.position.lerpVectors(highCam, playCam, easeOut);
       this.cameraLookCurrent.lerpVectors(highLook, playLook, easeOut);
@@ -1218,7 +1732,7 @@ export class GameEngine {
             this.combat.playerX,
             2.35,
             this.combat.playerZ,
-            'Lejn Bay A4... ma rridx nitlef it-82!',
+            MAP_CONFIGS[this.run.mapId].spawnHighlight,
             true,
             2.6
           );
@@ -1226,6 +1740,21 @@ export class GameEngine {
         this.setState('PLAYING');
       }
     }
+  }
+
+  private updateMapBeaconHover(clientX: number, clientY: number): MapId | null {
+    if (this.state !== 'MAP_SELECT') return null;
+    this.mouseNdc.x = (clientX / window.innerWidth) * 2 - 1;
+    this.mouseNdc.y = -(clientY / window.innerHeight) * 2 + 1;
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.maltaDiorama.getBeaconHitMeshes(), false);
+    const hitId = hits.length > 0 ? ((hits[0].object.userData.mapId as MapId) ?? null) : null;
+    if (hitId !== this.hoveredMap) {
+      this.hoveredMap = hitId;
+      this.maltaDiorama.setBeaconSelection(this.selectedMap, this.hoveredMap);
+      this.callbacks.onMapSelectHoverChanged?.(hitId);
+    }
+    return hitId;
   }
 
   private bindInput(): void {
@@ -1251,8 +1780,139 @@ export class GameEngine {
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);
 
-      if (e.code === 'Escape') {
-        if (this.state === 'PLAYING' || this.state === 'PAUSED') {
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        if (e.code === 'Escape') {
+          (document.activeElement as HTMLElement).blur();
+        }
+        return;
+      }
+
+      // Global Konami Code detection!
+      if (e.code === KONAMI_SEQUENCE[this.konamiIndex]) {
+        this.konamiIndex += 1;
+        if (this.konamiIndex >= KONAMI_SEQUENCE.length) {
+          this.konamiIndex = 0;
+          this.activateKonamiUnlock();
+        }
+      } else {
+        this.konamiIndex = e.code === KONAMI_SEQUENCE[0] ? 1 : 0;
+      }
+
+      if (e.code === 'KeyM') {
+        this.toggleMute();
+        return;
+      }
+
+      if (this.state === 'TITLE') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this.openPlayMenu();
+        }
+        return;
+      }
+
+      if (this.state === 'MENU') {
+        if (e.code === 'Escape') {
+          this.returnToTitle();
+        } else if (e.code === 'Enter' && this.net.role !== 'client') {
+          e.preventDefault();
+          this.openMapSelect();
+        }
+        return;
+      }
+
+      if (this.state === 'MAP_SELECT') {
+        if (e.code === 'Escape') {
+          this.openPlayMenu();
+        } else if (e.code === 'Enter') {
+          e.preventDefault();
+          this.startNewRun();
+        }
+        return;
+      }
+
+      if (this.state === 'LEVEL_UP') {
+        const num = e.code.startsWith('Digit')
+          ? Number(e.code.slice(5))
+          : e.code.startsWith('Numpad')
+            ? Number(e.code.slice(6))
+            : NaN;
+        if (num >= 1 && num <= 3) {
+          e.preventDefault();
+          if (e.shiftKey) {
+            this.banishUpgradeChoice(num - 1);
+          } else {
+            this.selectUpgradeChoice(num - 1);
+          }
+        } else if (e.code === 'KeyR') {
+          e.preventDefault();
+          this.rerollUpgradeChoices();
+        }
+        return;
+      }
+
+      if (this.state === 'ROUTE_CHOICE') {
+        const num = e.code.startsWith('Digit')
+          ? Number(e.code.slice(5))
+          : e.code.startsWith('Numpad')
+            ? Number(e.code.slice(6))
+            : NaN;
+        if (num >= 1 && num <= 3) {
+          e.preventDefault();
+          this.selectRouteChoice(num - 1);
+        }
+        return;
+      }
+
+      if (this.state === 'SHOP') {
+        const num = e.code.startsWith('Digit')
+          ? Number(e.code.slice(5))
+          : e.code.startsWith('Numpad')
+            ? Number(e.code.slice(6))
+            : NaN;
+        if (num >= 1 && num <= 6) {
+          e.preventDefault();
+          this.buyShopItem(num - 1);
+        } else if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this.leaveShopToNextZone();
+        }
+        return;
+      }
+
+      if (this.state === 'PAUSED') {
+        if (e.code === 'Escape' || e.code === 'KeyP' || e.code === 'Space') {
+          e.preventDefault();
+          this.togglePause();
+        } else if (e.code === 'KeyS') {
+          this.toggleGameSpeed();
+        } else if (e.code === 'KeyA') {
+          this.toggleAutoPickUpgrades();
+        } else if (e.code === 'KeyU') {
+          this.toggleRunInBackground();
+        } else if (e.code === 'KeyF') {
+          this.toggleAutoFire();
+        } else if (e.code === 'KeyQ') {
+          this.toggleAutoAim();
+        }
+        return;
+      }
+
+      if (this.state === 'VICTORY' || this.state === 'GAME_OVER') {
+        if ((e.code === 'Enter' || e.code === 'KeyR') && this.net.role !== 'client') {
+          e.preventDefault();
+          this.startNewRun(randomSeedCode());
+        } else if (e.code === 'KeyE' && this.state === 'VICTORY' && this.net.role !== 'client') {
+          this.continueEndlessFromVictory();
+        } else if (e.code === 'Escape') {
+          this.abandonRunToMenu();
+        }
+        return;
+      }
+
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (this.state === 'PLAYING') {
           this.togglePause();
         }
         return;
@@ -1280,6 +1940,12 @@ export class GameEngine {
           }
         } else if (e.code === 'KeyQ') {
           this.toggleAutoAim();
+        } else if (e.code === 'KeyF') {
+          this.toggleAutoFire();
+        } else if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+          this.targetCameraZoom = Math.max(0.62, this.targetCameraZoom - 0.14);
+        } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+          this.targetCameraZoom = Math.min(1.85, this.targetCameraZoom + 0.14);
         }
       }
     });
@@ -1291,12 +1957,25 @@ export class GameEngine {
     window.addEventListener('mousemove', (e) => {
       this.mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      if (this.state === 'MAP_SELECT') {
+        this.updateMapBeaconHover(e.clientX, e.clientY);
+      }
     });
 
     window.addEventListener('mousedown', (e) => {
       this.sound.unlock();
-      if (this.state !== 'PLAYING' || !this.run) return;
       if ((e.target as HTMLElement)?.closest('.ui-interactive')) return;
+
+      if (this.state === 'MAP_SELECT' && e.button === 0) {
+        const hit = this.updateMapBeaconHover(e.clientX, e.clientY);
+        if (hit) {
+          this.sound.playMenuClick();
+          this.setSelectedMap(hit);
+        }
+        return;
+      }
+
+      if (this.state !== 'PLAYING' || !this.run) return;
 
       if (e.button === 0) {
         this.mouseFiring = true;
@@ -1336,6 +2015,14 @@ export class GameEngine {
       (e) => {
         this.sound.unlock();
         document.body.classList.add('is-touch');
+        if (this.state === 'MAP_SELECT' && e.touches.length === 1 && !(e.target as HTMLElement)?.closest('.ui-interactive')) {
+          const hit = this.updateMapBeaconHover(e.touches[0].clientX, e.touches[0].clientY);
+          if (hit) {
+            this.sound.playMenuClick();
+            this.setSelectedMap(hit);
+          }
+          return;
+        }
         if (e.touches.length === 2 && this.state === 'PLAYING') {
           this.lastPinchDist = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,

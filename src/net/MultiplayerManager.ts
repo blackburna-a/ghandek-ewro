@@ -1,5 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
-import type { ClassId, DifficultyId, LobbyMember, NetMessage, NetRole } from '../types';
+import type { ClassId, DifficultyId, LobbyMember, MapId, NetMessage, NetRole } from '../types';
 
 const ROOM_PREFIX = 'ghandek-ewro-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -28,6 +28,8 @@ export class MultiplayerManager {
   members: LobbyMember[] = [];
   hostDifficulty: DifficultyId = 'rush_hour';
   hostSeed = '';
+  hostMapId: MapId = 'valletta';
+  hostNightMode = false;
 
   private peer: Peer | null = null;
   private hostConnections = new Map<string, DataConnection>();
@@ -63,13 +65,22 @@ export class MultiplayerManager {
     return url.toString();
   }
 
-  hostRoom(playerName: string, classId: ClassId, difficulty: DifficultyId, seed: string): void {
+  hostRoom(
+    playerName: string,
+    classId: ClassId,
+    difficulty: DifficultyId,
+    seed: string,
+    mapId: MapId = 'valletta',
+    nightMode = false
+  ): void {
     this.leaveRoom(false);
 
     this.localName = playerName.trim() || 'MCAST Host';
     this.localClassId = classId;
     this.hostDifficulty = difficulty;
     this.hostSeed = seed;
+    this.hostMapId = mapId;
+    this.hostNightMode = nightMode;
     this.role = 'host';
     this.isConnecting = true;
     this.roomCode = this.generateCode();
@@ -230,6 +241,8 @@ export class MultiplayerManager {
           this.members = msg.members;
           this.hostDifficulty = msg.difficulty;
           this.hostSeed = msg.seed;
+          this.hostMapId = msg.mapId ?? 'valletta';
+          this.hostNightMode = Boolean(msg.nightMode);
           this.callbacks.onLobbyUpdated();
         } else {
           this.callbacks.onMessage('host', msg);
@@ -260,11 +273,14 @@ export class MultiplayerManager {
     });
   }
 
-  updateHostSettings(difficulty: DifficultyId, seed: string): void {
+  updateHostSettings(difficulty: DifficultyId, seed: string, mapId?: MapId, nightMode?: boolean): void {
     if (this.role !== 'host') return;
     this.hostDifficulty = difficulty;
     this.hostSeed = seed;
+    if (mapId !== undefined) this.hostMapId = mapId;
+    if (nightMode !== undefined) this.hostNightMode = nightMode;
     this.broadcastLobbyState();
+    this.callbacks.onLobbyUpdated();
   }
 
   updateLocalProfile(name: string, classId: ClassId): void {
@@ -294,6 +310,8 @@ export class MultiplayerManager {
       roomCode: this.roomCode,
       difficulty: this.hostDifficulty,
       seed: this.hostSeed,
+      mapId: this.hostMapId,
+      nightMode: this.hostNightMode,
       members: this.members,
     });
   }

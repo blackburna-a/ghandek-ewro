@@ -1,5 +1,14 @@
 import * as THREE from 'three';
-import type { ArenaObstacle } from '../types';
+import type { ArenaObstacle, MapId } from '../types';
+import type { GameArena } from './ArenaTypes';
+import {
+  type AnimatedNpc,
+  createKioskWithCashier,
+  createPoliceBarrier,
+  createSimpleNpcMesh,
+  createStreetLampMesh,
+  createTallinjaBusMesh,
+} from './ArenaProps';
 import {
   getAwningTexture,
   getBastionStoneTexture,
@@ -8,8 +17,6 @@ import {
   getLimestonePlazaTexture,
   getMalteseBuildingTexture,
   getParliamentFacadeTexture,
-  getTallinjaLedTexture,
-  getTallinjaSideTexture,
   getTarmacTexture,
   getTurnaroundBrickTexture,
 } from '../utils/textures';
@@ -42,15 +49,19 @@ interface DynamicZoneGate {
  * Expanded Valletta & Floriana World:
  * - North: Republic Street & Burger King Valletta -> Royal Opera House -> Freedom Square & Parliament -> Walkable City Gate Bridge
  * - Center: Large Circular Triton Fountain Square (radius 44m) ringed with galvanized police metal barriers
- * - South: Curved Turnaround Loop & Flanking Stairs -> Sunken Bus Terminus Canyon (Bay A4)
+ * - South: Curved Turnaround Loop & Flanking Stairs -> Elongated & Widened Bus Terminus Plaza with Kiosks & Chilling NPCs (Bay A4)
  */
-export class VallettaArena {
+export class VallettaArena implements GameArena {
+  readonly mapId: MapId = 'valletta';
+  readonly hasZones = true;
   readonly root = new THREE.Group();
 
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly zoneGates: DynamicZoneGate[] = [];
   private readonly waterDrops: WaterDrop[] = [];
   private readonly waterRipples: WaterRipple[] = [];
+  private readonly animatedNpcs: AnimatedNpc[] = [];
+  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
   private flagMeshes: THREE.Mesh[] = [];
   private fountainWaterMat!: THREE.MeshStandardMaterial;
 
@@ -68,7 +79,8 @@ export class VallettaArena {
   readonly plazaCenterX = 0;
   readonly plazaCenterZ = -14;
   readonly plazaRadius = 43.2;
-  readonly extractionPos = new THREE.Vector3(0, 0, 74.5);
+  readonly extractionPos = new THREE.Vector3(0, 0, 112);
+  readonly playerSpawnPos = new THREE.Vector3(0, 0, -5);
 
   constructor() {
     this.buildSurroundingGroundAndSea();
@@ -83,21 +95,36 @@ export class VallettaArena {
 
   private buildSurroundingGroundAndSea(): void {
     const earthMat = new THREE.MeshStandardMaterial({ color: 0xcab895, roughness: 0.94 });
-    const earth = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), earthMat);
-    earth.rotation.x = -Math.PI / 2;
-    earth.position.set(0, -1.25, -18);
-    earth.receiveShadow = true;
-    this.root.add(earth);
+
+    // Split ground North & South of the Valletta Ditch (z = -73.8..-54.2) so the bridge canyon drops to full depth (-8.2m)!
+    const northEarth = new THREE.Mesh(new THREE.PlaneGeometry(360, 260), earthMat);
+    northEarth.rotation.x = -Math.PI / 2;
+    northEarth.position.set(0, -1.25, -203.8);
+    northEarth.receiveShadow = true;
+
+    const southEarth = new THREE.Mesh(new THREE.PlaneGeometry(360, 320), earthMat);
+    southEarth.rotation.x = -Math.PI / 2;
+    southEarth.position.set(0, -1.25, 105.8);
+    southEarth.receiveShadow = true;
+    this.root.add(northEarth, southEarth);
 
     const seaMat = new THREE.MeshStandardMaterial({
-      color: 0x1e86ad,
-      roughness: 0.35,
-      metalness: 0.12,
+      color: 0x1a86ad,
+      roughness: 0.32,
+      metalness: 0.14,
     });
-    const sea = new THREE.Mesh(new THREE.RingGeometry(185, 720, 48), seaMat);
-    sea.rotation.x = -Math.PI / 2;
-    sea.position.set(0, -1.45, -18);
-    this.root.add(sea);
+    // Marsamxett Harbour (West) & Grand Harbour (East) framing the Valletta/Floriana peninsula
+    const westHarbour = new THREE.Mesh(new THREE.PlaneGeometry(240, 620), seaMat);
+    westHarbour.rotation.x = -Math.PI / 2;
+    westHarbour.position.set(-295, -1.55, -20);
+    const eastHarbour = new THREE.Mesh(new THREE.PlaneGeometry(240, 620), seaMat);
+    eastHarbour.rotation.x = -Math.PI / 2;
+    eastHarbour.position.set(295, -1.55, -20);
+
+    const outerSea = new THREE.Mesh(new THREE.RingGeometry(195, 760, 56), seaMat);
+    outerSea.rotation.x = -Math.PI / 2;
+    outerSea.position.set(0, -1.65, -20);
+    this.root.add(westHarbour, eastHarbour, outerSea);
   }
 
   private buildCircularTritonPlaza(): void {
@@ -158,44 +185,6 @@ export class VallettaArena {
     // Pastizzerija & Tallinja Kiosks on the spacious circular plaza flanks
     this.addKiosk(-26, 4, 5.8, 3.4, '#b6352d', '#f7edd4', 'Pastizzerija Il-Kjosk');
     this.addKiosk(26, 4, 5.6, 3.3, '#118a62', '#f7edd4', 'Tallinja Ticket Booth');
-  }
-
-  /** Interlocking galvanized steel Malta Police crowd-control barriers. */
-  private createPoliceBarrier(length = 2.6): THREE.Group {
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0xb7c2cc, metalness: 0.72, roughness: 0.32 });
-    const blueStripeMat = new THREE.MeshStandardMaterial({ color: 0x164a8a, roughness: 0.5 });
-    const g = new THREE.Group();
-
-    const frameTop = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, length, 8), steelMat);
-    frameTop.rotation.z = Math.PI / 2;
-    frameTop.position.y = 1.05;
-    const frameBot = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, length, 8), steelMat);
-    frameBot.rotation.z = Math.PI / 2;
-    frameBot.position.y = 0.25;
-    g.add(frameTop, frameBot);
-
-    const bars = Math.max(4, Math.floor(length / 0.35));
-    for (let i = 0; i < bars; i++) {
-      const bx = -length * 0.45 + (i / (bars - 1)) * (length * 0.9);
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.82, 6), steelMat);
-      bar.position.set(bx, 0.65, 0);
-      g.add(bar);
-    }
-
-    // Side legs & flared feet
-    for (const sx of [-length * 0.48, length * 0.48]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.06, 8), steelMat);
-      leg.position.set(sx, 0.53, 0);
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.55), steelMat);
-      foot.position.set(sx, 0.025, 0);
-      g.add(leg, foot);
-    }
-
-    // Small Malta Police plate in the center
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.06), blueStripeMat);
-    plate.position.set(0, 0.86, 0);
-    g.add(plate);
-    return g;
   }
 
   private buildPoliceBarriersAroundPlaza(): void {
@@ -368,19 +357,114 @@ export class VallettaArena {
     const blueFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#274c73'), roughness: 0.82 });
     const parliamentMat = new THREE.MeshStandardMaterial({ map: getParliamentFacadeTexture(), roughness: 0.78 });
 
-    // Deep Valletta Ditch (Il-Foss) spanning beneath the bridge at z = -64
-    const ditch = new THREE.Mesh(new THREE.BoxGeometry(220, 0.4, 20), ditchMat);
-    ditch.position.set(0, -7.2, -64);
+    // Deep Valletta Ditch (Il-Foss) canyon beneath the bridge (floor at y = -8.2)
+    const ditch = new THREE.Mesh(new THREE.BoxGeometry(270, 0.5, 22), ditchMat);
+    ditch.position.set(0, -8.2, -64);
     ditch.receiveShadow = true;
     this.root.add(ditch);
 
+    // Retaining canyon walls lining the South (Triton side) and North (Valletta bastion side) edges down to -8.2m
+    const southRetainL = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    southRetainL.position.set(-70.5, -4.1, -54.4);
+    const southRetainR = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    southRetainR.position.set(70.5, -4.1, -54.4);
+    const northRetainL = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    northRetainL.position.set(-70.5, -4.1, -73.4);
+    const northRetainR = new THREE.Mesh(new THREE.BoxGeometry(128, 8.2, 1.4), bastionMat);
+    northRetainR.position.set(70.5, -4.1, -73.4);
+    this.root.add(southRetainL, southRetainR, northRetainL, northRetainR);
+
+    // Sculpted stone bridge piers & deep arch support structure down to ditch floor
+    for (const px of [-5.5, 5.5]) {
+      for (const pz of [-57.5, -64.0, -70.5]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(1.4, 8.0, 2.2), bastionMat);
+        pier.position.set(px, -4.15, pz);
+        pier.castShadow = true;
+        pier.receiveShadow = true;
+        this.root.add(pier);
+      }
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 21), bastionMat);
+      girder.position.set(px, -0.95, -64);
+      this.root.add(girder);
+    }
+
+    // Ġnien il-Foss — Small Sunken Valletta Ditch Garden underneath & flanking the bridge (y = -8.0)
+    const gardenLawnMat = new THREE.MeshStandardMaterial({ color: 0x528836, roughness: 0.9 });
+    const gardenPathMat = new THREE.MeshStandardMaterial({ color: 0xe0cfab, roughness: 0.85 });
+    const gardenWaterMat = new THREE.MeshStandardMaterial({ color: 0x32c8c2, emissive: 0x0b525c, emissiveIntensity: 0.35, roughness: 0.22 });
+    const flowerColors = [0xd6487e, 0xe86b42, 0xf2be38, 0xb84fd6];
+
+    const centerLawn = new THREE.Mesh(new THREE.BoxGeometry(148, 0.16, 15.2), gardenLawnMat);
+    centerLawn.position.set(0, -7.9, -64);
+    centerLawn.receiveShadow = true;
+    const walkway = new THREE.Mesh(new THREE.BoxGeometry(140, 0.2, 3.2), gardenPathMat);
+    walkway.position.set(0, -7.86, -64);
+    walkway.receiveShadow = true;
+    this.root.add(centerLawn, walkway);
+
+    // Twin sunken garden ornamental stone planters/ponds flanking right under/beside the bridge
+    for (const side of [-1, 1]) {
+      const fx = side * 14.5;
+      const curb = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.55, 24), gardenPathMat);
+      curb.position.set(fx, -7.6, -64);
+      const pond = new THREE.Mesh(new THREE.CircleGeometry(2.65, 24), gardenWaterMat);
+      pond.rotation.x = -Math.PI / 2;
+      pond.position.set(fx, -7.31, -64);
+      this.root.add(curb, pond);
+
+      // Garden cross footpaths & benches
+      const crossPath = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.22, 14.5), gardenPathMat);
+      crossPath.position.set(side * 24, -7.85, -64);
+      this.root.add(crossPath);
+    }
+
+    // Colorful oleander/bougainvillea flower beds & miniature warm ditch lamps under the bridge
+    const shrubGeo = new THREE.IcosahedronGeometry(0.65, 1);
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe48d });
+    for (let gx = -56; gx <= 56; gx += 6.5) {
+      if (Math.abs(Math.abs(gx) - 14.5) < 3.6) continue;
+      for (const gz of [-68.8, -59.2]) {
+        const bushMat = new THREE.MeshStandardMaterial({
+          color: flowerColors[Math.abs(Math.round(gx + gz)) % flowerColors.length],
+          roughness: 0.78,
+        });
+        const bush = new THREE.Mesh(shrubGeo, bushMat);
+        bush.position.set(gx, -7.35, gz);
+        bush.scale.set(1.2, 0.85, 1.2);
+        this.root.add(bush);
+      }
+      if (Math.abs(gx) > 8 && Math.abs(Math.round(gx)) % 2 === 0) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.2, 8), darkSteelMat);
+        post.position.set(gx, -6.7, -61.8);
+        const globe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), lampMat);
+        globe.position.set(gx, -5.55, -61.8);
+        this.root.add(post, globe);
+      }
+    }
+
+    // Trees rising from the sunken garden up toward bridge deck level
+    for (const [tx, tz, sc] of [
+      [-10.2, -68.2, 1.35],
+      [10.2, -59.8, 1.35],
+      [-21.5, -60.2, 1.45],
+      [21.5, -67.8, 1.45],
+      [-32.0, -67.6, 1.5],
+      [32.0, -60.4, 1.5],
+      [-44.0, -61.5, 1.45],
+      [44.0, -66.5, 1.45],
+      [-58.0, -64.0, 1.55],
+      [58.0, -64.0, 1.55],
+    ] as [number, number, number][]) {
+      this.addMediterraneanTree(tx, tz, false, sc, false, -7.9);
+    }
+
     // Outer Valletta Bastions flanking City Gate (with wide sloped breach around x in [-16, +16])
-    const leftBastion = new THREE.Mesh(new THREE.BoxGeometry(74, 12.2, 12), bastionMat);
-    leftBastion.position.set(-51, 5.1, -67);
+    const leftBastion = new THREE.Mesh(new THREE.BoxGeometry(108, 12.2, 12), bastionMat);
+    leftBastion.position.set(-68, 5.1, -67);
     leftBastion.castShadow = true;
     leftBastion.receiveShadow = true;
-    const rightBastion = new THREE.Mesh(new THREE.BoxGeometry(74, 12.2, 12), bastionMat);
-    rightBastion.position.set(51, 5.1, -67);
+    const rightBastion = new THREE.Mesh(new THREE.BoxGeometry(108, 12.2, 12), bastionMat);
+    rightBastion.position.set(68, 5.1, -67);
     rightBastion.castShadow = true;
     rightBastion.receiveShadow = true;
     this.root.add(leftBastion, rightBastion);
@@ -672,20 +756,29 @@ export class VallettaArena {
     const plazaMat = new THREE.MeshStandardMaterial({ map: getLimestonePlazaTexture(), roughness: 0.85 });
     const tarmacMat = new THREE.MeshStandardMaterial({ map: getTarmacTexture(), roughness: 0.9 });
 
-    // Flanking sidewalks along Turnaround & Sunken Bus Terminus (z = 26..92)
-    const eastWalk = new THREE.Mesh(new THREE.BoxGeometry(16, 0.48, 78), plazaMat);
-    eastWalk.position.set(18.5, -0.24, 65);
+    // Elongated & Widened Flanking Promenades along Turnaround & Bus Terminus (z = 26..136)
+    const eastWalk = new THREE.Mesh(new THREE.BoxGeometry(18, 0.48, 118), plazaMat);
+    eastWalk.position.set(20.5, -0.24, 82);
     eastWalk.receiveShadow = true;
-    const westWalk = new THREE.Mesh(new THREE.BoxGeometry(16, 0.48, 78), plazaMat);
-    westWalk.position.set(-18.5, -0.24, 65);
+    const westWalk = new THREE.Mesh(new THREE.BoxGeometry(18, 0.48, 118), plazaMat);
+    westWalk.position.set(-20.5, -0.24, 82);
     westWalk.receiveShadow = true;
     this.root.add(eastWalk, westWalk);
 
-    // Sunken tarmac bus corridor
-    const busRoad = new THREE.Mesh(new THREE.BoxGeometry(22.5, 0.36, 94), tarmacMat);
-    busRoad.position.set(0, -0.21, 88);
+    // Widened Bus Terminus tarmac corridor (width 29m, elongated past z = 138)
+    const busRoad = new THREE.Mesh(new THREE.BoxGeometry(29.0, 0.36, 122), tarmacMat);
+    busRoad.position.set(0, -0.21, 96);
     busRoad.receiveShadow = true;
     this.root.add(busRoad);
+
+    // Central raised pedestrian island & landscaped median along the middle of the elongated Terminus
+    const medianCurb = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.32, 34), plazaMat);
+    medianCurb.position.set(0, 0.14, 82);
+    medianCurb.receiveShadow = true;
+    this.root.add(medianCurb);
+    this.addMediterraneanTree(0, 70, true, 1.05, true);
+    this.addMediterraneanTree(0, 94, true, 1.05, true);
+    this.addSmoothBench(0, 82, 0);
 
     // Turnaround Loop centered at (0, 42) south of the enlarged circular plaza
     const loopDisc = new THREE.Mesh(new THREE.CylinderGeometry(14.5, 14.5, 0.36, 48), tarmacMat);
@@ -703,51 +796,112 @@ export class VallettaArena {
     this.addStaircaseFlank(-17.5, 30, 48);
     this.addStaircaseFlank(17.5, 30, 48);
 
-    // Bay canopies along the sunken bus terminus canyon (z = 56..98)
-    this.addCantileveredBayCanopy(-12.2, 71, 28, true, 'B2', false);
-    this.addCantileveredBayCanopy(12.2, 71, 28, false, 'A4', true);
-    this.addCantileveredBayCanopy(-12.2, 102, 26, true, 'B4', false);
-    this.addCantileveredBayCanopy(12.2, 102, 26, false, 'A6', false);
+    // Bay canopies flanking the widened terminus (x = ±14.8, z = 64..122)
+    this.addCantileveredBayCanopy(-14.6, 70, 26, true, 'B2', false);
+    this.addCantileveredBayCanopy(14.6, 70, 26, false, 'A2', false);
+    this.addCantileveredBayCanopy(-14.6, 108, 28, true, 'B4', false);
+    this.addCantileveredBayCanopy(14.6, 108, 28, false, 'A4', true);
 
-    this.staticObstacles.push(
-      { kind: 'box', minX: -14.2, maxX: -11.0, minZ: 56.5, maxZ: 84.0, label: 'West Bay Canopy' },
-      { kind: 'box', minX: 11.0, maxX: 14.2, minZ: 56.5, maxZ: 84.0, label: 'East Bay Canopy' }
-    );
+    // Terminus Kiosks with NPC cashiers inside & NPC commuters chilling/ordering at café tables!
+    const kioskSpecs: { x: number; z: number; rotY: number; a: string; b: string; title: string; shirt: number }[] = [
+      { x: -16.2, z: 62, rotY: Math.PI / 2, a: '#b6352d', b: '#f7edd4', title: 'PASTIZZERIJA', shirt: 0xffe4b5 },
+      { x: 16.2, z: 64, rotY: -Math.PI / 2, a: '#118a62', b: '#f7edd4', title: 'KINNIE BAR', shirt: 0x52c43e },
+      { x: -16.2, z: 92, rotY: Math.PI / 2, a: '#1b498a', b: '#ffd94a', title: 'FTIRA CORNER', shirt: 0x57d4ff },
+      { x: 16.2, z: 96, rotY: -Math.PI / 2, a: '#c45b18', b: '#f7edd4', title: 'TAL-LINJA INFO', shirt: 0xffffff },
+    ];
+    for (const ks of kioskSpecs) {
+      const kObj = createKioskWithCashier(5.4, 3.2, ks.a, ks.b, ks.title, ks.shirt);
+      kObj.group.position.set(ks.x, 0, ks.z);
+      kObj.group.rotation.y = ks.rotY;
+      this.root.add(kObj.group);
+      this.animatedNpcs.push(...kObj.npcs);
+      this.staticObstacles.push({
+        kind: 'box',
+        minX: ks.x - 1.9,
+        maxX: ks.x + 1.9,
+        minZ: ks.z - 2.9,
+        maxZ: ks.z + 2.9,
+        label: ks.title,
+      });
 
-    // Parked Tallinja buses along turnaround loop & terminus
+      // Ordering customer standing right outside the service window + nearby chilling NPCs
+      const dir = ks.x < 0 ? 1 : -1;
+      const customer = createSimpleNpcMesh(ks.x < 0 ? 0x2a76d2 : 0xd46f24, 0x2c323b, true);
+      customer.group.position.set(ks.x + dir * 2.55, 0, ks.z + 0.5);
+      customer.group.rotation.y = ks.rotY + Math.PI;
+      this.root.add(customer.group);
+      this.animatedNpcs.push(customer);
+
+      const friend = createSimpleNpcMesh(ks.x < 0 ? 0x9b3db8 : 0x268f4c, 0x3b3832, false);
+      friend.group.position.set(ks.x + dir * 2.8, 0, ks.z - 1.2);
+      friend.group.rotation.y = ks.rotY + Math.PI * 0.85;
+      this.root.add(friend.group);
+      this.animatedNpcs.push(friend);
+
+      // Street lamp next to each kiosk
+      const lamp = createStreetLampMesh();
+      lamp.group.position.set(ks.x + dir * 2.1, 0, ks.z - 4.2);
+      this.root.add(lamp.group);
+      this.lampBulbs.push(lamp.bulbMat);
+    }
+
+    // Extra NPCs chilling near Triton benches & Turnaround loop
+    for (const [nx, nz, shirt, ry] of [
+      [-11.5, -18, 0x18886e, 0.6],
+      [12.2, -16, 0xb8375a, -0.7],
+      [-5.2, 42, 0x2a76d2, 0.2],
+      [5.4, 43, 0xd46f24, -0.4],
+    ] as [number, number, number, number][]) {
+      const npc = createSimpleNpcMesh(shirt, 0x2d343e, true);
+      npc.group.position.set(nx, 0, nz);
+      npc.group.rotation.y = ry;
+      this.root.add(npc.group);
+      this.animatedNpcs.push(npc);
+    }
+
+    // Parked Tallinja buses along turnaround loop & elongated terminus bays
     const loopBusLeft = this.createTallinjaBusMesh(false);
-    loopBusLeft.position.set(-9.6, 0, 42);
-    loopBusLeft.rotation.y = 0.25;
+    loopBusLeft.position.set(-10.2, 0, 42);
+    loopBusLeft.rotation.y = 0.22;
     this.root.add(loopBusLeft);
-    this.staticObstacles.push({ kind: 'box', minX: -11.5, maxX: -7.7, minZ: 37.7, maxZ: 46.3, label: 'Tallinja Bus' });
+    this.staticObstacles.push({ kind: 'box', minX: -12.0, maxX: -8.3, minZ: 37.7, maxZ: 46.3, label: 'Tallinja Bus' });
 
     const loopBusRight = this.createTallinjaBusMesh(false);
-    loopBusRight.position.set(9.6, 0, 43);
-    loopBusRight.rotation.y = -0.35;
+    loopBusRight.position.set(10.2, 0, 43);
+    loopBusRight.rotation.y = -0.32;
     this.root.add(loopBusRight);
-    this.staticObstacles.push({ kind: 'box', minX: 7.7, maxX: 11.5, minZ: 38.5, maxZ: 47.3, label: 'Tallinja Bus' });
+    this.staticObstacles.push({ kind: 'box', minX: 8.3, maxX: 12.0, minZ: 38.5, maxZ: 47.3, label: 'Tallinja Bus' });
 
     const bayBusL = this.createTallinjaBusMesh(false);
-    bayBusL.position.set(-8.2, 0, 69);
+    bayBusL.position.set(-9.4, 0, 74);
     this.root.add(bayBusL);
-    this.staticObstacles.push({ kind: 'box', minX: -9.8, maxX: -6.6, minZ: 64.2, maxZ: 73.6, label: 'Tallinja Bay Bus' });
+    this.staticObstacles.push({ kind: 'box', minX: -11.0, maxX: -7.8, minZ: 69.2, maxZ: 78.6, label: 'Tallinja Bay Bus' });
 
-    // Southern exit blocker Tallinja buses
+    const bayBusR = this.createTallinjaBusMesh(false);
+    bayBusR.position.set(9.4, 0, 82);
+    this.root.add(bayBusR);
+    this.staticObstacles.push({ kind: 'box', minX: 7.8, maxX: 11.0, minZ: 77.2, maxZ: 86.6, label: 'Tallinja Bay Bus' });
+
+    // Southern exit blocker Tallinja buses + police barriers at z = 126
     const endBlockL = this.createTallinjaBusMesh(false);
-    endBlockL.position.set(-5.8, 0, 83.5);
-    endBlockL.rotation.y = Math.PI / 2 - 0.12;
+    endBlockL.position.set(-7.5, 0, 128);
+    endBlockL.rotation.y = Math.PI / 2 - 0.1;
     const endBlockR = this.createTallinjaBusMesh(false);
-    endBlockR.position.set(5.8, 0, 83.5);
-    endBlockR.rotation.y = -Math.PI / 2 + 0.12;
+    endBlockR.position.set(7.5, 0, 128);
+    endBlockR.rotation.y = -Math.PI / 2 + 0.1;
     this.root.add(endBlockL, endBlockR);
-    this.staticObstacles.push({ kind: 'box', minX: -11.2, maxX: 11.2, minZ: 81.4, maxZ: 86.0, label: 'Terminus Buses' });
+    this.staticObstacles.push({ kind: 'box', minX: -14.5, maxX: 14.5, minZ: 125.6, maxZ: 130.5, label: 'Terminus Buses' });
+
+    for (let bx = -13; bx <= 13; bx += 4.3) {
+      const bar = createPoliceBarrier(4.0);
+      bar.position.set(bx, 0, 125.2);
+      this.root.add(bar);
+    }
 
     for (const [bx, bz, ry] of [
-      [-6.5, 95, 0.05],
-      [6.8, 97, 0.08],
-      [0.2, 106, 0],
-      [-5.5, 116, -0.15],
-      [5.5, 118, 0.15],
+      [-6.5, 138, 0.05],
+      [6.8, 140, 0.08],
+      [0.2, 146, 0],
     ] as [number, number, number][]) {
       const b = this.createTallinjaBusMesh(false);
       b.position.set(bx, 0, bz);
@@ -757,7 +911,7 @@ export class VallettaArena {
 
     // Hero Route 82 (Paola / MCAST) Tallinja bus
     this.heroBus = this.createTallinjaBusMesh(true);
-    this.heroBus.position.set(4.8, 0, 118);
+    this.heroBus.position.set(5.4, 0, 148);
     this.heroBus.visible = false;
     this.root.add(this.heroBus);
 
@@ -895,9 +1049,9 @@ export class VallettaArena {
       this.root.add(palazzo);
     }
 
-    // East Valletta Bastion wall strictly flanking the Sunken Bus Terminus (z = 51..133, clear of Triton Square)
-    const eastBastion = new THREE.Mesh(new THREE.BoxGeometry(28, 14.5, 82), bastionMat);
-    eastBastion.position.set(36, 7.2, 92);
+    // East Valletta Bastion wall strictly flanking the elongated Sunken Bus Terminus (z = 51..155)
+    const eastBastion = new THREE.Mesh(new THREE.BoxGeometry(28, 14.5, 104), bastionMat);
+    eastBastion.position.set(42, 7.2, 103);
     eastBastion.castShadow = true;
     eastBastion.receiveShadow = true;
     this.root.add(eastBastion);
@@ -905,13 +1059,13 @@ export class VallettaArena {
     for (let i = 0; i < 6; i++) {
       const bh = 13 + (i % 3) * 4;
       const b = new THREE.Mesh(new THREE.BoxGeometry(16, bh, 15), facades[i % 3]);
-      b.position.set(60 + (i % 2) * 8, bh * 0.5 + 8, 52 + i * 18);
+      b.position.set(66 + (i % 2) * 8, bh * 0.5 + 8, 52 + i * 18);
       this.root.add(b);
     }
 
-    // West Floriana retaining wall (z = 51..133), lawn (x <= -54), & upper viaduct (clear of Triton Square)
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(4.5, 8.5, 82), bastionMat);
-    westWall.position.set(-24, 4.2, 92);
+    // West Floriana retaining wall (z = 51..155), lawn (x <= -54), & upper viaduct
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(4.5, 8.5, 104), bastionMat);
+    westWall.position.set(-29, 4.2, 103);
     this.root.add(westWall);
 
     const westLawn = new THREE.Mesh(new THREE.BoxGeometry(36, 1.2, 160), lawnMat);
@@ -930,33 +1084,122 @@ export class VallettaArena {
     viaductDeck.position.set(-68, 9.3, 85);
     this.root.add(viaductDeck);
 
-    // Far North Valletta skyline behind Republic St continuation
-    for (let nx = -68; nx <= 68; nx += 18) {
+    // Far North Valletta skyline & dense Old Town blocks filling zoomed-out North East & West quarters
+    for (let nx = -112; nx <= 112; nx += 18) {
       const bh = 16 + (Math.abs(nx) % 4) * 3;
       const b = new THREE.Mesh(new THREE.BoxGeometry(16, bh, 16), facades[Math.abs(nx) % 3]);
       b.position.set(nx, bh * 0.5, -182);
       this.root.add(b);
     }
 
+    // Valletta East & West Old Town Grid (z = -84..-204, flanking Freedom Square & Republic St)
+    for (const side of [-1, 1]) {
+      for (let gx = 42; gx <= 118; gx += 19) {
+        for (let gz = -86; gz >= -168; gz -= 20) {
+          if (gx < 46 && gz > -126) continue; // keep Parliament & Arcade silhouettes clean
+          const bh = 12 + ((gx + Math.abs(gz)) % 4) * 2.5;
+          const townBldg = new THREE.Mesh(
+            new THREE.BoxGeometry(16, bh, 16),
+            facades[((gx + Math.abs(gz)) / 3 | 0) % 3]
+          );
+          townBldg.position.set(side * gx, bh * 0.5, gz);
+          this.root.add(townBldg);
+        }
+      }
+      // Sea bastion walls framing Valletta Peninsula against Grand Harbour & Marsamxett
+      const harbourBastion = new THREE.Mesh(new THREE.BoxGeometry(14, 11.5, 165), bastionMat);
+      harbourBastion.position.set(side * 134, 4.8, -135);
+      this.root.add(harbourBastion);
+    }
+
+    // Valletta Carmelites & St. Paul's iconic Church Domes on West Valletta skyline
+    const northDome = new THREE.Mesh(
+      new THREE.SphereGeometry(5.8, 18, 12),
+      new THREE.MeshStandardMaterial({ color: 0xb8523d, roughness: 0.62 })
+    );
+    northDome.position.set(-64, 19.5, -124);
+    const northSpire = new THREE.Mesh(new THREE.ConeGeometry(2.2, 11, 10), stoneMat);
+    northSpire.position.set(-82, 22, -136);
+    this.root.add(northDome, northSpire);
+
+    // Floriana Town, Il-Mall Gardens, Circular Granaries (Il-Fosos) & Harbour Edges filling zoomed-out views
+    const mallLawn = new THREE.Mesh(new THREE.BoxGeometry(36, 0.6, 130), lawnMat);
+    mallLawn.position.set(-88, -0.8, 35);
+    mallLawn.receiveShadow = true;
+    const eastLawn = new THREE.Mesh(new THREE.BoxGeometry(46, 0.6, 135), lawnMat);
+    eastLawn.position.set(92, -0.8, 35);
+    eastLawn.receiveShadow = true;
+    this.root.add(mallLawn, eastLawn);
+
+    for (let z = -34; z <= 120; z += 18) {
+      this.addMediterraneanTree(-88 + ((z % 3) - 1) * 6, z, false, 1.45, false);
+      this.addMediterraneanTree(84 + ((z % 3) - 1) * 6, z, false, 1.45, false);
+    }
+
+    // Outer Floriana Limestone Palazzi (x = -118..118, z = -36..170)
+    for (let fz = -38; fz <= 145; fz += 21) {
+      for (const fx of [-114, 114]) {
+        const bh = 13 + (Math.abs(fz) % 4) * 3;
+        const block = new THREE.Mesh(new THREE.BoxGeometry(18, bh, 17), facades[Math.abs(fz + fx) % 3]);
+        block.position.set(fx, bh * 0.5, fz);
+        this.root.add(block);
+      }
+    }
+
+    // Il-Fosos (Malta's famous circular stone Granaries plaza) in front of St. Publius Church
+    const granariesPlaza = new THREE.Mesh(new THREE.BoxGeometry(118, 0.5, 42), stoneMat);
+    granariesPlaza.position.set(0, -1.0, 162);
+    granariesPlaza.receiveShadow = true;
+    this.root.add(granariesPlaza);
+    const granaryGeo = new THREE.CylinderGeometry(1.5, 1.65, 0.35, 14);
+    for (const gx of [-50, -40, -30, 30, 40, 50]) {
+      for (const gz of [152, 164]) {
+        const cap = new THREE.Mesh(granaryGeo, bastionMat);
+        cap.position.set(gx, -0.65, gz);
+        this.root.add(cap);
+      }
+    }
+
     // Far South Floriana skyline & St. Publius Church dome + spires
-    for (let sx = -76; sx <= 76; sx += 17) {
+    for (let sx = -96; sx <= 96; sx += 17) {
       const bh = 13 + (Math.abs(sx) % 4) * 3;
       const b = new THREE.Mesh(new THREE.BoxGeometry(15, bh, 15), facades[Math.abs(sx) % 3]);
-      b.position.set(sx, bh * 0.5, 145);
+      b.position.set(sx, bh * 0.5, 188);
       this.root.add(b);
     }
     const churchBody = new THREE.Mesh(new THREE.BoxGeometry(18, 16, 16), stoneMat);
-    churchBody.position.set(6, 8, 152);
+    churchBody.position.set(6, 8, 194);
     const churchDome = new THREE.Mesh(
       new THREE.SphereGeometry(5.5, 18, 12),
       new THREE.MeshStandardMaterial({ color: 0xb8523d, roughness: 0.65 })
     );
-    churchDome.position.set(6, 18, 152);
+    churchDome.position.set(6, 18, 194);
     const spireL = new THREE.Mesh(new THREE.ConeGeometry(2.0, 9, 8), stoneMat);
-    spireL.position.set(-2, 20, 146);
+    spireL.position.set(-2, 20, 188);
     const spireR = new THREE.Mesh(new THREE.ConeGeometry(2.0, 9, 8), stoneMat);
-    spireR.position.set(14, 20, 146);
+    spireR.position.set(14, 20, 188);
     this.root.add(churchBody, churchDome, spireL, spireR);
+
+    // Moored boats & ferries visible in Grand Harbour (East) & Marsamxett Harbour (West) when zoomed out
+    const boatBlueMat = new THREE.MeshStandardMaterial({ color: 0x165aa6, roughness: 0.55 });
+    const boatWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf7f9fb, roughness: 0.5 });
+    for (const [bx, bz, isWhite] of [
+      [-156, -80, true],
+      [-164, -20, false],
+      [-152, 48, true],
+      [158, -95, false],
+      [168, -30, true],
+      [154, 42, true],
+      [162, 105, false],
+    ] as [number, number, boolean][]) {
+      const boat = new THREE.Mesh(
+        new THREE.CapsuleGeometry(1.4, 5.2, 6, 10),
+        isWhite ? boatWhiteMat : boatBlueMat
+      );
+      boat.rotation.x = Math.PI / 2;
+      boat.position.set(bx, -1.25, bz);
+      this.root.add(boat);
+    }
   }
 
   private addSmoothBench(x: number, z: number, rotY: number): void {
@@ -986,14 +1229,14 @@ export class VallettaArena {
     });
   }
 
-  private addMediterraneanTree(x: number, z: number, withPlanter = true, scale = 1.0, collider = true): void {
+  private addMediterraneanTree(x: number, z: number, withPlanter = true, scale = 1.0, collider = true, y = 0): void {
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd9c297, roughness: 0.84 });
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6e5136, roughness: 0.9 });
     const leafMatA = new THREE.MeshStandardMaterial({ color: 0x567d39, roughness: 0.85 });
     const leafMatB = new THREE.MeshStandardMaterial({ color: 0x6f9448, roughness: 0.85 });
 
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, y, z);
     g.scale.setScalar(scale);
 
     if (withPlanter) {
@@ -1079,55 +1322,11 @@ export class VallettaArena {
   }
 
   private createTallinjaBusMesh(isHero = false): THREE.Group {
-    const bus = new THREE.Group();
-    const sideMat = new THREE.MeshStandardMaterial({ map: getTallinjaSideTexture(), roughness: 0.45 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f5, roughness: 0.5 });
-    const greenMat = new THREE.MeshStandardMaterial({ color: 0x52c43e, roughness: 0.45 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1c2d3b, roughness: 0.18, metalness: 0.15 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1d2024, roughness: 0.85 });
+    return createTallinjaBusMesh(isHero);
+  }
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.65, 9.2), sideMat);
-    body.position.y = 1.82;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    bus.add(body);
-
-    const acPod = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.34, 4.6), roofMat);
-    acPod.position.set(0, 3.28, -0.4);
-    const hatch = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 1.1), glassMat);
-    hatch.position.set(0, 3.2, 2.9);
-    bus.add(acPod, hatch);
-
-    const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.72, 0.32), greenMat);
-    frontTrim.position.set(0, 0.88, -4.52);
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.35, 0.14), glassMat);
-    windshield.position.set(0, 2.05, -4.56);
-    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.05, 0.14), glassMat);
-    rearGlass.position.set(0, 2.25, 4.56);
-    bus.add(frontTrim, windshield, rearGlass);
-
-    if (isHero) {
-      const ledMat = new THREE.MeshBasicMaterial({ map: getTallinjaLedTexture() });
-      const frontLed = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.42, 0.12), ledMat);
-      frontLed.position.set(0, 2.92, -4.6);
-      const sideLed = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 2.4), ledMat);
-      sideLed.position.set(1.42, 2.86, -1.8);
-      bus.add(frontLed, sideLed);
-    }
-
-    for (const [wx, wz] of [
-      [-1.34, -2.7],
-      [1.34, -2.7],
-      [-1.34, 2.5],
-      [1.34, 2.5],
-    ]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.34, 14), wheelMat);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(wx, 0.48, wz);
-      bus.add(wheel);
-    }
-
-    return bus;
+  private createPoliceBarrier(length = 2.6): THREE.Group {
+    return createPoliceBarrier(length);
   }
 
   private addCantileveredBayCanopy(x: number, z: number, length: number, faceEast: boolean, bayLabel: string, highlight = false): void {
@@ -1171,17 +1370,14 @@ export class VallettaArena {
     let rx = x;
     let rz = Math.max(-123.0 + radius, z);
 
-    const maxSouth = zoneIndex === 0 ? 29.0 : zoneIndex === 1 ? 52.8 : 80.8;
+    const maxSouth = zoneIndex === 0 ? 29.0 : zoneIndex === 1 ? 52.8 : 124.2;
     rz = Math.min(maxSouth - radius, rz);
 
     if (rz <= -73.5) {
-      // Freedom Square & Republic Street up to Northern Police Barriers / Burger King
       rx = Math.max(-16.2 + radius, Math.min(16.2 - radius, rx));
     } else if (rz < -54.0) {
-      // City Gate Bridge over Valletta Ditch
       rx = Math.max(-5.4 + radius, Math.min(5.4 - radius, rx));
     } else if (rz <= 27.5) {
-      // Giant Circular Triton Square (with open bridge entry at north & bus exit at south)
       const inNorthEntry = rz < -48 && Math.abs(rx) < 5.4;
       const inSouthExit = zoneIndex >= 1 && rz > 22 && Math.abs(rx) < 16.0;
       if (!inNorthEntry && !inSouthExit) {
@@ -1197,7 +1393,7 @@ export class VallettaArena {
     } else if (rz <= 53.5) {
       rx = Math.max(-19.5 + radius, Math.min(19.5 - radius, rx));
     } else {
-      rx = Math.max(-10.5 + radius, Math.min(10.5 - radius, rx));
+      rx = Math.max(-13.8 + radius, Math.min(13.8 - radius, rx));
     }
 
     return { x: rx, z: rz };
@@ -1218,7 +1414,7 @@ export class VallettaArena {
     this.busDeparting = false;
     this.busProgress = 0;
     this.heroBus.visible = false;
-    this.heroBus.position.set(4.8, 0, 118);
+    this.heroBus.position.set(5.4, 0, 148);
     this.extractionPad.visible = false;
 
     for (const gate of this.zoneGates) {
@@ -1231,13 +1427,33 @@ export class VallettaArena {
     }
   }
 
+  /**
+   * Used when entering Endless Mode so previously unlocked areas stay WIDE OPEN!
+   */
+  prepareForEndless(): void {
+    this.busActive = false;
+    this.busArrived = false;
+    this.busDeparting = false;
+    this.busProgress = 0;
+    this.heroBus.visible = false;
+    this.extractionPad.visible = false;
+    this.activeZone = 2;
+    for (const gate of this.zoneGates) {
+      gate.opened = true;
+      gate.openProgress = 1;
+      gate.bus.visible = false;
+      gate.gateLeft.position.y = -1.4;
+      gate.gateRight.position.y = -1.4;
+    }
+  }
+
   triggerExtractionBus(): void {
     this.busActive = true;
     this.busArrived = false;
     this.busDeparting = false;
     this.busProgress = 0;
     this.heroBus.visible = true;
-    this.heroBus.position.set(4.8, 0, 118);
+    this.heroBus.position.set(5.4, 0, 148);
   }
 
   startBusDeparture(): void {
@@ -1249,8 +1465,14 @@ export class VallettaArena {
     return this.busArrived && !this.busDeparting;
   }
 
+  setNightMode(enabled: boolean): void {
+    for (const bulb of this.lampBulbs) {
+      bulb.emissiveIntensity = enabled ? 2.4 : 0.15;
+    }
+  }
+
   getZoneBounds(zoneIndex: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
-    const zMax = zoneIndex === 0 ? 29.0 : zoneIndex === 1 ? 52.8 : 80.8;
+    const zMax = zoneIndex === 0 ? 29.0 : zoneIndex === 1 ? 52.8 : 124.2;
     return {
       minX: -43.0,
       maxX: 43.0,
@@ -1262,7 +1484,7 @@ export class VallettaArena {
   getObstacles(zoneIndex = this.activeZone): readonly ArenaObstacle[] {
     const activeGateObstacles: ArenaObstacle[] = [];
     for (let i = 0; i < this.zoneGates.length; i++) {
-      if (i >= zoneIndex) {
+      if (i >= zoneIndex && !this.zoneGates[i].opened) {
         activeGateObstacles.push(...this.zoneGates[i].colliders);
       }
     }
@@ -1273,8 +1495,70 @@ export class VallettaArena {
     return this.activeZone;
   }
 
+  getMinimapTransform(w: number, h: number): { toMx: (x: number) => number; toMz: (z: number) => number } {
+    return {
+      toMx: (x: number) => ((x + 48) / 96) * w,
+      toMz: (z: number) => ((z + 128) / 260) * h,
+    };
+  }
+
+  drawMinimap(ctx: CanvasRenderingContext2D, w: number, h: number, zoneIndex: number): void {
+    const { toMx, toMz } = this.getMinimapTransform(w, h);
+    ctx.fillStyle = '#152a3f';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = '#a89572';
+    ctx.fillRect(toMx(-17), toMz(-124), toMx(17) - toMx(-17), toMz(-73) - toMz(-124));
+    ctx.fillStyle = '#dfd0b0';
+    ctx.fillRect(toMx(17.5), toMz(-122), toMx(28) - toMx(17.5), toMz(-79) - toMz(-122));
+    ctx.fillStyle = '#e05024';
+    ctx.fillRect(toMx(-22), toMz(-122), toMx(-17) - toMx(-22), toMz(-109) - toMz(-122));
+
+    ctx.fillStyle = '#cab898';
+    ctx.fillRect(toMx(-6), toMz(-74), toMx(6) - toMx(-6), toMz(-54) - toMz(-74));
+
+    ctx.fillStyle = '#c4b18d';
+    ctx.beginPath();
+    ctx.arc(toMx(0), toMz(-14), (43.5 / 96) * w, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#2d343d';
+    ctx.beginPath();
+    ctx.arc(toMx(0), toMz(42), (14.5 / 96) * w, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(toMx(-14.5), toMz(48), toMx(14.5) - toMx(-14.5), toMz(126) - toMz(48));
+
+    ctx.fillStyle = '#9b5862';
+    ctx.beginPath();
+    ctx.arc(toMx(0), toMz(42), (4.2 / 96) * w, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#36c7ca';
+    ctx.beginPath();
+    ctx.arc(toMx(0), toMz(-14), (5.8 / 96) * w, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = this.isBusReadyForBoarding() ? '#3ef29b' : '#f5c644';
+    ctx.fillRect(toMx(-4), toMz(110), 10, 4);
+
+    if (zoneIndex < 2) {
+      const gateZ = zoneIndex === 0 ? 30.2 : 54.0;
+      ctx.strokeStyle = '#52c43e';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(toMx(-24), toMz(gateZ));
+      ctx.lineTo(toMx(24), toMz(gateZ));
+      ctx.stroke();
+    }
+  }
+
   update(dt: number): void {
     this.elapsed += dt;
+
+    for (const npc of this.animatedNpcs) {
+      npc.rightArm.rotation.x = Math.sin(this.elapsed * 2.5 + npc.phase) * 0.18 - 0.15;
+      npc.head.rotation.y = Math.sin(this.elapsed * 1.4 + npc.phase) * 0.25;
+    }
 
     if (this.flagMeshes.length >= 2) {
       this.flagMeshes[0].rotation.y = Math.sin(this.elapsed * 4.2) * 0.14;
@@ -1314,7 +1598,7 @@ export class VallettaArena {
     if (this.busActive && !this.busArrived) {
       this.busProgress = Math.min(1, this.busProgress + dt * 0.42);
       const ease = 1 - Math.pow(1 - this.busProgress, 3);
-      this.heroBus.position.z = 118 - 43.5 * ease;
+      this.heroBus.position.z = 148 - 36.0 * ease;
       if (this.busProgress >= 1) {
         this.busArrived = true;
         this.extractionPad.visible = true;

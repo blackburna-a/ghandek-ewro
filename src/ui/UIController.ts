@@ -1,8 +1,11 @@
+import * as THREE from 'three';
 import type {
   BeggarType,
   ClassId,
   DifficultyId,
+  EvolutionId,
   GameState,
+  MapId,
   MetaUpgradeId,
   RelicId,
   RouteOption,
@@ -11,12 +14,28 @@ import type {
   WeaponId,
 } from '../types';
 import { BEGGARS } from '../data/beggars';
-import { DIFFICULTIES, META_UPGRADES, RUN_DURATION_SEC, STUDENT_CLASSES, ZONES } from '../data/config';
-import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
+import {
+  DIFFICULTIES,
+  META_UPGRADES,
+  RARITY_TIERS,
+  STUDENT_CLASSES,
+  ZONES,
+  getMetaUpgradeCost,
+  isEvolutionUnlocked,
+  isRelicUnlocked,
+  isWeaponUnlocked,
+} from '../data/config';
+import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
+import { EVOLUTIONS, RELICS, SYNERGY_DEFS, WEAPONS } from '../data/upgrades';
+import { createBeggarMesh } from '../scene/CharacterMeshes';
 import { randomSeedCode } from '../utils/rng';
 import { GameEngine } from '../game/GameEngine';
 
-type MenuTab = 'play' | 'coop' | 'upgrades' | 'codex';
+type MenuTab = 'play' | 'coop' | 'upgrades' | 'codex' | 'unlocks';
+
+interface CodexViewerCleanup {
+  dispose: () => void;
+}
 
 export class UIController {
   private readonly uiRoot: HTMLDivElement;
@@ -26,6 +45,9 @@ export class UIController {
   private toastTitle = '';
   private toastSub = '';
   private toastTimer = 0;
+  private resetConfirmPending = false;
+  private activeInspectorModal: HTMLDivElement | null = null;
+  private activeCodexViewer: CodexViewerCleanup | null = null;
 
   private minimapCanvas: HTMLCanvasElement | null = null;
   private hudHpFill: HTMLDivElement | null = null;
@@ -35,6 +57,7 @@ export class UIController {
   private hudEuroText: HTMLSpanElement | null = null;
   private hudDashText: HTMLSpanElement | null = null;
   private hudSkillText: HTMLSpanElement | null = null;
+  private hudBuffsWrap: HTMLDivElement | null = null;
   private hudTimerText: HTMLDivElement | null = null;
   private hudWaveText: HTMLDivElement | null = null;
   private hudBossWrap: HTMLDivElement | null = null;
@@ -57,6 +80,17 @@ export class UIController {
     }
   }
 
+  private closeInspectorModal(): void {
+    if (this.activeCodexViewer) {
+      this.activeCodexViewer.dispose();
+      this.activeCodexViewer = null;
+    }
+    if (this.activeInspectorModal) {
+      this.activeInspectorModal.remove();
+      this.activeInspectorModal = null;
+    }
+  }
+
   showAnnouncement(title: string, subtitle: string): void {
     this.toastTitle = title;
     this.toastSub = subtitle;
@@ -75,6 +109,11 @@ export class UIController {
   }
 
   renderState(state: GameState): void {
+    // Preserve scroll position inside .menu-body when re-rendering the MENU on same tab
+    const prevMenuScroll =
+      state === 'MENU' ? (this.uiRoot.querySelector('#menu-body')?.scrollTop ?? 0) : 0;
+
+    this.closeInspectorModal();
     this.uiRoot.innerHTML = '';
     this.minimapCanvas = null;
     this.lastLoadoutSignature = '';
@@ -84,7 +123,9 @@ export class UIController {
     if (state === 'TITLE') {
       this.renderTitleScreen();
     } else if (state === 'MENU') {
-      this.renderMenuScreen();
+      this.renderMenuScreen(prevMenuScroll);
+    } else if (state === 'MAP_SELECT') {
+      this.renderMapSelectScreen();
     } else if (state === 'ZOOMING') {
       this.renderZoomOverlay();
     } else if (state === 'PLAYING') {
@@ -130,20 +171,20 @@ export class UIController {
       </div>
 
       <div class="title-hero">
-        <div class="title-kicker">Il-Belt Valletta • Funtana tat-Tritoni → MCAST</div>
+        <div class="title-kicker">Malta • Valletta • Rabat • Tal-Qroqq • Mosta</div>
         <h1 class="title-logo">Għandek Ewro?</h1>
-        <p class="title-sub">Survive the Valletta commute down to Bus Bay A4 without losing your €1.</p>
+        <p class="title-sub">Survive Malta’s iconic streets, bus termini & car parks without losing your €1.</p>
       </div>
 
       <div class="title-actions">
-        <button class="btn-primary ui-interactive" id="btn-title-play">PLAY</button>
+        <button class="btn-primary ui-interactive" id="btn-title-play">PLAY <span class="key-badge">Enter</span></button>
         ${
           this.engine.joinRoomInput
             ? `<button class="btn-gold ui-interactive" id="btn-title-join-room">JOIN ROOM ${this.esc(this.engine.joinRoomInput)}</button>`
             : ''
         }
-        <div style="font-size:12px;color:rgba(255,255,255,0.78);text-shadow:0 2px 6px rgba(0,0,0,0.8)">
-          WASD / Arrows to Move • Mouse / Auto-Aim • Space to Dash • P2P Co-op
+        <div class="title-controls-note">
+          WASD Move • Space Dash • E Skill • Q Aim • F Auto-Fire • 1–3 Draft Cards • M Mute • P/Esc Pause
         </div>
       </div>
     `;
@@ -163,21 +204,24 @@ export class UIController {
     });
   }
 
-  private renderMenuScreen(): void {
+  private renderMenuScreen(restoreScrollTop = 0): void {
     const backdrop = document.createElement('div');
     backdrop.className = 'menu-backdrop ui-interactive';
 
     const panel = document.createElement('div');
     panel.className = 'menu-panel';
     const isClient = this.engine.net.role === 'client';
+    const activeDiff = isClient ? this.engine.net.hostDifficulty : this.engine.selectedDifficulty;
+    const activeMap = isClient ? this.engine.net.hostMapId : this.engine.selectedMap;
+    const activeNight = isClient ? this.engine.net.hostNightMode : this.engine.nightMode;
     const roomBadge =
       this.engine.net.role === 'solo'
         ? 'Solo'
-        : `Room ${this.engine.net.roomCode} (${this.engine.net.members.length}/4)`;
+        : `${this.engine.net.roomCode} (${this.engine.net.members.length}/4)`;
 
     panel.innerHTML = `
       <div class="menu-header">
-        <div style="display:flex;align-items:center;gap:12px">
+        <div style="display:flex;align-items:center;gap:10px">
           <button class="icon-btn" id="btn-menu-back">← Malta</button>
           <span class="menu-brand">Għandek Ewro?</span>
         </div>
@@ -185,7 +229,8 @@ export class UIController {
           <button class="tab-btn ${this.menuTab === 'play' ? 'active' : ''}" data-tab="play">Commute Setup</button>
           <button class="tab-btn ${this.menuTab === 'coop' ? 'active' : ''}" data-tab="coop">Co-op (${this.esc(roomBadge)})</button>
           <button class="tab-btn ${this.menuTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">Stipendju (${this.engine.saveData.stipendju})</button>
-          <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Valletta Codex</button>
+          <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Malta Codex</button>
+          <button class="tab-btn ${this.menuTab === 'unlocks' ? 'active' : ''}" data-tab="unlocks">Unlocks</button>
         </div>
         <button class="icon-btn" id="btn-menu-mute">${this.engine.saveData.muted ? '🔇' : '🔊'}</button>
       </div>
@@ -194,11 +239,11 @@ export class UIController {
         <div class="seed-box">
           <span style="font-size:13px;font-weight:700;color:#b6c7d9">Seed:</span>
           <input class="seed-input" id="input-seed" value="${this.esc(isClient ? this.engine.net.hostSeed || this.engine.seedInput : this.engine.seedInput)}" ${isClient ? 'disabled' : ''} />
-          <button class="btn-secondary" id="btn-rand-seed" ${isClient ? 'disabled' : ''}>🎲 Random</button>
+          <button class="btn-secondary" id="btn-rand-seed" ${isClient ? 'disabled' : ''}>🎲</button>
         </div>
-        <div style="display:flex;align-items:center;gap:12px">
-          <span style="font-size:13px;color:#b6c7d9">
-            ${DIFFICULTIES[isClient ? this.engine.net.hostDifficulty : this.engine.selectedDifficulty].name} • ${STUDENT_CLASSES[this.engine.selectedClass].name}
+        <div class="menu-footer-cta">
+          <span style="font-size:12.5px;color:#b6c7d9">
+            ${DIFFICULTIES[activeDiff].name} • ${MAP_CONFIGS[activeMap].name}${activeNight ? ' • 🌙 Night' : ''} • ${STUDENT_CLASSES[this.engine.selectedClass].name}
           </span>
           <button class="btn-gold" id="btn-start-run" ${isClient ? 'disabled' : ''}>
             ${isClient ? 'Waiting for Host...' : 'START COMMUTE →'}
@@ -214,7 +259,14 @@ export class UIController {
     if (this.menuTab === 'play') this.renderPlaySetupTab(body);
     else if (this.menuTab === 'coop') this.renderCoopTab(body);
     else if (this.menuTab === 'upgrades') this.renderMetaUpgradesTab(body);
-    else this.renderCodexTab(body);
+    else if (this.menuTab === 'codex') this.renderCodexTab(body);
+    else this.renderUnlocksTab(body);
+
+    if (restoreScrollTop > 0) {
+      requestAnimationFrame(() => {
+        body.scrollTop = restoreScrollTop;
+      });
+    }
 
     panel.querySelector('#btn-menu-back')?.addEventListener('click', () => this.engine.returnToTitle());
     panel.querySelector('#btn-menu-mute')?.addEventListener('click', () => {
@@ -224,6 +276,7 @@ export class UIController {
     panel.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.engine.sound.playMenuClick();
+        this.resetConfirmPending = false;
         this.menuTab = (btn as HTMLElement).dataset.tab as MenuTab;
         this.renderState('MENU');
       });
@@ -240,13 +293,19 @@ export class UIController {
       seedInputEl.value = nextSeed;
     });
     panel.querySelector('#btn-start-run')?.addEventListener('click', () => {
-      this.engine.startNewRun(seedInputEl.value);
+      if (this.engine.net.role === 'host') {
+        this.engine.openMapSelect();
+      } else {
+        this.engine.openMapSelect();
+      }
     });
   }
 
   private renderPlaySetupTab(container: HTMLDivElement): void {
     const isClient = this.engine.net.role === 'client';
     const activeDiff = isClient ? this.engine.net.hostDifficulty : this.engine.selectedDifficulty;
+    const activeNight = isClient ? this.engine.net.hostNightMode : this.engine.nightMode;
+
     const diffCards = (Object.keys(DIFFICULTIES) as DifficultyId[])
       .map((id) => {
         const d = DIFFICULTIES[id];
@@ -267,18 +326,41 @@ export class UIController {
     const classCards = (Object.keys(STUDENT_CLASSES) as ClassId[])
       .map((id) => {
         const c = STUDENT_CLASSES[id];
-        const sel = this.engine.selectedClass === id ? 'selected' : '';
+        const unlocked = this.engine.saveData.unlockedClasses.includes(id);
+        const sel = unlocked && this.engine.selectedClass === id ? 'selected' : '';
         const wDef = WEAPONS[c.startingWeapon];
-        return `
-          <div class="select-card ${sel}" data-class="${id}">
-            <div class="card-title-row">
-              <span class="card-title">${c.name}</span>
-              <img class="shop-icon-img" style="width:30px;height:30px" src="${wDef.icon}" alt="${this.esc(wDef.name)}" />
+        const canAfford = this.engine.saveData.stipendju >= c.unlockCost;
+
+        if (!unlocked) {
+          return `
+            <div class="select-card locked-class" data-class="${id}" data-unlocked="0">
+              <div class="card-title-row">
+                <span class="card-title">🔒 ${this.esc(c.name)}</span>
+                <span class="card-tag">LOCKED</span>
+              </div>
+              <div class="card-sub">MCAST Classified Institute</div>
+              <div class="card-desc">
+                Course capabilities, signature weapon, and exclusive items are classified until unlocked.
+              </div>
+              <div style="margin-top:auto;padding-top:8px">
+                <button class="btn-gold" data-unlock-class="${id}" style="width:100%;padding:8px 10px;font-size:12px" ${canAfford ? '' : 'disabled'}>
+                  Unlock Course (${c.unlockCost} 🎓)
+                </button>
+              </div>
             </div>
-            <div class="card-sub">${c.institute}</div>
-            <div class="card-desc">${c.description}</div>
+          `;
+        }
+
+        return `
+          <div class="select-card ${sel}" data-class="${id}" data-unlocked="1">
+            <div class="card-title-row">
+              <span class="card-title">${this.esc(c.name)}</span>
+              <img class="shop-icon-img" style="width:32px;height:32px" src="${wDef.icon}" alt="${this.esc(wDef.name)}" />
+            </div>
+            <div class="card-sub">${this.esc(c.institute)}</div>
+            <div class="card-desc">${this.esc(c.description)}</div>
             <div style="font-size:11px;color:#ffd94a;margin-top:4px">
-              Active (E/RMB): <strong>${c.activeName}</strong>
+              Active (E/RMB): <strong>${this.esc(c.activeName)}</strong>
             </div>
           </div>
         `;
@@ -286,10 +368,17 @@ export class UIController {
       .join('');
 
     container.innerHTML = `
-      <div class="section-label">1. Select Difficulty ${isClient ? '(Controlled by Host)' : '(Diffikultà)'}</div>
+      <div class="section-label">1. Select Difficulty & Atmosphere ${isClient ? '(Controlled by Host)' : '(Diffikultà)'}</div>
       <div class="grid-4">${diffCards}</div>
-      <div class="section-label">2. Select MCAST Student Course (8 Institutes)</div>
-      <div class="grid-4">${classCards}</div>
+      <div class="select-card ${activeNight ? 'selected' : ''}" id="card-night-toggle" style="margin-bottom:16px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;${isClient ? 'opacity:0.75;cursor:default' : ''}">
+        <div>
+          <div class="card-title">🌙 Night Mode ${activeNight ? '(ACTIVE)' : '(OFF)'}</div>
+          <div class="card-desc">Reduced lantern vision • 2× Enemy Damage Taken • 2×+ Scaling Enemy Spawns • +50% Stipendju</div>
+        </div>
+        <span class="card-tag" style="color:${activeNight ? '#ffd94a' : '#b6c7d9'}">${activeNight ? 'ENABLED' : 'DAYLIGHT'}</span>
+      </div>
+      <div class="section-label">2. Select MCAST Student Course (${Object.keys(STUDENT_CLASSES).length} Institutes • Stipendju: 🎓 ${this.engine.saveData.stipendju})</div>
+      <div class="grid-3">${classCards}</div>
     `;
 
     if (!isClient) {
@@ -300,18 +389,58 @@ export class UIController {
           this.renderState('MENU');
         });
       });
+      container.querySelector('#card-night-toggle')?.addEventListener('click', () => {
+        this.engine.sound.playMenuClick();
+        this.engine.setNightMode(!this.engine.nightMode);
+      });
     }
     container.querySelectorAll('[data-class]').forEach((el) => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('[data-unlock-class]')) return;
+        const card = el as HTMLElement;
+        if (card.dataset.unlocked !== '1') return;
         this.engine.sound.playMenuClick();
-        this.engine.setSelectedClass((el as HTMLElement).dataset.class as ClassId);
+        this.engine.setSelectedClass(card.dataset.class as ClassId);
         this.renderState('MENU');
+      });
+    });
+    container.querySelectorAll('[data-unlock-class]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = (btn as HTMLElement).dataset.unlockClass as ClassId;
+        if (this.engine.unlockClass(cid)) {
+          this.renderState('MENU');
+        }
       });
     });
   }
 
   private renderCoopTab(container: HTMLDivElement): void {
     const net = this.engine.net;
+    const isClient = net.role === 'client';
+    const activeMap = isClient ? net.hostMapId : this.engine.selectedMap;
+    const activeDiff = isClient ? net.hostDifficulty : this.engine.selectedDifficulty;
+    const activeNight = isClient ? net.hostNightMode : this.engine.nightMode;
+
+    const mapBtns = MAP_ORDER.map(
+      (id) =>
+        `<button class="speed-pill-btn ${activeMap === id ? 'active' : ''}" data-room-map="${id}" ${isClient ? 'disabled' : ''}>${MAP_CONFIGS[id].name}</button>`
+    ).join('');
+
+    const diffBtns = (Object.keys(DIFFICULTIES) as DifficultyId[])
+      .map(
+        (id) =>
+          `<button class="speed-pill-btn ${activeDiff === id ? 'active' : ''}" data-room-diff="${id}" ${isClient ? 'disabled' : ''}>${DIFFICULTIES[id].name}</button>`
+      )
+      .join('');
+
+    const classOpts = this.engine.saveData.unlockedClasses
+      .map(
+        (cid) =>
+          `<button class="speed-pill-btn ${this.engine.selectedClass === cid ? 'active' : ''}" data-room-class="${cid}">${STUDENT_CLASSES[cid].name.replace(' Student', '')}</button>`
+      )
+      .join('');
+
     const rosterHtml =
       net.members.length === 0
         ? `<div class="card-desc">No active room yet. Host a room or enter your friend's code!</div>`
@@ -335,17 +464,17 @@ export class UIController {
         </div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap">
           <input class="seed-input" id="input-nick" value="${this.esc(this.engine.playerName)}" maxlength="18" style="width:210px" />
-          <span class="card-desc">Direct WebRTC DataChannel • Works on GitHub Pages with no game server.</span>
+          <span class="card-desc">Co-op rules: Global Pause • Local Settings • Speed-up disabled (1x) • Run Unfocused locked ON.</span>
         </div>
       </div>
 
-      <div class="grid-2">
+      <div class="grid-2" style="margin-bottom:14px">
         <div class="select-card" style="cursor:default">
           <div class="card-title-row">
             <span class="card-title">Host a Room</span>
             <span class="card-tag">${net.role === 'host' ? `${net.members.length}/4` : 'Host'}</span>
           </div>
-          <div class="card-desc">Generate a room code and hand it to your friends so they join directly.</div>
+          <div class="card-desc">Generate a room code and share it directly.</div>
           ${
             net.role === 'host'
               ? `
@@ -369,7 +498,7 @@ export class UIController {
             <span class="card-title">Join Friend's Room</span>
             <span class="card-tag">${net.role === 'client' ? 'Connected' : 'Client'}</span>
           </div>
-          <div class="card-desc">Enter the 5-character code from your friend and join their commute.</div>
+          <div class="card-desc">Enter the 5-character code from your friend to join their commute.</div>
           <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
             <input class="seed-input" id="input-join-code" placeholder="E.g. M8K4P" value="${this.esc(this.engine.joinRoomInput)}" maxlength="8" style="text-transform:uppercase;width:140px" />
             ${
@@ -381,14 +510,27 @@ export class UIController {
         </div>
       </div>
 
-      <div class="section-label" style="margin-top:16px">Lobby Roster</div>
+      <div class="select-card" style="margin-bottom:14px;cursor:default">
+        <div class="card-title-row">
+          <span class="card-title">Room Settings ${isClient ? '(Synced from Host)' : '(Adjust Directly in Room)'}</span>
+          <button class="speed-pill-btn ${activeNight ? 'active' : ''}" id="btn-room-night" ${isClient ? 'disabled' : ''}>
+            🌙 Night Mode: ${activeNight ? 'ON' : 'OFF'}
+          </button>
+        </div>
+        <div class="card-sub" style="margin-top:4px">Malta Location</div>
+        <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">${mapBtns}</div>
+        <div class="card-sub" style="margin-top:6px">Difficulty</div>
+        <div class="speed-pill-row" style="grid-template-columns:repeat(4,1fr)">${diffBtns}</div>
+        <div class="card-sub" style="margin-top:6px">Your MCAST Course</div>
+        <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(95px,1fr))">${classOpts}</div>
+      </div>
+
+      <div class="section-label">Lobby Roster</div>
       <div class="lobby-roster">${rosterHtml}</div>
     `;
 
     const nickEl = container.querySelector('#input-nick') as HTMLInputElement;
-    nickEl?.addEventListener('change', () => {
-      this.engine.setPlayerName(nickEl.value);
-    });
+    nickEl?.addEventListener('change', () => this.engine.setPlayerName(nickEl.value));
 
     const joinCodeEl = container.querySelector('#input-join-code') as HTMLInputElement;
     joinCodeEl?.addEventListener('input', () => {
@@ -402,7 +544,9 @@ export class UIController {
         this.engine.playerName,
         this.engine.selectedClass,
         this.engine.selectedDifficulty,
-        this.engine.seedInput
+        this.engine.seedInput,
+        this.engine.selectedMap,
+        this.engine.nightMode
       );
     });
 
@@ -410,6 +554,37 @@ export class UIController {
       this.engine.sound.playMenuClick();
       this.engine.setPlayerName(nickEl.value);
       net.joinRoom(joinCodeEl.value, this.engine.playerName, this.engine.selectedClass);
+    });
+
+    container.querySelectorAll('[data-room-map]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isClient) return;
+        this.engine.sound.playMenuClick();
+        this.engine.setSelectedMap((btn as HTMLElement).dataset.roomMap as MapId);
+      });
+    });
+
+    container.querySelectorAll('[data-room-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isClient) return;
+        this.engine.sound.playMenuClick();
+        this.engine.setSelectedDifficulty((btn as HTMLElement).dataset.roomDiff as DifficultyId);
+        this.renderState('MENU');
+      });
+    });
+
+    container.querySelector('#btn-room-night')?.addEventListener('click', () => {
+      if (isClient) return;
+      this.engine.sound.playMenuClick();
+      this.engine.setNightMode(!this.engine.nightMode);
+    });
+
+    container.querySelectorAll('[data-room-class]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.engine.sound.playMenuClick();
+        this.engine.setSelectedClass((btn as HTMLElement).dataset.roomClass as ClassId);
+        this.renderState('MENU');
+      });
     });
 
     container.querySelector('#btn-copy-code')?.addEventListener('click', () => {
@@ -432,21 +607,28 @@ export class UIController {
     const cards = (Object.keys(META_UPGRADES) as MetaUpgradeId[])
       .map((id) => {
         const u = META_UPGRADES[id];
-        const rank = this.engine.saveData.metaUpgrades[id];
+        const rank = this.engine.saveData.metaUpgrades[id] ?? 0;
         const maxed = rank >= u.maxRank;
-        const cost = u.baseCost + rank * u.costStep;
+        const cost = getMetaUpgradeCost(id, this.engine.saveData);
         const canAfford = this.engine.saveData.stipendju >= cost && !maxed;
+
+        let dotsHtml = '<div class="rank-dots">';
+        for (let d = 0; d < u.maxRank; d++) {
+          dotsHtml += `<span class="rank-dot ${d < rank ? 'filled' : ''}"></span>`;
+        }
+        dotsHtml += '</div>';
+
         return `
-          <div class="select-card">
+          <div class="select-card" style="cursor:default">
             <div class="card-title-row">
-              <span class="card-title">${u.name}</span>
-              <span class="card-tag">Rank ${rank}/${u.maxRank}</span>
+              <span class="card-title">${this.esc(u.name)}</span>
+              ${dotsHtml}
             </div>
-            <div class="card-sub">${u.subtitle}</div>
-            <div class="card-desc">${u.description}</div>
-            <div style="margin-top:8px">
-              <button class="btn-secondary" data-buy-meta="${id}" ${!canAfford ? 'disabled' : ''}>
-                ${maxed ? 'MAXED' : `Upgrade • ${cost} Stipendju`}
+            <div class="card-sub">${this.esc(u.subtitle)}</div>
+            <div class="card-desc">${this.esc(u.description)}</div>
+            <div style="margin-top:auto;padding-top:8px">
+              <button class="btn-secondary" style="width:100%" data-buy-meta="${id}" ${!canAfford ? 'disabled' : ''}>
+                ${maxed ? '★ MAXED' : `Upgrade • ${cost} 🎓`}
               </button>
             </div>
           </div>
@@ -455,8 +637,25 @@ export class UIController {
       .join('');
 
     container.innerHTML = `
-      <div class="section-label">Permanent MCAST Stipendju Upgrades</div>
+      <div class="section-label">Permanent MCAST Stipendju Upgrades (Costs scale with total unlocked ranks)</div>
       <div class="grid-3">${cards}</div>
+      <div class="select-card" style="margin-top:18px;border-color:rgba(214,60,60,0.5);cursor:default">
+        <div class="card-title-row">
+          <span class="card-title" style="color:#ff9494">Save Management</span>
+          <span class="card-tag">Local Storage</span>
+        </div>
+        <div class="card-desc">Reset your entire progression, Stipendju balance, unlocked classes, and Codex back to a clean start.</div>
+        <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap">
+          ${
+            this.resetConfirmPending
+              ? `
+            <button class="btn-secondary" id="btn-confirm-reset" style="border-color:#ff4538;background:rgba(168,28,28,0.85);color:#ffffff">Confirm Wipe Everything?</button>
+            <button class="btn-secondary" id="btn-cancel-reset">Cancel</button>
+          `
+              : `<button class="btn-secondary" id="btn-request-reset" style="border-color:#d63c3c;color:#ff9494">Reset Save Data</button>`
+          }
+        </div>
+      </div>
     `;
 
     container.querySelectorAll('[data-buy-meta]').forEach((btn) => {
@@ -467,6 +666,19 @@ export class UIController {
         }
       });
     });
+
+    container.querySelector('#btn-request-reset')?.addEventListener('click', () => {
+      this.resetConfirmPending = true;
+      this.renderState('MENU');
+    });
+    container.querySelector('#btn-cancel-reset')?.addEventListener('click', () => {
+      this.resetConfirmPending = false;
+      this.renderState('MENU');
+    });
+    container.querySelector('#btn-confirm-reset')?.addEventListener('click', () => {
+      this.resetConfirmPending = false;
+      this.engine.resetSaveFromScratch();
+    });
   }
 
   private renderCodexTab(container: HTMLDivElement): void {
@@ -475,14 +687,17 @@ export class UIController {
       .map((t) => {
         const b = BEGGARS[t];
         const known = discBeggars.has(t);
+        const mapNames = b.maps.map((m) => MAP_CONFIGS[m].name.split('—')[0].trim()).join(' • ');
         return `
-          <div class="select-card">
+          <div class="select-card ${known ? '' : 'locked-class'}" ${known ? `data-codex-enemy="${t}"` : 'title="Encounter on Malta maps to unlock"'}>
             <div class="card-title-row">
-              <span class="card-title">${known ? b.name : '???'}</span>
-              <span class="card-tag">${b.isBoss ? 'BOSS' : 'Plaza'}</span>
+              <span class="card-title">${known ? this.esc(b.name) : '???'}</span>
+              <span class="card-tag">${b.isBoss ? 'BOSS' : this.esc(mapNames)}</span>
             </div>
-            <div class="card-sub">${known ? b.title : 'Encounter in Valletta to unlock'}</div>
-            <div class="card-desc">${known ? `${b.attireDesc} — ${b.codexLore}` : 'Unknown Valletta commuter obstacle.'}</div>
+            <div class="card-sub">${known ? this.esc(b.title) : `Found in: ${this.esc(mapNames)}`}</div>
+            <div class="card-desc">
+              ${known ? `${this.esc(b.attireDesc)}<br><strong style="color:#ffd94a">Click to inspect 3D model & scaling →</strong>` : 'Unknown Malta encounter — play maps to discover.'}
+            </div>
           </div>
         `;
       })
@@ -490,74 +705,397 @@ export class UIController {
 
     const historyHtml =
       this.engine.saveData.runHistory.length === 0
-        ? `<div class="card-desc">No commutes recorded yet. Start from Triton Fountain!</div>`
+        ? `<div class="card-desc">No commutes recorded yet. Start across Malta!</div>`
         : this.engine.saveData.runHistory
             .slice(0, 6)
-            .map(
-              (r) => `
-          <div class="select-card">
+            .map((r) => {
+              const mapLabel = r.mapId ? MAP_CONFIGS[r.mapId].name : 'Valletta';
+              return `
+          <div class="select-card" style="cursor:default">
             <div class="card-title-row">
-              <span class="card-title">${r.victory ? '🚌 Boarded 82' : '💸 Cornered'} • ${DIFFICULTIES[r.difficulty].name}</span>
+              <span class="card-title">${r.victory ? '🚌 Extracted' : '💸 Cornered'} • ${this.esc(mapLabel)}</span>
               <span class="card-tag">Score ${r.score}</span>
             </div>
             <div class="card-desc">
-              ${STUDENT_CLASSES[r.classId].name} • Kills ${r.kills} • Seed ${this.esc(r.seed)} • +${r.stipendjuEarned} Stipendju
+              ${DIFFICULTIES[r.difficulty].name}${r.nightMode ? ' 🌙' : ''} • ${STUDENT_CLASSES[r.classId].name} • Kills ${r.kills} • +${r.stipendjuEarned} 🎓
             </div>
           </div>
-        `
-            )
+        `;
+            })
             .join('');
 
     container.innerHTML = `
-      <div class="section-label">Discovered Beggars (${discBeggars.size}/${Object.keys(BEGGARS).length})</div>
+      <div class="section-label">Malta Codex — Discovered Encounters (${discBeggars.size}/${Object.keys(BEGGARS).length})</div>
       <div class="grid-2" style="margin-bottom:16px">${beggarHtml}</div>
       <div class="section-label">Recent Commutes (Runs: ${this.engine.saveData.totalRuns} • Wins: ${this.engine.saveData.totalVictories})</div>
       <div class="grid-3">${historyHtml}</div>
     `;
+
+    container.querySelectorAll('[data-codex-enemy]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const type = (el as HTMLElement).dataset.codexEnemy as BeggarType;
+        this.openCodexEnemyModal(type);
+      });
+    });
+  }
+
+  private openCodexEnemyModal(type: BeggarType): void {
+    this.closeInspectorModal();
+    const def = BEGGARS[type];
+    const mapList = def.maps.map((m) => MAP_CONFIGS[m].name).join(' • ');
+    const phrasesHtml = def.phrases.map((p) => `<span class="stat-chip">"${this.esc(p)}"</span>`).join('');
+
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay ui-interactive';
+    modal.style.zIndex = '50';
+    modal.innerHTML = `
+      <div class="modal-box" style="max-width:740px">
+        <div class="modal-header" style="margin-bottom:12px">
+          <div class="modal-title">${this.esc(def.name)}</div>
+          <div class="modal-sub">${this.esc(def.title)} • ${def.isBoss ? 'BOSS' : 'Malta Enemy'}</div>
+        </div>
+        <div class="codex-modal-grid">
+          <div>
+            <div class="codex-3d-stage" id="codex-3d-stage"></div>
+            <div style="text-align:center;font-size:11px;color:#b6c7d9;margin-top:6px">Drag to rotate in 3D</div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;text-align:left">
+            <div class="card-stat-preview" style="margin-top:0">
+              Base Ħajja: ${def.maxHp} • Damage: ${def.contactDamage} • Speed: ${def.speed.toFixed(1)}
+            </div>
+            <div style="font-size:12.5px;color:#ffd94a;font-weight:700">Scaling: ${this.esc(def.scalingNote)}</div>
+            <div style="font-size:12.5px;color:#34d6c4;font-weight:700">Found In: ${this.esc(mapList)}</div>
+            <div style="font-size:13px;color:#e6f2ff;line-height:1.4">${this.esc(def.codexLore)}</div>
+            <div style="font-size:12px;color:#b6c7d9">Attire: ${this.esc(def.attireDesc)}</div>
+            <div style="font-size:11px;font-weight:800;color:#f5c644;margin-top:4px">Signature Phrases:</div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap">${phrasesHtml}</div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="btn-close-codex-modal">Close Inspector</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    this.activeInspectorModal = modal;
+
+    const stage = modal.querySelector('#codex-3d-stage') as HTMLDivElement;
+    const w = 240;
+    const h = 240;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(w, h);
+    stage.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 30);
+    camera.position.set(0, def.isBoss ? 2.4 : 1.9, def.isBoss ? 5.2 : 3.9);
+    camera.lookAt(0, def.isBoss ? 1.25 : 0.9, 0);
+
+    scene.add(new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 1.0));
+    const key = new THREE.DirectionalLight(0xfff1cc, 1.45);
+    key.position.set(3, 5, 4);
+    scene.add(key);
+
+    const ped = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.25, 0.2, 24),
+      new THREE.MeshStandardMaterial({ color: 0xdcc59b, roughness: 0.78 })
+    );
+    ped.position.y = -0.1;
+    scene.add(ped);
+
+    const actor = createBeggarMesh(type);
+    scene.add(actor.root);
+
+    let dragging = false;
+    let lastX = 0;
+    let yaw = 0.35;
+    let autoSpin = true;
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      autoSpin = false;
+      lastX = e.clientX;
+      renderer.domElement.setPointerCapture(e.pointerId);
+    });
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      lastX = e.clientX;
+      yaw += dx * 0.014;
+    });
+    const stopDrag = () => {
+      dragging = false;
+    };
+    renderer.domElement.addEventListener('pointerup', stopDrag);
+    renderer.domElement.addEventListener('pointercancel', stopDrag);
+
+    let rafId = 0;
+    let lastT = performance.now();
+    const animate = (now: number) => {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      if (autoSpin) yaw += dt * 0.65;
+      actor.bodyGroup.rotation.y = yaw;
+      if (actor.bossRing) actor.bossRing.rotation.z += dt * 1.4;
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(animate);
+    };
+    rafId = requestAnimationFrame(animate);
+
+    this.activeCodexViewer = {
+      dispose: () => {
+        cancelAnimationFrame(rafId);
+        renderer.dispose();
+      },
+    };
+
+    modal.querySelector('#btn-close-codex-modal')?.addEventListener('click', () => this.closeInspectorModal());
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) this.closeInspectorModal();
+    });
+  }
+
+  private renderUnlocksTab(container: HTMLDivElement): void {
+    const save = this.engine.saveData;
+    const discW = new Set(save.discoveredWeapons);
+    const discR = new Set(save.discoveredRelics);
+    const discE = new Set(save.discoveredEvolutions);
+
+    const weaponCards = (Object.keys(WEAPONS) as WeaponId[])
+      .map((id) => {
+        const w = WEAPONS[id];
+        const unlocked = isWeaponUnlocked(id, save) && discW.has(id);
+        return `
+          <div class="unlock-tile ${unlocked ? '' : 'locked'}" ${unlocked ? `data-unlock-wpn="${id}"` : 'title="(???)"'}>
+            <img class="shop-icon-img" src="${w.icon}" alt="${unlocked ? this.esc(w.name) : '???'}" />
+            <div style="text-align:left;min-width:0">
+              <div class="card-title" style="font-size:13px">${unlocked ? this.esc(w.name) : '???'}</div>
+              <div class="card-sub" style="font-size:11px">${unlocked ? this.esc(w.malteseTag) : '(???)'}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const evoCards = (Object.keys(EVOLUTIONS) as EvolutionId[])
+      .map((id) => {
+        const e = EVOLUTIONS[id];
+        const unlocked = isEvolutionUnlocked(id, save) && discE.has(id);
+        return `
+          <div class="unlock-tile ${unlocked ? '' : 'locked'}" ${unlocked ? `data-unlock-evo="${id}"` : 'title="(???)"'}>
+            <img class="shop-icon-img" src="${e.icon}" alt="${unlocked ? this.esc(e.name) : '???'}" />
+            <div style="text-align:left;min-width:0">
+              <div class="card-title" style="font-size:13px">${unlocked ? this.esc(e.name) : '???'}</div>
+              <div class="card-sub" style="font-size:11px">${unlocked ? 'Maltese Evolution' : '(???)'}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const relicCards = (Object.keys(RELICS) as RelicId[])
+      .map((id) => {
+        const r = RELICS[id];
+        const unlocked = isRelicUnlocked(id, save) && discR.has(id);
+        return `
+          <div class="unlock-tile ${unlocked ? '' : 'locked'}" ${unlocked ? `data-unlock-rel="${id}"` : 'title="(???)"'}>
+            <img class="shop-icon-img" src="${r.icon}" alt="${unlocked ? this.esc(r.name) : '???'}" />
+            <div style="text-align:left;min-width:0">
+              <div class="card-title" style="font-size:13px">${unlocked ? this.esc(r.name) : '???'}</div>
+              <div class="card-sub" style="font-size:11px">${unlocked ? this.esc(r.malteseTag) : '(???)'}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    container.innerHTML = `
+      <div class="section-label">Unlocked Weapons (${Array.from(discW).filter((id) => isWeaponUnlocked(id, save)).length}/${Object.keys(WEAPONS).length})</div>
+      <div class="unlocks-grid" style="margin-bottom:16px">${weaponCards}</div>
+      <div class="section-label">Unlocked Evolutions (${Array.from(discE).filter((id) => isEvolutionUnlocked(id, save)).length}/${Object.keys(EVOLUTIONS).length})</div>
+      <div class="unlocks-grid" style="margin-bottom:16px">${evoCards}</div>
+      <div class="section-label">Unlocked Accessories (${Array.from(discR).filter((id) => isRelicUnlocked(id, save)).length}/${Object.keys(RELICS).length})</div>
+      <div class="unlocks-grid">${relicCards}</div>
+    `;
+
+    container.querySelectorAll('[data-unlock-wpn]').forEach((el) => {
+      el.addEventListener('click', () => this.openItemInspector('weapon', (el as HTMLElement).dataset.unlockWpn!));
+    });
+    container.querySelectorAll('[data-unlock-evo]').forEach((el) => {
+      el.addEventListener('click', () => this.openItemInspector('evolution', (el as HTMLElement).dataset.unlockEvo!));
+    });
+    container.querySelectorAll('[data-unlock-rel]').forEach((el) => {
+      el.addEventListener('click', () => this.openItemInspector('relic', (el as HTMLElement).dataset.unlockRel!));
+    });
+  }
+
+  private openItemInspector(kind: 'weapon' | 'evolution' | 'relic', id: string): void {
+    this.closeInspectorModal();
+    let title = '';
+    let sub = '';
+    let icon = '';
+    let desc = '';
+    let stats = '';
+
+    if (kind === 'weapon') {
+      const w = WEAPONS[id as WeaponId];
+      title = w.name;
+      sub = `Weapon • ${w.malteseTag}`;
+      icon = w.icon;
+      desc = w.description;
+      const lv1 = w.levels[0];
+      const lv10 = w.levels[Math.min(9, w.levels.length - 1)];
+      const evoLine = w.evolutionId ? `Evolves with ${RELICS[w.evolutionRelic!].name} → ${EVOLUTIONS[w.evolutionId].name}` : 'Standalone Arsenal';
+      stats = `Lv.1: DMG ${lv1.damage}, CD ${lv1.cooldown}s, Range ${lv1.range}m • Lv.10: DMG ${lv10.damage}, CD ${lv10.cooldown}s, Count ${lv10.count} • ${evoLine}`;
+    } else if (kind === 'evolution') {
+      const e = EVOLUTIONS[id as EvolutionId];
+      title = e.name;
+      sub = 'Maltese Evolution';
+      icon = e.icon;
+      desc = e.description;
+      stats = `Requires: ${WEAPONS[e.weaponId].name} (Lv.4+) + ${RELICS[e.relicId].name}`;
+    } else {
+      const r = RELICS[id as RelicId];
+      title = r.name;
+      sub = `Accessory • ${r.malteseTag}`;
+      icon = r.icon;
+      desc = r.description;
+      stats = 'Equips in Accessory slot • +48% scaling potency per level (Lv.1–5+, boosted by Livell Extra)';
+    }
+
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay ui-interactive';
+    modal.style.zIndex = '50';
+    modal.innerHTML = `
+      <div class="modal-box" style="max-width:520px;text-align:center">
+        <div class="card-icon-frame" style="width:128px;height:128px">
+          <img class="card-icon-img" src="${icon}" alt="${this.esc(title)}" />
+        </div>
+        <div class="modal-title" style="font-size:22px">${this.esc(title)}</div>
+        <div class="modal-sub">${this.esc(sub)}</div>
+        <p style="font-size:13.5px;color:#d8e6f2;line-height:1.45;margin:12px 0">${this.esc(desc)}</p>
+        <div class="card-stat-preview">${this.esc(stats)}</div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="btn-close-item-modal">Close</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    this.activeInspectorModal = modal;
+    modal.querySelector('#btn-close-item-modal')?.addEventListener('click', () => this.closeInspectorModal());
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) this.closeInspectorModal();
+    });
+  }
+
+  private renderMapSelectScreen(): void {
+    const shownId = this.engine.hoveredMap ?? this.engine.selectedMap;
+    const cfg = MAP_CONFIGS[shownId];
+    const selectedCfg = MAP_CONFIGS[this.engine.selectedMap];
+    const coinPct = Math.round(cfg.coinDropMult * 100);
+
+    const chipsHtml = MAP_ORDER.map((id) => {
+      const m = MAP_CONFIGS[id];
+      const active = this.engine.selectedMap === id ? 'active' : '';
+      return `<button class="speed-pill-btn ${active}" data-map-chip="${id}">${this.esc(m.name)}</button>`;
+    }).join('');
+
+    const wrap = document.createElement('div');
+    wrap.className = 'map-select-overlay';
+    wrap.innerHTML = `
+      <div class="map-select-top">
+        <button class="icon-btn ui-interactive" id="btn-map-back">← Back to Setup</button>
+        <div class="pill-badge">Click a glowing Malta location marker (hover to inspect)</div>
+        <button class="icon-btn ui-interactive ${this.engine.nightMode ? 'night-active' : ''}" id="btn-map-night">
+          ${this.engine.nightMode ? '🌙 Night Mode: ON (2× DMG & Crowd)' : '☀️ Daylight Mode'}
+        </button>
+      </div>
+
+      <div class="map-select-bottom">
+        <div class="map-info-card ui-interactive">
+          <div class="card-title-row">
+            <span class="modal-title" style="font-size:21px">${this.esc(cfg.name)}</span>
+            <span class="card-tag" style="color:#ffd94a">${this.esc(cfg.difficultyLabel)}</span>
+          </div>
+          <div class="card-sub" style="font-size:13px">${this.esc(cfg.malteseName)} • ${cfg.endlessOnly ? 'ENDLESS ONLY' : `${Math.round(cfg.durationSec / 60)}:00 Survival`} • ${coinPct}% Coin Drops</div>
+          <p class="card-desc" style="margin:6px 0">${this.esc(cfg.description)}</p>
+          <div style="font-size:11.5px;color:#9ff7ec">
+            Encounters: ${cfg.enemyTypes.map((e) => this.esc(BEGGARS[e].name)).join(' • ')}
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
+            <div class="map-chip-bar">${chipsHtml}</div>
+            <button class="btn-gold" id="btn-map-launch">
+              START ${this.esc(selectedCfg.name.toUpperCase())} →
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    this.uiRoot.appendChild(wrap);
+
+    wrap.querySelector('#btn-map-back')?.addEventListener('click', () => this.engine.openPlayMenu());
+    wrap.querySelector('#btn-map-night')?.addEventListener('click', () => {
+      this.engine.sound.playMenuClick();
+      this.engine.setNightMode(!this.engine.nightMode);
+    });
+    wrap.querySelectorAll('[data-map-chip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.engine.sound.playMenuClick();
+        this.engine.setSelectedMap((btn as HTMLElement).dataset.mapChip as MapId);
+      });
+    });
+    wrap.querySelector('#btn-map-launch')?.addEventListener('click', () => {
+      this.engine.startNewRun();
+    });
   }
 
   private renderZoomOverlay(): void {
+    const mapCfg = MAP_CONFIGS[this.engine.selectedMap];
     const el = document.createElement('div');
     el.style.cssText =
       'position:absolute;bottom:34px;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:999px;background:rgba(15,33,54,0.86);border:1px solid rgba(245,198,68,0.6);font-weight:800;letter-spacing:0.05em;';
-    el.textContent = 'Arriving at Valletta — Funtana tat-Tritoni...';
+    el.textContent = `Arriving at ${mapCfg.name} — ${mapCfg.malteseName}...`;
     this.uiRoot.appendChild(el);
   }
 
   private renderHud(): void {
     const run = this.engine.run;
     if (!run) return;
+    const mapCfg = MAP_CONFIGS[run.mapId];
 
     const hud = document.createElement('div');
     hud.className = 'hud-layer';
     hud.innerHTML = `
+      ${run.nightMode ? '<div class="night-vignette"></div>' : ''}
       <div class="hud-top">
         <div class="hud-left-col" style="display:flex;flex-direction:column;gap:6px">
           <div class="hud-panel hud-left">
             <div>
-              <div class="bar-row"><span>Sabar (HP)</span><span id="hud-hp-txt">100/100</span></div>
+              <div class="bar-row"><span>Ħajja (HP)</span><span id="hud-hp-txt">100/100</span></div>
               <div class="progress-track"><div class="progress-fill-hp" id="hud-hp-fill"></div></div>
             </div>
-            <div>
-              <div class="bar-row"><span class="level-pill" id="hud-lvl-txt">LEVEL 1</span><span id="hud-euro-txt" style="color:#ffd94a">€5</span></div>
-              <div class="progress-track"><div class="progress-fill-xp" id="hud-xp-fill"></div></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:800">
+              <span style="color:#b6c7d9">Wallet</span>
+              <span id="hud-euro-txt" style="color:#ffd94a">€5</span>
             </div>
             <div class="hud-stat-chips">
               <span class="stat-chip" id="hud-dash-txt">Dash: Ready</span>
               <span class="stat-chip" id="hud-skill-txt">Skill (E): Ready</span>
             </div>
+            <div class="hud-stat-chips" id="hud-buffs"></div>
           </div>
           <div class="coop-teammates" id="hud-mates"></div>
         </div>
 
         <div class="hud-center">
           <div class="hud-panel zone-banner">
-            <div class="zone-name" id="hud-zone-name">${ZONES[run.zoneIndex].name}</div>
-            <div class="hud-timer-box" id="hud-timer-txt">00:00 / 10:00</div>
+            <div class="zone-name" id="hud-zone-name">${run.mapId === 'valletta' ? ZONES[run.zoneIndex].name : this.esc(mapCfg.name)}${run.nightMode ? ' 🌙' : ''}</div>
+            <div class="hud-timer-box" id="hud-timer-txt">00:00</div>
             <div class="hud-timer-sub" id="hud-wave-txt">Next Boss in 02:00</div>
           </div>
           <div class="boss-bar-wrap" id="hud-boss-wrap" style="display:none">
-            <div class="bar-row"><span id="hud-boss-name" style="color:#ffd94a">BOSS</span><span>Valletta Threat</span></div>
+            <div class="bar-row"><span id="hud-boss-name" style="color:#ffd94a">BOSS</span><span>Malta Threat</span></div>
             <div class="progress-track"><div class="progress-fill-boss" id="hud-boss-fill"></div></div>
           </div>
           <div class="toast-banner" id="hud-toast" style="display:none"></div>
@@ -568,29 +1106,37 @@ export class UIController {
             <canvas class="minimap-canvas" id="hud-minimap" width="124" height="156"></canvas>
           </div>
           <div class="hud-toggles ui-interactive">
-            <button class="icon-btn" id="btn-hud-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
+            <button class="icon-btn" id="btn-hud-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire (F): ON' : 'Auto-Fire (F): OFF'}</button>
             <button class="icon-btn" id="btn-hud-autoaim">${this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)'}</button>
-            <button class="icon-btn" id="btn-hud-pause">⏸ Esc</button>
+            <button class="icon-btn" id="btn-hud-pause">⏸ P / Esc</button>
           </div>
         </div>
       </div>
 
       <div class="hud-bottom">
         <div class="controls-hint">
-          WASD Move • Space Dash • E / RMB Skill • Q Toggle Aim • Scroll Zoom • Seed: <strong>${this.esc(run.seed)}</strong>
+          WASD Move • Space Dash • E / RMB Skill • Q Aim • F Auto-Fire • P/Esc Pause • M Mute • +/- Zoom • Seed: <strong>${this.esc(run.seed)}</strong>
         </div>
         <div class="loadout-bar ui-interactive" id="hud-loadout"></div>
       </div>
 
+      <div class="hud-xp-bar-wrap">
+        <div class="hud-xp-track">
+          <div class="hud-xp-fill" id="hud-xp-fill"></div>
+          <div class="hud-xp-level-badge" id="hud-lvl-txt">LVL 1</div>
+          <div class="hud-xp-numbers" id="hud-xp-txt">0 / 54 EXP</div>
+        </div>
+      </div>
+
       <div class="touch-controls">
+        <div class="touch-actions ui-interactive">
+          <button class="touch-action-btn" id="btn-touch-dash">DASH</button>
+          <button class="touch-action-btn skill-btn" id="btn-touch-skill">SKILL</button>
+        </div>
         <div class="touch-joystick-zone ui-interactive" id="touch-joystick">
           <div class="touch-joystick-base" id="touch-joystick-base">
             <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
           </div>
-        </div>
-        <div class="touch-actions ui-interactive">
-          <button class="touch-action-btn" id="btn-touch-dash">DASH</button>
-          <button class="touch-action-btn skill-btn" id="btn-touch-skill">SKILL</button>
         </div>
       </div>
     `;
@@ -604,6 +1150,7 @@ export class UIController {
     this.hudEuroText = hud.querySelector('#hud-euro-txt');
     this.hudDashText = hud.querySelector('#hud-dash-txt');
     this.hudSkillText = hud.querySelector('#hud-skill-txt');
+    this.hudBuffsWrap = hud.querySelector('#hud-buffs');
     this.hudTimerText = hud.querySelector('#hud-timer-txt');
     this.hudWaveText = hud.querySelector('#hud-wave-txt');
     this.hudBossWrap = hud.querySelector('#hud-boss-wrap');
@@ -617,27 +1164,36 @@ export class UIController {
     this.touchSkillBtn = hud.querySelector('#btn-touch-skill');
 
     this.bindTouchControls(hud);
-
     this.refreshToastDom();
 
     hud.querySelector('#btn-hud-autofire')?.addEventListener('click', () => {
-      const val = this.engine.toggleAutoFire();
-      (hud.querySelector('#btn-hud-autofire') as HTMLButtonElement).textContent =
-        val ? 'Auto-Fire: ON' : 'Auto-Fire: OFF';
+      this.engine.toggleAutoFire();
+      this.syncHudToggles();
     });
     hud.querySelector('#btn-hud-autoaim')?.addEventListener('click', () => {
-      const val = this.engine.toggleAutoAim();
-      (hud.querySelector('#btn-hud-autoaim') as HTMLButtonElement).textContent =
-        val ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)';
+      this.engine.toggleAutoAim();
+      this.syncHudToggles();
     });
     hud.querySelector('#btn-hud-pause')?.addEventListener('click', () => {
       this.engine.togglePause();
     });
   }
 
+  syncHudToggles(): void {
+    const fireBtn = document.getElementById('btn-hud-autofire');
+    if (fireBtn) {
+      fireBtn.textContent = this.engine.saveData.autoFire ? 'Auto-Fire (F): ON' : 'Auto-Fire (F): OFF';
+    }
+    const aimBtn = document.getElementById('btn-hud-autoaim');
+    if (aimBtn) {
+      aimBtn.textContent = this.engine.saveData.autoAim ? 'Aim: Auto (Q)' : 'Aim: Mouse (Q)';
+    }
+  }
+
   updateHud(dt = 0.08): void {
     const run = this.engine.run;
     if (!run) return;
+    const mapCfg = MAP_CONFIGS[run.mapId];
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
@@ -653,8 +1209,26 @@ export class UIController {
     if (this.hudXpFill && this.hudLvlText && this.hudEuroText) {
       const xpPct = Math.max(0, Math.min(100, (run.xp / run.xpToNext) * 100));
       this.hudXpFill.style.width = `${xpPct.toFixed(1)}%`;
-      this.hudLvlText.textContent = `LEVEL ${run.level} • ${run.xp}/${run.xpToNext} XP`;
+      this.hudLvlText.textContent = run.isAtLevelCap() ? `LVL ${run.level} (CAP)` : `LVL ${run.level}`;
+      const xpTxtEl = document.getElementById('hud-xp-txt');
+      if (xpTxtEl) {
+        xpTxtEl.textContent = `${run.xp} / ${run.xpToNext} EXP`;
+      }
       this.hudEuroText.textContent = `€${run.euros}`;
+    }
+
+    if (this.hudBuffsWrap) {
+      let buffs = '';
+      if (run.cigSpeedTimer > 0) {
+        buffs += `<span class="stat-chip" style="color:#d9f7ff">🚬 +22% SPD ${run.cigSpeedTimer.toFixed(1)}s</span>`;
+      }
+      if (run.skateSpeedTimer > 0) {
+        buffs += `<span class="stat-chip" style="color:#ffd94a">🛹 +55% SPD ${run.skateSpeedTimer.toFixed(1)}s</span>`;
+      }
+      if (run.activeSynergies.length > 0) {
+        buffs += `<span class="stat-chip" style="color:#4af29d">⚡ ${run.activeSynergies.length} Synergy</span>`;
+      }
+      this.hudBuffsWrap.innerHTML = buffs;
     }
 
     if (this.hudDashText) {
@@ -679,22 +1253,23 @@ export class UIController {
 
     if (this.hudTimerText && this.hudWaveText) {
       const elapsed = Math.floor(run.elapsedSec);
-      if (run.endlessMode) {
+      if (run.endlessMode || mapCfg.endlessOnly) {
         this.hudTimerText.textContent = `${this.formatClock(elapsed)} (ENDLESS)`;
       } else {
-        this.hudTimerText.textContent = `${this.formatClock(elapsed)} / ${this.formatClock(RUN_DURATION_SEC)}`;
+        this.hudTimerText.textContent = `${this.formatClock(elapsed)} / ${this.formatClock(mapCfg.durationSec)}`;
       }
       const nextBossSec =
         this.engine.net.role === 'client' && this.engine.clientMirror.latestSnapshot
           ? this.engine.clientMirror.latestSnapshot.nextBossSec
           : this.engine.waveDirector.getNextBossSecondsRemaining(run);
-      const bossActive = Boolean(this.engine.combat.getActiveBoss()) ||
+      const bossActive =
+        Boolean(this.engine.combat.getActiveBoss()) ||
         Boolean(
           this.engine.net.role === 'client' &&
             this.engine.clientMirror.latestSnapshot?.beggars.some((b) => b.type.startsWith('boss_'))
         );
-      if (this.engine.vallettaArena.isBusReadyForBoarding()) {
-        this.hudWaveText.textContent = 'Route 82 at Bay A4 — Board now!';
+      if (this.engine.activeArena.isBusReadyForBoarding()) {
+        this.hudWaveText.textContent = 'Bus Ready — Walk to Green Pad!';
       } else if (bossActive) {
         this.hudWaveText.textContent = `Boss Fight! • Kills ${run.kills}`;
       } else {
@@ -745,7 +1320,8 @@ export class UIController {
     }
 
     if (this.hudLoadout) {
-      const sig = `${Array.from(run.weapons.entries()).map(([k, v]) => `${k}:${v}`).join(',')}|${run.relics.join(',')}|${run.evolutions.join(',')}`;
+      const rSig = run.relics.map((r) => `${r}:${run.getRelicLevel(r)}`).join(',');
+      const sig = `${Array.from(run.weapons.entries()).map(([k, v]) => `${k}:${v}`).join(',')}|${rSig}|${run.evolutions.join(',')}|${run.maxWeaponSlots}:${run.maxAccessorySlots}`;
       if (sig !== this.lastLoadoutSignature) {
         this.lastLoadoutSignature = sig;
         const wPills = Array.from(run.weapons.entries())
@@ -763,21 +1339,27 @@ export class UIController {
                 <span>${def.name.split(' ')[0]} Lv.${lv}</span>
                 <div class="slot-tooltip">
                   <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(title)}</div>
-                  <div style="font-size:11px;color:#34d6c4;margin:2px 0">DMG ${spec.damage} • CD ${spec.cooldown.toFixed(2)}s • Count ${spec.count}</div>
+                  <div style="font-size:11px;color:#34d6c4;margin:2px 0">DMG ${Math.round(spec.damage * run.getWeaponEffectiveMult(id))} • CD ${spec.cooldown.toFixed(2)}s • Count ${spec.count}</div>
                   <div style="font-size:11px;color:#d8e6f2;line-height:1.35">${this.esc(desc)}</div>
                 </div>
               </div>
             `;
           })
           .join('');
+        const emptyWeaponCount = Math.max(0, run.maxWeaponSlots - run.weapons.size);
+        const wEmpties = '<div class="slot-pill empty-slot" title="Open Weapon Slot">+</div>'.repeat(emptyWeaponCount);
+
+        const maxRel = run.getMaxRelicLevel();
         const rPills = run.relics
           .map((r: RelicId) => {
             const rel = RELICS[r];
+            const rLv = run.getRelicLevel(r);
             return `
-              <div class="slot-pill" tabindex="0">
+              <div class="slot-pill accessory-pill" tabindex="0">
                 <img class="slot-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
+                <span>Lv.${rLv}</span>
                 <div class="slot-tooltip">
-                  <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(rel.name)}</div>
+                  <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(rel.name)} (Lv.${rLv}/${maxRel})</div>
                   <div style="font-size:11px;color:#34d6c4;margin:2px 0">${this.esc(rel.malteseTag)}</div>
                   <div style="font-size:11px;color:#d8e6f2;line-height:1.35">${this.esc(rel.description)}</div>
                 </div>
@@ -785,7 +1367,20 @@ export class UIController {
             `;
           })
           .join('');
-        this.hudLoadout.innerHTML = wPills + rPills;
+        const emptyAccCount = Math.max(0, run.maxAccessorySlots - run.relics.length);
+        const rEmpties = '<div class="slot-pill empty-slot" title="Open Accessory Slot">+</div>'.repeat(emptyAccCount);
+
+        this.hudLoadout.innerHTML = `
+          <div class="loadout-group">
+            <span class="loadout-group-label">Weapons (${run.weapons.size}/${run.maxWeaponSlots})</span>
+            ${wPills}${wEmpties}
+          </div>
+          <div class="loadout-divider"></div>
+          <div class="loadout-group">
+            <span class="loadout-group-label">Accessories (${run.relics.length}/${run.maxAccessorySlots})</span>
+            ${rPills}${rEmpties}
+          </div>
+        `;
       }
     }
 
@@ -801,75 +1396,9 @@ export class UIController {
 
     const w = canvas.width;
     const h = canvas.height;
-    // Map world x in [-46, 46], z in [-128, 86] (Republic St/BK -> City Gate Bridge -> Circular Plaza -> Bus Bay A4)
-    const toMx = (x: number) => ((x + 46) / 92) * w;
-    const toMz = (z: number) => ((z + 128) / 214) * h;
+    this.engine.activeArena.drawMinimap(ctx, w, h, run.zoneIndex);
+    const { toMx, toMz } = this.engine.activeArena.getMinimapTransform(w, h);
 
-    ctx.fillStyle = '#152a3f';
-    ctx.fillRect(0, 0, w, h);
-
-    // North Freedom Square & Republic Street up to northern police barriers
-    ctx.fillStyle = '#a89572';
-    ctx.fillRect(toMx(-17), toMz(-124), toMx(17) - toMx(-17), toMz(-73) - toMz(-124));
-    // Parliament House & Royal Opera House on East side
-    ctx.fillStyle = '#dfd0b0';
-    ctx.fillRect(toMx(17.5), toMz(-122), toMx(28) - toMx(17.5), toMz(-79) - toMz(-122));
-    // Burger King Valletta inside West Arched Colonnade
-    ctx.fillStyle = '#e05024';
-    ctx.fillRect(toMx(-22), toMz(-122), toMx(-17) - toMx(-22), toMz(-109) - toMz(-122));
-    // Northern police barrier line across Republic St
-    ctx.strokeStyle = '#92b9db';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(toMx(-17), toMz(-124));
-    ctx.lineTo(toMx(17), toMz(-124));
-    ctx.stroke();
-
-    // City Gate Bridge across the ditch
-    ctx.fillStyle = '#cab898';
-    ctx.fillRect(toMx(-6), toMz(-74), toMx(6) - toMx(-6), toMz(-54) - toMz(-74));
-
-    // Giant Circular Triton Square
-    ctx.fillStyle = '#c4b18d';
-    ctx.beginPath();
-    ctx.arc(toMx(0), toMz(-14), (43.5 / 92) * w, 0, Math.PI * 2);
-    ctx.fill();
-
-    // South Turnaround Loop & Sunken Bus Terminus tarmac
-    ctx.fillStyle = '#2d343d';
-    ctx.beginPath();
-    ctx.arc(toMx(0), toMz(42), (14.5 / 92) * w, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillRect(toMx(-10.5), toMz(48), toMx(10.5) - toMx(-10.5), toMz(82) - toMz(48));
-
-    // Circular terracotta turnaround island
-    ctx.fillStyle = '#9b5862';
-    ctx.beginPath();
-    ctx.arc(toMx(0), toMz(42), (4.2 / 92) * w, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Triton Fountain circle
-    ctx.fillStyle = '#36c7ca';
-    ctx.beginPath();
-    ctx.arc(toMx(0), toMz(-14), (5.8 / 92) * w, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Bay A4 Bus extraction pad
-    ctx.fillStyle = this.engine.vallettaArena.isBusReadyForBoarding() ? '#3ef29b' : '#f5c644';
-    ctx.fillRect(toMx(-4), toMz(73), 10, 4);
-
-    // Active zone barrier gate (Tallinja bus line)
-    if (run.zoneIndex < 2) {
-      const gateZ = run.zoneIndex === 0 ? 30.2 : 54.0;
-      ctx.strokeStyle = '#52c43e';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(toMx(-24), toMz(gateZ));
-      ctx.lineTo(toMx(24), toMz(gateZ));
-      ctx.stroke();
-    }
-
-    // Beggars & Players (Solo / Host / Client Mirror)
     if (this.engine.net.role === 'client' && this.engine.clientMirror.latestSnapshot) {
       const snap = this.engine.clientMirror.latestSnapshot;
       for (const b of snap.beggars) {
@@ -911,14 +1440,17 @@ export class UIController {
     modal.className = 'modal-overlay ui-interactive';
 
     const cardsHtml = choices
-      .map(
-        (c, idx) => `
-        <div class="upgrade-card rarity-${c.rarity}" data-upg-idx="${idx}">
+      .map((c, idx) => {
+        const tier = RARITY_TIERS[c.rarity] ?? RARITY_TIERS.common;
+        const rLabel = c.rarityLabel ?? tier.label;
+        return `
+        <div class="upgrade-card rarity-${c.rarity}" data-upg-idx="${idx}" style="position:relative">
+          <span class="key-badge" style="position:absolute;top:10px;left:10px">[${idx + 1}]</span>
           <div style="width:100%">
             <div class="card-icon-frame">
               <img class="card-icon-img" src="${c.icon}" alt="${this.esc(c.title)}" />
             </div>
-            <span class="card-tag" style="margin-bottom:8px;display:inline-block">${c.rarity.toUpperCase()}</span>
+            <span class="card-tag rarity-badge-${c.rarity}" style="margin-bottom:8px;display:inline-block">${this.esc(rLabel)}</span>
             <div class="card-title" style="font-size:18px">${this.esc(c.title)}</div>
             <div class="card-sub" style="margin:5px 0">${this.esc(c.subtitle)}</div>
             <div class="card-desc" style="margin-top:8px">${this.esc(c.description)}</div>
@@ -926,12 +1458,12 @@ export class UIController {
           </div>
           ${
             c.kind !== 'stat' && c.kind !== 'evolution' && run.banishesLeft > 0
-              ? `<button class="btn-secondary" data-banish-idx="${idx}" style="font-size:11px;padding:6px 12px;margin-top:6px">Banish (${run.banishesLeft})</button>`
+              ? `<button class="btn-secondary" data-banish-idx="${idx}" style="font-size:11px;padding:6px 12px;margin-top:6px">Banish (${run.banishesLeft}) <span class="key-badge">Shift+${idx + 1}</span></button>`
               : '<div style="height:8px"></div>'
           }
         </div>
-      `
-      )
+      `;
+      })
       .join('');
 
     const isWaiting = this.engine.waitingForTeammates;
@@ -944,15 +1476,15 @@ export class UIController {
           <div class="modal-sub">
             ${
               isWaiting
-                ? 'Choice locked in! Waiting for your Valletta teammates to pick...'
-                : 'Level Up Bonus Active: +4 Max Sabar & +3% Damage per level • Pick an upgrade'
+                ? 'Choice locked in! Waiting for your teammates to pick...'
+                : `Rarity Mod ×${run.stats.rarityMod.toFixed(2)} • Tad-duluri! › Ostja, tajjeb! › Mhux ħażin... › Uwijja.`
             }
           </div>
           ${
             !isWaiting
               ? `<div class="levelup-timer-wrap">
                   <div class="levelup-timer-label" id="levelup-timer-text">Auto-pick in ${Math.ceil(this.engine.levelUpTimeLeft)}s</div>
-                  <div class="progress-track"><div class="levelup-timer-fill" id="levelup-timer-fill" style="width:${((this.engine.levelUpTimeLeft / 15) * 100).toFixed(1)}%"></div></div>
+                  <div class="progress-track"><div class="levelup-timer-fill" id="levelup-timer-fill" style="width:${((this.engine.levelUpTimeLeft / 20) * 100).toFixed(1)}%"></div></div>
                 </div>`
               : ''
           }
@@ -961,7 +1493,7 @@ export class UIController {
         <div class="modal-footer">
           ${
             !isClient && !isWaiting
-              ? `<button class="btn-secondary" id="btn-reroll" ${run.rerollsLeft <= 0 ? 'disabled' : ''}>Reroll Cards (${run.rerollsLeft} left)</button>`
+              ? `<button class="btn-secondary" id="btn-reroll" ${run.rerollsLeft <= 0 ? 'disabled' : ''}>Reroll Cards (${run.rerollsLeft} left) <span class="key-badge">R</span></button>`
               : ''
           }
         </div>
@@ -995,7 +1527,7 @@ export class UIController {
       this.levelUpTimerText.textContent = `Auto-pick in ${Math.max(0, Math.ceil(secondsLeft))}s`;
     }
     if (this.levelUpTimerFill) {
-      const pct = Math.max(0, Math.min(100, (secondsLeft / 15) * 100));
+      const pct = Math.max(0, Math.min(100, (secondsLeft / 20) * 100));
       this.levelUpTimerFill.style.width = `${pct.toFixed(1)}%`;
       this.levelUpTimerFill.classList.toggle('urgent', secondsLeft <= 5);
     }
@@ -1007,7 +1539,8 @@ export class UIController {
     const cardsHtml = choices
       .map(
         (r, idx) => `
-        <div class="upgrade-card rarity-rare" data-route-idx="${idx}">
+        <div class="upgrade-card rarity-uncommon" data-route-idx="${idx}" style="position:relative">
+          <span class="key-badge" style="position:absolute;top:10px;left:10px">[${idx + 1}]</span>
           <div style="width:100%">
             <div class="card-icon-frame">
               <img class="card-icon-img" src="${r.icon}" alt="${this.esc(r.title)}" />
@@ -1026,14 +1559,12 @@ export class UIController {
       <div class="modal-box">
         <div class="modal-header">
           <div class="modal-title">Zone Cleared! Choose Your Path Down</div>
-          <div class="modal-sub">Pick your next leg toward Valletta Bus Terminal, then visit Il-Kjosk</div>
+          <div class="modal-sub">Pick your next leg toward Valletta Bus Terminal, then all players visit Il-Kjosk</div>
         </div>
         <div class="grid-3">${cardsHtml}</div>
       </div>
     `;
     this.uiRoot.appendChild(modal);
-    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
-    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
     modal.querySelectorAll('[data-route-idx]').forEach((el) => {
       el.addEventListener('click', () => {
         this.engine.selectRouteChoice(Number((el as HTMLElement).dataset.routeIdx));
@@ -1044,14 +1575,15 @@ export class UIController {
   private renderShopModal(items: ShopItem[]): void {
     const run = this.engine.run;
     if (!run) return;
+    const isWaiting = this.engine.waitingForTeammates;
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
 
     const itemsHtml = items
       .map((item, idx) => {
-        const disabled = item.sold || run.euros < item.cost;
+        const disabled = isWaiting || item.sold || run.euros < item.cost;
         return `
-          <div class="select-card">
+          <div class="select-card" style="cursor:default">
             <div class="card-title-row">
               <div style="display:flex;align-items:center;gap:9px">
                 <img class="shop-icon-img" src="${item.icon}" alt="${this.esc(item.name)}" />
@@ -1063,7 +1595,7 @@ export class UIController {
             <div class="card-desc">${this.esc(item.description)}</div>
             <div style="margin-top:8px">
               <button class="btn-secondary" data-shop-idx="${idx}" ${disabled ? 'disabled' : ''}>
-                ${item.sold ? 'SOLD' : `Buy €${item.cost}`}
+                ${item.sold ? 'SOLD' : `Buy €${item.cost}`} <span class="key-badge">${idx + 1}</span>
               </button>
             </div>
           </div>
@@ -1074,18 +1606,24 @@ export class UIController {
     modal.innerHTML = `
       <div class="modal-box">
         <div class="modal-header">
-          <div class="modal-title">Il-Kjosk ta' Valletta — Wallet: <span style="color:#ffd94a">€${run.euros}</span></div>
-          <div class="modal-sub">Grab pastizzi, ftira, or Maltese charms before heading down</div>
+          <div class="modal-title">Il-Kjosk — Team Wallet: <span style="color:#ffd94a">€${run.euros}</span></div>
+          <div class="modal-sub">
+            ${
+              isWaiting
+                ? 'Ready! Waiting for teammates to finish shopping at Il-Kjosk...'
+                : this.engine.currentShopReason === 'level_cap'
+                  ? 'Post-Cap Bonus Shop (Every 10 Levels past Cap!)'
+                  : 'Every player can buy supplies before heading down!'
+            }
+          </div>
         </div>
-        <div class="grid-3">${itemsHtml}</div>
+        ${isWaiting ? '<div style="text-align:center;padding:24px;font-weight:800;color:#ffd94a">⏳ Waiting for teammates...</div>' : `<div class="grid-3">${itemsHtml}</div>`}
         <div class="modal-footer">
-          <button class="btn-gold" id="btn-shop-continue">Continue Down Toward Terminus →</button>
+          ${isWaiting ? '' : `<button class="btn-gold" id="btn-shop-continue">Continue Commute → <span class="key-badge">Enter</span></button>`}
         </div>
       </div>
     `;
     this.uiRoot.appendChild(modal);
-    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
-    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelectorAll('[data-shop-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1099,6 +1637,8 @@ export class UIController {
 
   private renderPauseModal(): void {
     const run = this.engine.run;
+    const isCoop = this.engine.net.role !== 'solo';
+    const effOpacityPct = Math.round((this.engine.saveData.effectOpacity ?? 1) * 100);
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
 
@@ -1114,7 +1654,7 @@ export class UIController {
                 <img class="shop-icon-img" src="${evo ? evo.icon : def.icon}" alt="${this.esc(def.name)}" />
                 <div>
                   <div style="font-weight:800;font-size:13px;color:${evo ? '#ffd94a' : '#ffffff'}">${this.esc(evo ? `${evo.name} (Evolved)` : `${def.name} Lv.${lv}`)}</div>
-                  <div style="font-size:11px;color:#34d6c4">DMG ${spec.damage} • CD ${spec.cooldown.toFixed(2)}s • Shots ${spec.count}</div>
+                  <div style="font-size:11px;color:#34d6c4">DMG ${Math.round(spec.damage * run.getWeaponEffectiveMult(id))} • CD ${spec.cooldown.toFixed(2)}s • Shots ${spec.count}</div>
                   <div style="font-size:11px;color:#b6c7d9">${this.esc(evo ? evo.description : def.description)}</div>
                 </div>
               </div>
@@ -1127,11 +1667,12 @@ export class UIController {
       ? run.relics
           .map((r) => {
             const rel = RELICS[r];
+            const rLv = run.getRelicLevel(r);
             return `
               <div class="pause-skill-row">
                 <img class="shop-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
                 <div>
-                  <div style="font-weight:800;font-size:13px;color:#f5c644">${this.esc(rel.name)}</div>
+                  <div style="font-weight:800;font-size:13px;color:#f5c644">${this.esc(rel.name)} <span style="color:#34d6c4">Lv.${rLv}/${run.getMaxRelicLevel()}</span></div>
                   <div style="font-size:11px;color:#b6c7d9">${this.esc(rel.description)}</div>
                 </div>
               </div>
@@ -1140,44 +1681,96 @@ export class UIController {
           .join('')
       : '';
 
-    const statsLine = run
-      ? `Sabar ${Math.ceil(run.stats.hp)}/${run.stats.maxHp} • DMG ${Math.round(run.stats.damageMult * 100)}% • Speed ${run.stats.speed.toFixed(1)} • Crit ${Math.round(run.stats.critChance * 100)}%`
+    const synHtml = run
+      ? SYNERGY_DEFS.map((syn) => {
+          const active = run.activeSynergies.includes(syn.id);
+          return `
+            <div class="pause-skill-row" style="${active ? '' : 'opacity:0.48'}">
+              <span style="font-size:16px">${active ? '⚡' : '○'}</span>
+              <div>
+                <div style="font-weight:800;font-size:12px;color:${active ? '#4af29d' : '#b6c7d9'}">${this.esc(syn.name)} ${active ? '(ACTIVE)' : ''}</div>
+                <div style="font-size:10.5px;color:#34d6c4">${this.esc(syn.effectText)}</div>
+                <div style="font-size:10.5px;color:#b6c7d9">${this.esc(syn.requirement)}</div>
+              </div>
+            </div>
+          `;
+        }).join('')
       : '';
 
+    const statsLine = run
+      ? `Ħajja ${Math.ceil(run.stats.hp)}/${run.stats.maxHp} • DMG ${Math.round(run.stats.damageMult * 100)}% • Rarity ×${run.stats.rarityMod.toFixed(2)} • Cap Lv.${run.getLevelCap()}`
+      : '';
+
+    const speedButtonsHtml = ([1, 2, 3, 4, 5] as const)
+      .map(
+        (spd) =>
+          `<button class="speed-pill-btn ${(!isCoop ? this.engine.saveData.gameSpeed : 1) === spd ? 'active' : ''}" data-set-speed="${spd}" ${isCoop ? 'disabled' : ''}>${spd}x</button>`
+      )
+      .join('');
+
     modal.innerHTML = `
-      <div class="modal-box" style="max-width:760px;text-align:center">
+      <div class="modal-box" style="max-width:820px;text-align:center">
         <div class="modal-header">
-          <div class="modal-title">Commute Paused</div>
+          <div class="modal-title">Commute Paused${isCoop && this.engine.pausedByName ? ` (by ${this.esc(this.engine.pausedByName)})` : ''}</div>
           <div class="modal-sub">${this.esc(statsLine)}</div>
         </div>
         <div class="pause-grid">
-          <div style="display:flex;flex-direction:column;gap:10px">
-            <button class="btn-primary" id="btn-pause-resume">Resume</button>
-            <button class="btn-secondary" id="btn-pause-speed" style="${this.engine.saveData.gameSpeed === 2 ? 'border-color:#ffd94a;color:#ffd94a;background:rgba(48,72,32,0.72)' : ''}">Run Speed: ${this.engine.saveData.gameSpeed === 2 ? '2x (Fast)' : '1x (Normal)'}</button>
-            <button class="btn-secondary" id="btn-pause-bg" style="${this.engine.saveData.runInBackground ? 'border-color:#34d6c4;color:#8ff7ea;background:rgba(16,86,94,0.68)' : ''}">Run Unfocused: ${this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
-            <button class="btn-secondary" id="btn-pause-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'}</button>
-            <button class="btn-secondary" id="btn-pause-autoaim">${this.engine.saveData.autoAim ? 'Auto-Aim: ON' : 'Auto-Aim: OFF'}</button>
-            <button class="btn-secondary" id="btn-pause-mute">${this.engine.saveData.muted ? '🔇 Unmute Audio' : '🔊 Mute Audio'}</button>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <button class="btn-primary" id="btn-pause-resume">Resume <span class="key-badge">Esc</span></button>
+            <div class="speed-selector-box">
+              <div style="font-size:11px;font-weight:800;color:#b6c7d9;margin-bottom:5px">Run Speed ${isCoop ? '(Disabled in Co-op)' : '<span class="key-badge">S</span>'}</div>
+              <div class="speed-pill-row">${speedButtonsHtml}</div>
+            </div>
+            <div class="opacity-slider-box">
+              <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;color:#b6c7d9;margin-bottom:4px">
+                <span>Player Effect Opacity</span>
+                <span id="lbl-effect-opacity" style="color:#ffd94a">${effOpacityPct}%</span>
+              </div>
+              <input type="range" id="range-effect-opacity" min="0" max="100" step="5" value="${effOpacityPct}" style="width:100%" />
+            </div>
+            <button class="btn-secondary" id="btn-pause-autopick" style="${this.engine.saveData.autoPickUpgrades ? 'border-color:#ffd94a;color:#ffd94a;background:rgba(48,72,32,0.72)' : ''}">Auto-Pick Level-Ups: ${this.engine.saveData.autoPickUpgrades ? 'ON' : 'OFF'} <span class="key-badge">A</span></button>
+            <button class="btn-secondary" id="btn-pause-bg" ${isCoop ? 'disabled' : ''} style="${isCoop || this.engine.saveData.runInBackground ? 'border-color:#34d6c4;color:#8ff7ea;background:rgba(16,86,94,0.68)' : ''}">Run Unfocused: ${isCoop ? 'LOCKED ON (Co-op)' : this.engine.saveData.runInBackground ? 'ON' : 'OFF'}</button>
+            <button class="btn-secondary" id="btn-pause-autofire">${this.engine.saveData.autoFire ? 'Auto-Fire: ON' : 'Auto-Fire: OFF'} <span class="key-badge">F</span></button>
+            <button class="btn-secondary" id="btn-pause-autoaim">${this.engine.saveData.autoAim ? 'Auto-Aim: ON' : 'Auto-Aim: OFF'} <span class="key-badge">Q</span></button>
+            <button class="btn-secondary" id="btn-pause-mute">${this.engine.saveData.muted ? '🔇 Unmute Audio' : '🔊 Mute Audio'} <span class="key-badge">M</span></button>
             <button class="btn-secondary" id="btn-pause-quit" style="border-color:#d63c3c;color:#ff9494">Abandon Run</button>
           </div>
           <div class="pause-skills-panel">
-            <div class="section-label" style="margin-bottom:4px">Current Skills & Gear</div>
+            <div class="section-label" style="margin-bottom:4px">Weapons (${run?.weapons.size ?? 0}/${run?.maxWeaponSlots ?? 4})</div>
             ${weaponsHtml}
-            ${relicsHtml ? `<div class="section-label" style="margin:10px 0 4px">Relics & Items</div>${relicsHtml}` : ''}
+            ${relicsHtml ? `<div class="section-label" style="margin:10px 0 4px">Accessories (${run?.relics.length ?? 0}/${run?.maxAccessorySlots ?? 4})</div>${relicsHtml}` : ''}
+            <div class="section-label" style="margin:10px 0 4px">Build Synergies</div>
+            ${synHtml}
           </div>
         </div>
       </div>
     `;
     this.uiRoot.appendChild(modal);
-    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
-    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelector('#btn-pause-resume')?.addEventListener('click', () => this.engine.togglePause());
-    modal.querySelector('#btn-pause-speed')?.addEventListener('click', () => {
-      this.engine.toggleGameSpeed();
+    modal.querySelectorAll('[data-set-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isCoop) return;
+        const spd = Number((btn as HTMLElement).dataset.setSpeed) as 1 | 2 | 3 | 4 | 5;
+        this.engine.setGameSpeed(spd);
+        this.renderState('PAUSED');
+      });
+    });
+
+    const opSlider = modal.querySelector('#range-effect-opacity') as HTMLInputElement | null;
+    const opLabel = modal.querySelector('#lbl-effect-opacity');
+    opSlider?.addEventListener('input', () => {
+      const pct = Number(opSlider.value);
+      if (opLabel) opLabel.textContent = `${pct}%`;
+      this.engine.setEffectOpacity(pct / 100);
+    });
+
+    modal.querySelector('#btn-pause-autopick')?.addEventListener('click', () => {
+      this.engine.toggleAutoPickUpgrades();
       this.renderState('PAUSED');
     });
     modal.querySelector('#btn-pause-bg')?.addEventListener('click', () => {
+      if (isCoop) return;
       this.engine.toggleRunInBackground();
       this.renderState('PAUSED');
     });
@@ -1198,6 +1791,7 @@ export class UIController {
 
   private renderSummaryModal(victory: boolean): void {
     const run = this.engine.run;
+    const mapCfg = MAP_CONFIGS[run?.mapId ?? this.engine.selectedMap];
     const earned = this.engine.getLastStipendjuEarned();
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
@@ -1205,12 +1799,12 @@ export class UIController {
     modal.innerHTML = `
       <div class="modal-box" style="max-width:620px;text-align:center">
         <div class="modal-header">
-          <div class="modal-title">${victory ? '🚌 Tlaqt lejn l-MCAST!' : '💸 Tlift il-Linja!'}</div>
+          <div class="modal-title">${victory ? this.esc(mapCfg.victoryTitle) : '💸 Tlift il-Linja!'}</div>
           <div class="modal-sub">
             ${
               victory
-                ? 'You survived Valletta from Triton Fountain to Bay A4 and boarded Route 82!'
-                : 'Too many "Have 1 euro for the bus?" guilt-trips wore down your Sabar!'
+                ? this.esc(mapCfg.victoryDesc)
+                : 'Too many "Have 1 euro for the bus?" guilt-trips wore down your Ħajja!'
             }
           </div>
         </div>
@@ -1218,18 +1812,16 @@ export class UIController {
           <div class="select-card"><div class="card-sub">Score</div><div class="card-title">${run?.score ?? 0}</div></div>
           <div class="select-card"><div class="card-sub">Beggars Brushed Off</div><div class="card-title">${run?.kills ?? 0}</div></div>
           <div class="select-card"><div class="card-sub">Stipendju Earned</div><div class="card-title" style="color:#ffd94a">+${earned} (Total: ${this.engine.saveData.stipendju})</div></div>
-          <div class="select-card"><div class="card-sub">Time / Seed</div><div class="card-title">${Math.round(run?.elapsedSec ?? 0)}s • ${this.esc(run?.seed ?? '')}</div></div>
+          <div class="select-card"><div class="card-sub">Location / Seed</div><div class="card-title">${this.esc(mapCfg.name)} • ${Math.round(run?.elapsedSec ?? 0)}s</div></div>
         </div>
         <div class="modal-footer">
-          ${victory && this.engine.net.role !== 'client' ? `<button class="btn-gold" id="btn-endless">Endless Mode (L-Aħħar Linja)</button>` : ''}
-          ${this.engine.net.role !== 'client' ? `<button class="btn-primary" id="btn-play-again">Play Again</button>` : ''}
-          <button class="btn-secondary" id="btn-to-menu">Main Menu</button>
+          ${victory && !mapCfg.endlessOnly && this.engine.net.role !== 'client' ? `<button class="btn-gold" id="btn-endless">Endless Mode (L-Aħħar Linja) <span class="key-badge">E</span></button>` : ''}
+          ${this.engine.net.role !== 'client' ? `<button class="btn-primary" id="btn-play-again">Play Again <span class="key-badge">Enter</span></button>` : ''}
+          <button class="btn-secondary" id="btn-to-menu">Main Menu <span class="key-badge">Esc</span></button>
         </div>
       </div>
     `;
     this.uiRoot.appendChild(modal);
-    this.levelUpTimerText = modal.querySelector('#levelup-timer-text');
-    this.levelUpTimerFill = modal.querySelector('#levelup-timer-fill');
 
     modal.querySelector('#btn-endless')?.addEventListener('click', () => {
       this.engine.continueEndlessFromVictory();
@@ -1242,6 +1834,11 @@ export class UIController {
     });
   }
 
+  /**
+   * Right-side semi-transparent touch movement joystick anchored strictly at the player's
+   * exact initial touch-down position (base stays put while thumb drags up/down/left/right!),
+   * paired with left-side DASH & SKILL action buttons.
+   */
   private bindTouchControls(hud: HTMLElement): void {
     const joyZone = hud.querySelector('#touch-joystick') as HTMLDivElement | null;
     const base = hud.querySelector('#touch-joystick-base') as HTMLDivElement | null;
@@ -1251,7 +1848,7 @@ export class UIController {
       let originX = 0;
       let originY = 0;
       const maxRadius = 46;
-      const deadzone = 6;
+      const deadzone = 5;
 
       const updateStick = (clientX: number, clientY: number) => {
         const dx = clientX - originX;
@@ -1272,7 +1869,9 @@ export class UIController {
 
       const resetStick = () => {
         activePointerId = null;
-        base.style.transform = 'translate3d(0, 0, 0)';
+        base.classList.remove('active', 'anchored');
+        base.style.left = '';
+        base.style.top = '';
         knob.style.transform = 'translate3d(0, 0, 0)';
         this.engine.setVirtualMove(0, 0);
       };
@@ -1283,16 +1882,15 @@ export class UIController {
         e.stopPropagation();
         activePointerId = e.pointerId;
         joyZone.setPointerCapture(e.pointerId);
-        const rect = joyZone.getBoundingClientRect();
-        const defaultCx = rect.left + rect.width * 0.5;
-        const defaultCy = rect.top + rect.height * 0.5;
-        // Float base smoothly toward initial thumb touch inside zone
-        const offX = Math.max(-28, Math.min(28, e.clientX - defaultCx));
-        const offY = Math.max(-28, Math.min(28, e.clientY - defaultCy));
-        originX = defaultCx + offX;
-        originY = defaultCy + offY;
-        base.style.transform = `translate3d(${offX.toFixed(1)}px, ${offY.toFixed(1)}px, 0)`;
-        updateStick(e.clientX, e.clientY);
+
+        // Anchor the semi-transparent joystick base strictly at exact touch point!
+        originX = e.clientX;
+        originY = e.clientY;
+        base.classList.add('active', 'anchored');
+        base.style.left = `${originX}px`;
+        base.style.top = `${originY}px`;
+        knob.style.transform = 'translate3d(0, 0, 0)';
+        this.engine.setVirtualMove(0, 0);
       });
 
       joyZone.addEventListener('pointermove', (e) => {

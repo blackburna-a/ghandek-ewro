@@ -1,10 +1,15 @@
 import type {
   DifficultyConfig,
   DifficultyId,
+  EvolutionId,
   MetaUpgradeConfig,
   MetaUpgradeId,
+  RelicId,
+  SaveData,
   StudentClassConfig,
   ClassId,
+  UpgradeRarity,
+  WeaponId,
   ZoneConfig,
 } from '../types';
 
@@ -87,12 +92,13 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Sprint Tackle',
     activeDesc: 'High-speed shoulder dash forward that slams & knocks back nearby beggars.',
     activeCooldown: 9.5,
+    unlockCost: 0,
   },
   engineering: {
     id: 'engineering',
     name: 'Engineering Student',
     institute: 'MCAST IET • BEng Mechanical & Electronics',
-    subtitle: 'Workshop Slingshot • High Sabar',
+    subtitle: 'Workshop Slingshot • High Ħajja',
     description:
       'Built a precision workshop slingshot that fires piercing steel bolts across the square.',
     primaryColor: 0xd46f24,
@@ -107,6 +113,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Kinnie Pressure Burst',
     activeDesc: 'Shakes a warm Kinnie bottle for a 360° sticky knockback blast that slows crowds.',
     activeCooldown: 11,
+    unlockCost: 0,
   },
   ict: {
     id: 'ict',
@@ -127,6 +134,28 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Fake Phone Call',
     activeDesc: 'Drops a ringing phone decoy for 5s that lures & confuses nearby beggars.',
     activeCooldown: 12,
+    unlockCost: 0,
+  },
+  agriculture: {
+    id: 'agriculture',
+    name: 'Agriculture Student',
+    institute: 'MCAST IAS • Centre of Agriculture (Qormi)',
+    subtitle: 'Maltese Hoe • Tilled Earth DoT',
+    description:
+      'Sweeps a heavy Maltese iron hoe across crowds in front and tills damaging soil patches.',
+    primaryColor: 0x5a7d32,
+    accentColor: 0xd9a74a,
+    hpBonus: 20,
+    speedBonus: 0.2,
+    critBonus: 0.06,
+    dashCdrBonus: 0.06,
+    startingEuros: 5,
+    startingWeapon: 'hoe',
+    startingRelic: 'fertile_soil',
+    activeName: 'Tilled Earth',
+    activeDesc: 'Slams your hoe down to create a fertile dirt patch beneath you that slows & damages beggars over time.',
+    activeCooldown: 10.5,
+    unlockCost: 60,
   },
   science: {
     id: 'science',
@@ -147,6 +176,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Lab Mist Cloud',
     activeDesc: 'Releases a wide fizzing mist that confuses and slows surrounding crowds.',
     activeCooldown: 11.5,
+    unlockCost: 80,
   },
   art: {
     id: 'art',
@@ -167,26 +197,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Sketch Sprint',
     activeDesc: 'Instant super-dash burst leaving dazzling foam gusts that stun pursuers.',
     activeCooldown: 9,
-  },
-  maritime: {
-    id: 'maritime',
-    name: 'Maritime Student',
-    institute: 'MCAST Centre for Maritime Studies • Deck Ops',
-    subtitle: 'Anchor Hook • Harbour Grit',
-    description:
-      'Trained for rough Mediterranean swells. Sweeps a heavy maritime boat hook around you.',
-    primaryColor: 0x1d4b7a,
-    accentColor: 0xf5c644,
-    hpBonus: 25,
-    speedBonus: 0.2,
-    critBonus: 0.06,
-    dashCdrBonus: 0.05,
-    startingEuros: 6,
-    startingWeapon: 'maritime_hook',
-    startingRelic: 'harbour_rope',
-    activeName: 'Harbour Foghorn',
-    activeDesc: 'Sounds a deafening ferry horn, knocking back & confusing all beggars around you.',
-    activeCooldown: 11,
+    unlockCost: 90,
   },
   business: {
     id: 'business',
@@ -207,6 +218,28 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Loose Change Scatter',
     activeDesc: 'Flings a glittering ring of decoys that distract beggars to scramble for coins.',
     activeCooldown: 13,
+    unlockCost: 110,
+  },
+  maritime: {
+    id: 'maritime',
+    name: 'Maritime Student',
+    institute: 'MCAST Centre for Maritime Studies • Deck Ops',
+    subtitle: 'Anchor Hook • Harbour Grit',
+    description:
+      'Trained for rough Mediterranean swells. Sweeps a heavy maritime boat hook around you.',
+    primaryColor: 0x1d4b7a,
+    accentColor: 0xf5c644,
+    hpBonus: 25,
+    speedBonus: 0.2,
+    critBonus: 0.06,
+    dashCdrBonus: 0.05,
+    startingEuros: 6,
+    startingWeapon: 'maritime_hook',
+    startingRelic: 'harbour_rope',
+    activeName: 'Harbour Foghorn',
+    activeDesc: 'Sounds a deafening ferry horn, knocking back & confusing all beggars around you.',
+    activeCooldown: 11,
+    unlockCost: 130,
   },
   health: {
     id: 'health',
@@ -225,21 +258,72 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     startingWeapon: 'noise_pulse',
     startingRelic: 'pastizzi_pouch',
     activeName: 'Adrenaline Shot',
-    activeDesc: 'Restores 35 Sabar HP immediately and pushes nearby beggars away.',
+    activeDesc: 'Restores 35 Ħajja HP immediately and pushes nearby beggars away.',
     activeCooldown: 13,
+    unlockCost: 150,
   },
 };
 
 export const META_UPGRADES: Record<MetaUpgradeId, MetaUpgradeConfig> = {
   max_hp: {
     id: 'max_hp',
-    name: 'Sabar (Patience)',
-    subtitle: 'Max Patience HP',
-    description: '+15 Max Sabar per rank so you can ignore more guilt-trips.',
+    name: 'Ħajja (Vitality)',
+    subtitle: 'Max Health Pool',
+    description: '+15 Max Ħajja per rank so you can shrug off more guilt-trips.',
     maxRank: 5,
     baseCost: 15,
     costStep: 15,
     perRankValue: 15,
+  },
+  damage: {
+    id: 'damage',
+    name: 'Qawwa tal-Ktieb',
+    subtitle: 'All Weapon Damage',
+    description: '+6% all weapon & skill damage per rank.',
+    maxRank: 5,
+    baseCost: 22,
+    costStep: 22,
+    perRankValue: 0.06,
+  },
+  attack_speed: {
+    id: 'attack_speed',
+    name: 'Ħeffa tal-Idejn',
+    subtitle: 'Attack & Skill Haste',
+    description: '-4% weapon & skill cooldowns per rank.',
+    maxRank: 5,
+    baseCost: 24,
+    costStep: 24,
+    perRankValue: 0.04,
+  },
+  area_size: {
+    id: 'area_size',
+    name: 'Spazju tal-Pjazza',
+    subtitle: 'Weapon & Aura Size',
+    description: '+6% attack area, splash radius & swing width per rank.',
+    maxRank: 5,
+    baseCost: 22,
+    costStep: 20,
+    perRankValue: 0.06,
+  },
+  armor: {
+    id: 'armor',
+    name: 'Ġilda Ħoxna',
+    subtitle: 'Damage Reduction',
+    description: '+1 flat Armor per rank against beggar hits.',
+    maxRank: 5,
+    baseCost: 25,
+    costStep: 25,
+    perRankValue: 1,
+  },
+  hp_regen: {
+    id: 'hp_regen',
+    name: 'Nifs Kiesaħ',
+    subtitle: 'Passive Recovery',
+    description: '+0.4 Ħajja HP regenerated per second per rank.',
+    maxRank: 5,
+    baseCost: 20,
+    costStep: 20,
+    perRankValue: 0.4,
   },
   move_speed: {
     id: 'move_speed',
@@ -251,14 +335,84 @@ export const META_UPGRADES: Record<MetaUpgradeId, MetaUpgradeConfig> = {
     costStep: 18,
     perRankValue: 0.05,
   },
-  stipendju_bonus: {
-    id: 'stipendju_bonus',
-    name: 'Stipendju Bonus',
-    subtitle: 'MCAST Grant Boost',
-    description: '+15% Stipendju earned from every run per rank.',
+  pickup_radius: {
+    id: 'pickup_radius',
+    name: 'Kalamita tal-Ewro',
+    subtitle: 'Pickup Magnet Reach',
+    description: '+18% XP, Euro & BCRS pickup magnet radius per rank.',
     maxRank: 5,
-    baseCost: 20,
-    costStep: 20,
+    baseCost: 18,
+    costStep: 16,
+    perRankValue: 0.18,
+  },
+  xp_gain: {
+    id: 'xp_gain',
+    name: 'Noti tal-Lezzjoni',
+    subtitle: 'EXP Multiplier',
+    description: '+8% EXP gained from gems per rank.',
+    maxRank: 5,
+    baseCost: 22,
+    costStep: 22,
+    perRankValue: 0.08,
+  },
+  weapon_slots: {
+    id: 'weapon_slots',
+    name: 'Baskett Dopjju',
+    subtitle: 'Extra Weapon Slot',
+    description: '+1 extra Weapon Slot per rank (4 base → up to 6!).',
+    maxRank: 2,
+    baseCost: 85,
+    costStep: 115,
+    perRankValue: 1,
+  },
+  accessory_slots: {
+    id: 'accessory_slots',
+    name: 'Bwied tal-Aċċessorji',
+    subtitle: 'Extra Accessory Slot',
+    description: '+1 extra Accessory Slot per rank (4 base → up to 6!).',
+    maxRank: 2,
+    baseCost: 75,
+    costStep: 105,
+    perRankValue: 1,
+  },
+  rerolls: {
+    id: 'rerolls',
+    name: 'Reroll tal-Karti',
+    subtitle: 'Draft Rerolls',
+    description: '+1 extra Level-Up Reroll per run per rank.',
+    maxRank: 5,
+    baseCost: 25,
+    costStep: 25,
+    perRankValue: 1,
+  },
+  banishes: {
+    id: 'banishes',
+    name: 'Blokk tal-Għażla',
+    subtitle: 'Draft Banishes',
+    description: '+1 extra Level-Up Banish per run per rank.',
+    maxRank: 5,
+    baseCost: 25,
+    costStep: 25,
+    perRankValue: 1,
+  },
+  revival: {
+    id: 'revival',
+    name: 'Tal-Linja li Jmiss',
+    subtitle: 'Second Wind Revival',
+    description: 'Revive once per run at 50% Ħajja with a shockwave blast!',
+    maxRank: 1,
+    baseCost: 140,
+    costStep: 0,
+    perRankValue: 1,
+  },
+  crowd_curse: {
+    id: 'crowd_curse',
+    name: 'Folla tal-Festa',
+    subtitle: 'Enemy Swarm & EXP',
+    description: '+15% Number of Enemies & +10% EXP Gain per rank for faster leveling.',
+    maxRank: 5,
+    baseCost: 24,
+    costStep: 24,
     perRankValue: 0.15,
   },
   starting_euro: {
@@ -271,25 +425,152 @@ export const META_UPGRADES: Record<MetaUpgradeId, MetaUpgradeConfig> = {
     costStep: 16,
     perRankValue: 4,
   },
-  rerolls: {
-    id: 'rerolls',
-    name: 'Reroll tal-Karti',
-    subtitle: 'Draft Rerolls',
-    description: '+1 extra Level-Up Reroll per run per rank.',
+  stipendju_bonus: {
+    id: 'stipendju_bonus',
+    name: 'Stipendju Bonus',
+    subtitle: 'MCAST Grant Boost',
+    description: '+15% Stipendju earned from every run per rank.',
     maxRank: 5,
-    baseCost: 25,
-    costStep: 25,
-    perRankValue: 1,
+    baseCost: 20,
+    costStep: 20,
+    perRankValue: 0.15,
   },
   luck: {
     id: 'luck',
     name: 'Xorti tal-Pastizzi',
     subtitle: 'Crit & Drop Luck',
-    description: '+4% Crit chance & better Pastizzi/Euro drop rates per rank.',
+    description: '+4% Crit chance & better Pastizzi/BCRS/Skateboard drop rates per rank.',
     maxRank: 5,
     baseCost: 22,
     costStep: 20,
     perRankValue: 0.04,
+  },
+  extra_max_level: {
+    id: 'extra_max_level',
+    name: 'Livell Extra',
+    subtitle: '+Max Weapon & Accessory Level',
+    description: 'Raises max Weapon Lv (+1/rank up to 13), Accessory Lv (+1/rank up to 8) & Level Cap (+5/rank).',
+    maxRank: 3,
+    baseCost: 55,
+    costStep: 65,
+    perRankValue: 1,
+  },
+  rarity_luck: {
+    id: 'rarity_luck',
+    name: 'Xorti tad-Duluri',
+    subtitle: 'Upgrade Card Rarity',
+    description: '+20% Rarity Modifier per rank for rolling "Ostja, tajjeb!" & "Tad-duluri!" cards.',
+    maxRank: 5,
+    baseCost: 28,
+    costStep: 26,
+    perRankValue: 0.2,
+  },
+};
+
+export function getTotalMetaRanks(save: SaveData): number {
+  let sum = 0;
+  for (const val of Object.values(save.metaUpgrades)) {
+    sum += Number(val) || 0;
+  }
+  return sum;
+}
+
+export function getMetaUpgradeCost(id: MetaUpgradeId, save: SaveData): number {
+  const cfg = META_UPGRADES[id];
+  const rank = save.metaUpgrades[id] ?? 0;
+  const totalRanks = getTotalMetaRanks(save);
+  const raw = cfg.baseCost + rank * cfg.costStep;
+  return Math.round(raw * (1 + totalRanks * 0.1));
+}
+
+export const LOCKED_CLASS_EXCLUSIVE_WEAPONS: Partial<Record<WeaponId, ClassId>> = {
+  hoe: 'agriculture',
+  lab_flask: 'science',
+  kinnie_spray: 'art',
+  coin_toss: 'business',
+  maritime_hook: 'maritime',
+  noise_pulse: 'health',
+  festa_petard: 'art',
+  prickly_pear: 'agriculture',
+};
+
+export const LOCKED_CLASS_EXCLUSIVE_RELICS: Partial<Record<RelicId, ClassId>> = {
+  fertile_soil: 'agriculture',
+  bunsen_catalyst: 'science',
+  luzzu_eye: 'art',
+  mcast_id: 'business',
+  harbour_rope: 'maritime',
+  pastizzi_pouch: 'health',
+};
+
+export const LOCKED_CLASS_EXCLUSIVE_EVOS: Partial<Record<EvolutionId, ClassId>> = {
+  golden_harvest: 'agriculture',
+  valletta_lab_spill: 'science',
+  festa_sugar_rush: 'art',
+  golden_euro_rain: 'business',
+  harbour_anchor: 'maritime',
+  grand_festa_finale: 'art',
+  honey_thorn_storm: 'agriculture',
+};
+
+export function isWeaponUnlocked(id: WeaponId, save: SaveData): boolean {
+  const reqClass = LOCKED_CLASS_EXCLUSIVE_WEAPONS[id];
+  return !reqClass || save.unlockedClasses.includes(reqClass);
+}
+
+export function isRelicUnlocked(id: RelicId, save: SaveData): boolean {
+  const reqClass = LOCKED_CLASS_EXCLUSIVE_RELICS[id];
+  return !reqClass || save.unlockedClasses.includes(reqClass);
+}
+
+export function isEvolutionUnlocked(id: EvolutionId, save: SaveData): boolean {
+  const reqClass = LOCKED_CLASS_EXCLUSIVE_EVOS[id];
+  return !reqClass || save.unlockedClasses.includes(reqClass);
+}
+
+export interface RarityTierSpec {
+  id: UpgradeRarity;
+  label: string;
+  mult: number;
+  bonusSteps: number;
+  color: string;
+}
+
+export const RARITY_TIERS: Record<UpgradeRarity, RarityTierSpec> = {
+  common: {
+    id: 'common',
+    label: 'Uwijja.',
+    mult: 1.0,
+    bonusSteps: 1,
+    color: '#9db4cc',
+  },
+  uncommon: {
+    id: 'uncommon',
+    label: 'Mhux ħażin...',
+    mult: 1.18,
+    bonusSteps: 1,
+    color: '#34d6c4',
+  },
+  rare: {
+    id: 'rare',
+    label: 'Ostja, tajjeb!',
+    mult: 1.4,
+    bonusSteps: 1,
+    color: '#d96bff',
+  },
+  legendary: {
+    id: 'legendary',
+    label: 'Tad-duluri!',
+    mult: 1.72,
+    bonusSteps: 2,
+    color: '#ffd94a',
+  },
+  evolution: {
+    id: 'evolution',
+    label: 'EVOLUZZJONI!',
+    mult: 1.0,
+    bonusSteps: 1,
+    color: '#ff9f43',
   },
 };
 

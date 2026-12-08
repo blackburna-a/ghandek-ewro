@@ -3,6 +3,7 @@ import type * as THREE from 'three';
 export type GameState =
   | 'TITLE'
   | 'MENU'
+  | 'MAP_SELECT'
   | 'ZOOMING'
   | 'PLAYING'
   | 'LEVEL_UP'
@@ -12,12 +13,15 @@ export type GameState =
   | 'VICTORY'
   | 'GAME_OVER';
 
+export type MapId = 'valletta' | 'rabat' | 'uom' | 'mcast_mosta';
+
 export type DifficultyId = 'festa' | 'rush_hour' | 'xirokk' | 'stipendju_day';
 
 export type ClassId =
   | 'sports'
   | 'engineering'
   | 'ict'
+  | 'agriculture'
   | 'science'
   | 'art'
   | 'maritime'
@@ -27,6 +31,9 @@ export type ClassId =
 export type WeaponId =
   | 'baseball_bat'
   | 'slingshot'
+  | 'hoe'
+  | 'festa_petard'
+  | 'prickly_pear'
   | 'brush_off'
   | 'lab_flask'
   | 'kinnie_spray'
@@ -44,7 +51,10 @@ export type EvolutionId =
   | 'grand_slam'
   | 'railgun_slingshot'
   | 'valletta_lab_spill'
-  | 'harbour_anchor';
+  | 'harbour_anchor'
+  | 'golden_harvest'
+  | 'grand_festa_finale'
+  | 'honey_thorn_storm';
 
 export type RelicId =
   | 'tallinja_card'
@@ -60,7 +70,15 @@ export type RelicId =
   | 'grip_tape'
   | 'steel_bearings'
   | 'bunsen_catalyst'
-  | 'harbour_rope';
+  | 'harbour_rope'
+  | 'fertile_soil'
+  | 'qaghaq_ghasel'
+  | 'bcrs_pass'
+  | 'festa_murtali'
+  | 'valletta_megaphone'
+  | 'maltese_cross'
+  | 'hobz_zejt'
+  | 'twistees_pack';
 
 export type BeggarType =
   | 'classic'
@@ -68,20 +86,62 @@ export type BeggarType =
   | 'nanna'
   | 'blocker'
   | 'swarmer'
+  | 'parker'
+  | 'tea_beggar'
+  | 'bus_driver'
+  | 'art_student'
   | 'boss_stinky'
   | 'boss_smoker'
   | 'boss_two_euro'
   | 'boss_triton'
   | 'boss_kiosk'
-  | 'boss_terminus';
+  | 'boss_terminus'
+  | 'boss_serkin'
+  | 'boss_uom_driver'
+  | 'boss_mosta_dean';
 
 export type MetaUpgradeId =
   | 'max_hp'
   | 'move_speed'
-  | 'stipendju_bonus'
-  | 'starting_euro'
+  | 'damage'
+  | 'attack_speed'
+  | 'area_size'
+  | 'armor'
+  | 'hp_regen'
+  | 'pickup_radius'
+  | 'xp_gain'
+  | 'weapon_slots'
+  | 'accessory_slots'
   | 'rerolls'
-  | 'luck';
+  | 'banishes'
+  | 'revival'
+  | 'crowd_curse'
+  | 'starting_euro'
+  | 'stipendju_bonus'
+  | 'luck'
+  | 'extra_max_level'
+  | 'rarity_luck';
+
+export type UpgradeRarity = 'common' | 'uncommon' | 'rare' | 'legendary' | 'evolution';
+
+export interface MapConfig {
+  id: MapId;
+  name: string;
+  malteseName: string;
+  subtitle: string;
+  description: string;
+  difficultyLabel: string;
+  durationSec: number;
+  endlessOnly: boolean;
+  hasZones: boolean;
+  coinDropMult: number;
+  dioramaPos: { x: number; z: number };
+  spawnHighlight: string;
+  enemyTypes: BeggarType[];
+  bossPool: BeggarType[];
+  victoryTitle: string;
+  victoryDesc: string;
+}
 
 export interface DifficultyConfig {
   id: DifficultyId;
@@ -115,6 +175,7 @@ export interface StudentClassConfig {
   activeName: string;
   activeDesc: string;
   activeCooldown: number;
+  unlockCost: number;
 }
 
 export interface MetaUpgradeConfig {
@@ -196,6 +257,8 @@ export interface BeggarDef {
   phrases: string[];
   defeatPhrases: string[];
   accentColor: number;
+  maps: MapId[];
+  scalingNote: string;
 }
 
 export type UpgradeCardKind = 'weapon' | 'relic' | 'evolution' | 'stat';
@@ -212,7 +275,9 @@ export interface UpgradeOption {
   description: string;
   statPreview?: string;
   icon: string;
-  rarity: 'common' | 'rare' | 'evolution';
+  rarity: UpgradeRarity;
+  rarityLabel?: string;
+  rarityMult?: number;
   nextLevel?: number;
 }
 
@@ -251,6 +316,8 @@ export interface ShopItem {
 export interface RunRecord {
   dateIso: string;
   seed: string;
+  mapId?: MapId;
+  nightMode?: boolean;
   difficulty: DifficultyId;
   classId: ClassId;
   victory: boolean;
@@ -263,6 +330,7 @@ export interface RunRecord {
 
 export interface SaveData {
   stipendju: number;
+  unlockedClasses: ClassId[];
   metaUpgrades: Record<MetaUpgradeId, number>;
   discoveredBeggars: BeggarType[];
   discoveredWeapons: WeaponId[];
@@ -276,7 +344,11 @@ export interface SaveData {
   autoFire: boolean;
   autoAim: boolean;
   runInBackground: boolean;
-  gameSpeed: 1 | 2;
+  autoPickUpgrades: boolean;
+  gameSpeed: 1 | 2 | 3 | 4 | 5;
+  effectOpacity: number;
+  nightMode: boolean;
+  selectedMap: MapId;
 }
 
 export interface CircleCollider {
@@ -351,6 +423,11 @@ export interface PlayerStats {
   areaMult: number;
   projSpeedMult: number;
   bonusPierce: number;
+  hpRegen: number;
+  xpMult: number;
+  enemyCountMult: number;
+  rarityMod: number;
+  critMult: number;
 }
 
 export type NetRole = 'solo' | 'host' | 'client';
@@ -377,6 +454,9 @@ export type NetEvent =
   | { kind: 'floatText'; x: number; y: number; z: number; text: string; variant: 'dmg' | 'crit' | 'heal' | 'euro' }
   | { kind: 'burst'; x: number; y: number; z: number; color: number; count: number; speed: number }
   | { kind: 'ring'; x: number; z: number; color: number; startScale: number; endScale: number; duration: number }
+  | { kind: 'shockDome'; x: number; z: number; color: number; maxRadius: number; duration: number }
+  | { kind: 'pillar'; x: number; z: number; color: number; radius: number; height: number; duration: number }
+  | { kind: 'slash'; x: number; z: number; facing: number; radius: number; color: number; sweepAngle: number; duration: number }
   | { kind: 'announcement'; title: string; subtitle: string }
   | { kind: 'sfx'; sound: 'hit' | 'playerHit' | 'pickupXp' | 'pickupEuro' | 'heal' | 'levelUp' | 'bossHorn' | 'bus' | 'dash' | 'skill' };
 
@@ -424,7 +504,9 @@ export interface SnapshotProjectile {
     | 'smoke_puff'
     | 'two_euro_coin'
     | 'slingshot_bolt'
-    | 'lab_flask';
+    | 'lab_flask'
+    | 'firework'
+    | 'prickly_pear';
   x: number;
   z: number;
   vx: number;
@@ -435,14 +517,15 @@ export interface SnapshotProjectile {
 
 export interface SnapshotPickup {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi';
+  kind: 'xp' | 'euro' | 'pastizzi' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
   x: number;
   z: number;
+  tier?: number;
 }
 
 export interface SnapshotHazard {
   id: number;
-  kind: 'stink' | 'smoke' | 'flask_splash';
+  kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch';
   x: number;
   z: number;
   radius: number;
@@ -472,16 +555,46 @@ export interface WorldSnapshot {
   events: NetEvent[];
 }
 
+export interface NetRouteChoiceSummary {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  modifierLabel: string;
+  icon: string;
+}
+
 export type NetMessage =
   | { type: 'hello'; name: string; classId: ClassId }
   | { type: 'update_profile'; name: string; classId: ClassId }
-  | { type: 'lobby_state'; roomCode: string; difficulty: DifficultyId; seed: string; members: LobbyMember[] }
-  | { type: 'start_game'; seed: string; difficulty: DifficultyId; members: LobbyMember[] }
+  | {
+      type: 'lobby_state';
+      roomCode: string;
+      difficulty: DifficultyId;
+      seed: string;
+      mapId: MapId;
+      nightMode: boolean;
+      members: LobbyMember[];
+    }
+  | {
+      type: 'start_game';
+      seed: string;
+      difficulty: DifficultyId;
+      mapId: MapId;
+      nightMode: boolean;
+      members: LobbyMember[];
+    }
   | { type: 'client_input'; input: ClientInputPacket }
   | { type: 'world_snapshot'; snapshot: WorldSnapshot }
   | { type: 'level_up_offer'; level: number; choices: UpgradeOption[] }
   | { type: 'level_up_pick'; optionIndex: number }
+  | { type: 'pause_sync'; paused: boolean; pausedBy: string }
   | { type: 'resume_play' }
-  | { type: 'route_offer'; choices: RouteOption[] }
+  | { type: 'route_offer'; choices: NetRouteChoiceSummary[] }
+  | { type: 'route_pick'; optionIndex: number }
   | { type: 'route_selected'; zoneIndex: number }
+  | { type: 'shop_offer'; items: ShopItem[]; reason: 'zone' | 'level_cap'; zoneIndex: number; wallet: number }
+  | { type: 'shop_buy'; itemIndex: number }
+  | { type: 'shop_buy_ack'; itemIndex: number; wallet: number }
+  | { type: 'shop_done' }
   | { type: 'run_ended'; victory: boolean; score: number; kills: number; stipendju: number };

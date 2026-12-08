@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getBcrsTicketTexture } from '../utils/textures';
 
 export type ProjectileKind =
   | 'brush_wave'
@@ -10,7 +11,9 @@ export type ProjectileKind =
   | 'smoke_puff'
   | 'two_euro_coin'
   | 'slingshot_bolt'
-  | 'lab_flask';
+  | 'lab_flask'
+  | 'firework'
+  | 'prickly_pear';
 
 export interface ProjectileInstance {
   id: number;
@@ -38,7 +41,7 @@ export interface ProjectileInstance {
 
 export interface HazardZone {
   id: number;
-  kind: 'stink' | 'smoke' | 'flask_splash';
+  kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch';
   x: number;
   z: number;
   radius: number;
@@ -64,12 +67,13 @@ export interface TelegraphZone {
 
 export interface PickupInstance {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi';
+  kind: 'xp' | 'euro' | 'pastizzi' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
   x: number;
   z: number;
   value: number;
   life: number;
   bobPhase: number;
+  magnetized?: boolean;
   mesh: THREE.Object3D;
 }
 
@@ -82,6 +86,7 @@ export interface ParticleInstance {
   vz: number;
   life: number;
   maxLife: number;
+  fromPlayer: boolean;
   mesh: THREE.Mesh;
 }
 
@@ -91,6 +96,281 @@ export interface RingEffect {
   maxLife: number;
   startScale: number;
   endScale: number;
+  fromPlayer: boolean;
+}
+
+export interface ShockDomeEffect {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  maxRadius: number;
+  fromPlayer: boolean;
+}
+
+export interface PillarEffect {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  fromPlayer: boolean;
+}
+
+export interface SlashEffect {
+  mesh: THREE.Mesh;
+  startAngle: number;
+  sweepAngle: number;
+  life: number;
+  maxLife: number;
+  fromPlayer: boolean;
+}
+
+/** Recursively sets opacity multiplier & visibility on an Object3D tree for player effect opacity slider. */
+export function applyObjectOpacity(obj: THREE.Object3D, alpha: number): void {
+  obj.visible = alpha > 0.015;
+  if (!obj.visible) return;
+  obj.traverse((child) => {
+    const m = (child as THREE.Mesh).material;
+    if (!m) return;
+    const mats = Array.isArray(m) ? m : [m];
+    for (const mat of mats) {
+      const mAny = mat as THREE.MeshStandardMaterial & { userData: { baseOpacity?: number } };
+      if (mAny.userData.baseOpacity === undefined) {
+        mAny.userData.baseOpacity = mAny.opacity ?? 1;
+      }
+      mAny.transparent = true;
+      mAny.opacity = (mAny.userData.baseOpacity ?? 1) * alpha;
+    }
+  });
+}
+
+/**
+ * Builds sleek, multi-part 3D stylized projectiles instead of basic primitives.
+ */
+export function buildProjectileVisualMesh(
+  kind: ProjectileKind,
+  color: number,
+  scale: number,
+  vx: number,
+  vz: number,
+  fromEnemy: boolean
+): THREE.Object3D {
+  const yaw = -Math.atan2(vx, vz);
+
+  if (kind === 'brush_wave') {
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56 * scale, 0.065 * scale, 8, 20, Math.PI * 0.85),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92 })
+    );
+    core.rotation.x = Math.PI / 2;
+    const echo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.42 * scale, 0.04 * scale, 6, 16, Math.PI * 0.72),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 })
+    );
+    echo.rotation.x = Math.PI / 2;
+    echo.rotation.z = 0.1;
+    g.add(core, echo);
+    g.rotation.y = Math.atan2(vx, vz) - Math.PI * 0.42;
+    return g;
+  }
+
+  if (kind === 'coin' || kind === 'two_euro_coin') {
+    const g = new THREE.Group();
+    const isTwoEuro = kind === 'two_euro_coin';
+    const r = (isTwoEuro ? 0.34 : 0.26) * scale;
+    const outer = new THREE.Mesh(
+      new THREE.TorusGeometry(r * 0.78, r * 0.24, 8, 18),
+      new THREE.MeshStandardMaterial({
+        color: isTwoEuro ? 0xcfd6de : 0xf7c93d,
+        emissive: isTwoEuro ? 0x3b4959 : 0x735208,
+        metalness: 0.78,
+        roughness: 0.22,
+      })
+    );
+    const inner = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.68, r * 0.68, r * 0.24, 16),
+      new THREE.MeshStandardMaterial({
+        color: isTwoEuro ? 0xf7c93d : 0xd9a838,
+        emissive: 0x6b4d09,
+        metalness: 0.72,
+        roughness: 0.24,
+      })
+    );
+    inner.rotation.x = Math.PI / 2;
+    g.add(outer, inner);
+    return g;
+  }
+
+  if (kind === 'slingshot_bolt') {
+    const g = new THREE.Group();
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.11 * scale, 0.34 * scale, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0x8a5e08, metalness: 0.85, roughness: 0.18 })
+    );
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 0.22 * scale;
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055 * scale, 0.04 * scale, 0.48 * scale, 8),
+      new THREE.MeshStandardMaterial({ color, metalness: 0.7, roughness: 0.25 })
+    );
+    shaft.rotation.x = Math.PI / 2;
+    const finMat = new THREE.MeshBasicMaterial({ color: 0x57d4ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
+    const finH = new THREE.Mesh(new THREE.PlaneGeometry(0.24 * scale, 0.2 * scale), finMat);
+    finH.rotation.x = Math.PI / 2;
+    finH.position.z = -0.18 * scale;
+    g.add(tip, shaft, finH);
+    g.rotation.y = Math.atan2(vx, vz);
+    return g;
+  }
+
+  if (kind === 'lab_flask') {
+    const g = new THREE.Group();
+    const liquid = new THREE.Mesh(
+      new THREE.ConeGeometry(0.24 * scale, 0.34 * scale, 12),
+      new THREE.MeshStandardMaterial({ color, emissive: 0x17804f, roughness: 0.2, transparent: true, opacity: 0.9 })
+    );
+    liquid.position.y = -0.04 * scale;
+    const neck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075 * scale, 0.085 * scale, 0.2 * scale, 10),
+      new THREE.MeshStandardMaterial({ color: 0xdff7ff, roughness: 0.15, transparent: true, opacity: 0.72 })
+    );
+    neck.position.y = 0.2 * scale;
+    const cork = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08 * scale, 0.065 * scale, 0.09 * scale, 8),
+      new THREE.MeshStandardMaterial({ color: 0xb5834a, roughness: 0.8 })
+    );
+    cork.position.y = 0.32 * scale;
+    g.add(liquid, neck, cork);
+    return g;
+  }
+
+  if (kind === 'kinnie_orb') {
+    const g = new THREE.Group();
+    const drop = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2 * scale, 12, 10),
+      new THREE.MeshStandardMaterial({ color, emissive: 0x993e08, roughness: 0.22, metalness: 0.1 })
+    );
+    drop.scale.set(0.9, 0.9, 1.35);
+    const bubbleA = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08 * scale, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffd68a, transparent: true, opacity: 0.82 })
+    );
+    bubbleA.position.set(0.08 * scale, 0.06 * scale, -0.22 * scale);
+    const bubbleB = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06 * scale, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })
+    );
+    bubbleB.position.set(-0.07 * scale, -0.04 * scale, -0.3 * scale);
+    g.add(drop, bubbleA, bubbleB);
+    g.rotation.y = Math.atan2(vx, vz);
+    return g;
+  }
+
+  if (kind === 'firework') {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11 * scale, 0.11 * scale, 0.46 * scale, 10),
+      new THREE.MeshStandardMaterial({ color: 0xeb3b2d, emissive: 0x6e150e, roughness: 0.35 })
+    );
+    body.rotation.x = Math.PI / 2;
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.125 * scale, 0.24 * scale, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffd147, emissive: 0x855a07, roughness: 0.3 })
+    );
+    nose.rotation.x = Math.PI / 2;
+    nose.position.z = 0.34 * scale;
+    const flare = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13 * scale, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff9f43, transparent: true, opacity: 0.92 })
+    );
+    flare.position.z = -0.28 * scale;
+    g.add(body, nose, flare);
+    g.rotation.y = Math.atan2(vx, vz);
+    return g;
+  }
+
+  if (kind === 'prickly_pear') {
+    const g = new THREE.Group();
+    const pear = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22 * scale, 10, 8),
+      new THREE.MeshStandardMaterial({ color, emissive: 0x613008, roughness: 0.55 })
+    );
+    pear.scale.set(0.88, 1.0, 1.25);
+    const spineMat = new THREE.MeshBasicMaterial({ color: 0xffe488 });
+    for (const [sx, sy, sz] of [
+      [0.18, 0.08, 0],
+      [-0.18, 0.08, 0],
+      [0, 0.18, 0.08],
+      [0, -0.15, -0.06],
+    ] as [number, number, number][]) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.03 * scale, 0.14 * scale, 5), spineMat);
+      sp.position.set(sx * scale, sy * scale, sz * scale);
+      sp.lookAt(sx * 3, sy * 3, sz * 3);
+      sp.rotateX(Math.PI / 2);
+      g.add(sp);
+    }
+    g.add(pear);
+    return g;
+  }
+
+  if (kind === 'phone_beam') {
+    const g = new THREE.Group();
+    for (let i = 0; i < 3; i++) {
+      const arc = new THREE.Mesh(
+        new THREE.TorusGeometry((0.18 + i * 0.12) * scale, 0.035 * scale, 6, 12, Math.PI * 0.7),
+        new THREE.MeshBasicMaterial({ color: i === 0 ? 0xffffff : color, transparent: true, opacity: 0.9 - i * 0.18 })
+      );
+      arc.rotation.x = Math.PI / 2;
+      arc.rotation.z = -Math.PI * 0.35;
+      arc.position.z = -i * 0.08 * scale;
+      g.add(arc);
+    }
+    g.rotation.y = Math.atan2(vx, vz) - Math.PI * 0.5;
+    return g;
+  }
+
+  if (kind === 'smoke_puff') {
+    const g = new THREE.Group();
+    const smokeMat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.72, roughness: 0.95 });
+    for (const [px, py, pz, r] of [
+      [0, 0, 0, 0.34],
+      [0.2, 0.08, 0.1, 0.24],
+      [-0.18, -0.04, 0.12, 0.22],
+    ]) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(r * scale, 8, 8), smokeMat);
+      puff.position.set(px * scale, py * scale, pz * scale);
+      g.add(puff);
+    }
+    return g;
+  }
+
+  if (kind === 'cane_wave') {
+    const m = new THREE.Mesh(
+      new THREE.TorusGeometry(0.45 * scale, 0.075 * scale, 7, 16, Math.PI * 0.9),
+      new THREE.MeshStandardMaterial({ color, emissive: 0x45220c, roughness: 0.45 })
+    );
+    m.rotation.x = Math.PI / 2;
+    m.rotation.z = yaw - Math.PI * 0.95;
+    return m;
+  }
+
+  // Guilt orb / generic stylized orb with glowing halo ring
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.22 * scale, 1),
+    new THREE.MeshStandardMaterial({
+      color,
+      emissive: fromEnemy ? 0x6b143b : color,
+      emissiveIntensity: 0.55,
+      roughness: 0.25,
+    })
+  );
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.3 * scale, 0.035 * scale, 6, 16),
+    new THREE.MeshBasicMaterial({ color: fromEnemy ? 0xff70a6 : 0xffffff, transparent: true, opacity: 0.75 })
+  );
+  halo.rotation.x = Math.PI / 2;
+  g.add(core, halo);
+  return g;
 }
 
 export interface DecoyInstance {
@@ -127,25 +407,30 @@ export class EffectsManager {
   private readonly telegraphs: TelegraphZone[] = [];
   private readonly particles: ParticleInstance[] = [];
   private readonly rings: RingEffect[] = [];
+  private readonly shockDomes: ShockDomeEffect[] = [];
+  private readonly pillars: PillarEffect[] = [];
+  private readonly slashes: SlashEffect[] = [];
 
   private readonly overlayLayer: HTMLDivElement;
   private readonly speechBubbles: SpeechBubbleRef[] = [];
   private readonly floatingTexts: FloatingTextRef[] = [];
   private readonly playerLabelMap = new Map<string, HTMLDivElement>();
   private nextEntityId = 1;
+  effectOpacity = 1.0;
 
   private readonly projVec = new THREE.Vector3();
 
   private readonly particleGeo = new THREE.SphereGeometry(0.11, 8, 8);
   private readonly xpGeo = new THREE.OctahedronGeometry(0.24, 1);
-  private readonly coinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.07, 16);
   private readonly pastizziGeo = new THREE.SphereGeometry(0.2, 12, 10);
+  private readonly bcrsCardGeo = new THREE.BoxGeometry(0.46, 0.68, 0.05);
 
-  private readonly xpMat = new THREE.MeshStandardMaterial({
-    color: 0x39e5c6,
-    emissive: 0x0e7369,
-    roughness: 0.25,
-  });
+  private readonly xpTierMats: THREE.MeshStandardMaterial[] = [
+    new THREE.MeshStandardMaterial({ color: 0x39e5c6, emissive: 0x0e7369, roughness: 0.25 }), // Tier 1: Cyan
+    new THREE.MeshStandardMaterial({ color: 0x3ef26e, emissive: 0x107a2c, roughness: 0.22 }), // Tier 2: Emerald
+    new THREE.MeshStandardMaterial({ color: 0xffd644, emissive: 0x996b08, roughness: 0.2 }), // Tier 3: Gold
+    new THREE.MeshStandardMaterial({ color: 0xe55cff, emissive: 0x801099, roughness: 0.18 }), // Tier 4: Magenta
+  ];
   private readonly euroMat = new THREE.MeshStandardMaterial({
     color: 0xf7c93d,
     emissive: 0x735208,
@@ -157,9 +442,32 @@ export class EffectsManager {
     emissive: 0x5c3609,
     roughness: 0.55,
   });
+  private bcrsCardMat: THREE.MeshStandardMaterial | null = null;
 
   constructor(overlayLayer: HTMLDivElement) {
     this.overlayLayer = overlayLayer;
+  }
+
+  setEffectOpacity(opacity: number): void {
+    this.effectOpacity = Math.max(0, Math.min(1, opacity));
+    for (const p of this.projectiles) {
+      if (!p.fromEnemy) applyObjectOpacity(p.mesh, this.effectOpacity);
+    }
+    for (const r of this.rings) {
+      if (r.fromPlayer) r.mesh.visible = this.effectOpacity > 0.015;
+    }
+    for (const d of this.shockDomes) {
+      if (d.fromPlayer) d.mesh.visible = this.effectOpacity > 0.015;
+    }
+    for (const pl of this.pillars) {
+      if (pl.fromPlayer) pl.mesh.visible = this.effectOpacity > 0.015;
+    }
+    for (const sl of this.slashes) {
+      if (sl.fromPlayer) sl.mesh.visible = this.effectOpacity > 0.015;
+    }
+    for (const h of this.hazardZones) {
+      if (h.fromPlayer) h.mesh.visible = this.effectOpacity > 0.015;
+    }
   }
 
   clearAll(): void {
@@ -186,6 +494,15 @@ export class EffectsManager {
 
     for (const r of this.rings) this.root.remove(r.mesh);
     this.rings.length = 0;
+
+    for (const d of this.shockDomes) this.root.remove(d.mesh);
+    this.shockDomes.length = 0;
+
+    for (const pl of this.pillars) this.root.remove(pl.mesh);
+    this.pillars.length = 0;
+
+    for (const sl of this.slashes) this.root.remove(sl.mesh);
+    this.slashes.length = 0;
 
     for (const b of this.speechBubbles) b.el.remove();
     this.speechBubbles.length = 0;
@@ -235,79 +552,9 @@ export class EffectsManager {
 
   spawnProjectile(opts: Omit<ProjectileInstance, 'id' | 'hitIds' | 'mesh' | 'maxLife' | 'scale'> & { color: number; scale?: number }): void {
     const scale = opts.scale ?? 1;
-    let mesh: THREE.Object3D;
-
-    if (opts.kind === 'brush_wave') {
-      const m = new THREE.Mesh(
-        new THREE.TorusGeometry(0.55 * scale, 0.1, 8, 16, Math.PI * 0.85),
-        new THREE.MeshBasicMaterial({ color: opts.color, transparent: true, opacity: 0.9 })
-      );
-      m.rotation.x = Math.PI / 2;
-      m.rotation.z = -Math.atan2(opts.vx, opts.vz) - Math.PI * 0.92;
-      mesh = m;
-    } else if (opts.kind === 'coin' || opts.kind === 'two_euro_coin') {
-      const m = new THREE.Mesh(
-        this.coinGeo,
-        new THREE.MeshStandardMaterial({
-          color: opts.color,
-          emissive: opts.kind === 'two_euro_coin' ? 0x996a0e : 0x6b4d09,
-          metalness: 0.72,
-          roughness: 0.22,
-        })
-      );
-      m.scale.setScalar(scale * (opts.kind === 'two_euro_coin' ? 1.55 : 1.15));
-      mesh = m;
-    } else if (opts.kind === 'smoke_puff') {
-      const m = new THREE.Mesh(
-        new THREE.SphereGeometry(0.42 * scale, 10, 10),
-        new THREE.MeshStandardMaterial({
-          color: opts.color,
-          transparent: true,
-          opacity: 0.72,
-          roughness: 0.95,
-        })
-      );
-      mesh = m;
-    } else if (opts.kind === 'slingshot_bolt') {
-      const m = new THREE.Mesh(
-        new THREE.ConeGeometry(0.15 * scale, 0.56 * scale, 10),
-        new THREE.MeshStandardMaterial({ color: opts.color, metalness: 0.75, roughness: 0.2 })
-      );
-      m.rotation.x = Math.PI / 2;
-      m.rotation.z = -Math.atan2(opts.vx, opts.vz);
-      mesh = m;
-    } else if (opts.kind === 'lab_flask') {
-      const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.12 * scale, 0.26 * scale, 0.42 * scale, 10),
-        new THREE.MeshStandardMaterial({ color: opts.color, emissive: 0x17804f, roughness: 0.25 })
-      );
-      mesh = m;
-    } else if (opts.kind === 'kinnie_orb' || opts.kind === 'guilt_orb') {
-      const m = new THREE.Mesh(
-        new THREE.SphereGeometry(0.22 * scale, 12, 10),
-        new THREE.MeshStandardMaterial({
-          color: opts.color,
-          emissive: opts.fromEnemy ? 0x611338 : 0x803706,
-          roughness: 0.3,
-        })
-      );
-      mesh = m;
-    } else if (opts.kind === 'phone_beam') {
-      const m = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.12 * scale, 0.44 * scale, 6, 10),
-        new THREE.MeshBasicMaterial({ color: opts.color })
-      );
-      m.rotation.x = Math.PI / 2;
-      m.rotation.z = -Math.atan2(opts.vx, opts.vz);
-      mesh = m;
-    } else {
-      const m = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.14, 0.55 * scale, 6, 10),
-        new THREE.MeshBasicMaterial({ color: opts.color })
-      );
-      m.rotation.x = Math.PI / 2;
-      m.rotation.z = -Math.atan2(opts.vx, opts.vz);
-      mesh = m;
+    const mesh = buildProjectileVisualMesh(opts.kind, opts.color, scale, opts.vx, opts.vz, opts.fromEnemy);
+    if (!opts.fromEnemy) {
+      applyObjectOpacity(mesh, this.effectOpacity);
     }
 
     mesh.position.set(opts.x, 1.0, opts.z);
@@ -324,7 +571,7 @@ export class EffectsManager {
   }
 
   spawnHazardZone(
-    kind: 'stink' | 'smoke' | 'flask_splash',
+    kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch',
     x: number,
     z: number,
     radius: number,
@@ -332,18 +579,36 @@ export class EffectsManager {
     life: number,
     fromPlayer = false
   ): void {
-    const color = kind === 'stink' ? 0x76cc24 : kind === 'flask_splash' ? 0x3ef29b : 0x8a9299;
+    const color =
+      kind === 'stink'
+        ? 0x76cc24
+        : kind === 'flask_splash'
+          ? 0x3ef29b
+          : kind === 'dirt_patch'
+            ? 0x6b4423
+            : 0x8a9299;
     const mesh = new THREE.Mesh(
-      new THREE.CircleGeometry(radius, 28),
+      new THREE.CircleGeometry(radius, 32),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.38,
+        opacity: kind === 'dirt_patch' ? 0.72 : 0.38,
         depthWrite: false,
       })
     );
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, 0.06, z);
+    if (kind === 'dirt_patch') {
+      const soilRim = new THREE.Mesh(
+        new THREE.RingGeometry(radius * 0.9, radius, 32),
+        new THREE.MeshBasicMaterial({ color: 0x58cf4a, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+      );
+      soilRim.position.z = 0.01;
+      mesh.add(soilRim);
+    }
+    if (fromPlayer && this.effectOpacity <= 0.015) {
+      mesh.visible = false;
+    }
     this.root.add(mesh);
     this.hazardZones.push({
       id: this.nextEntityId++,
@@ -352,7 +617,8 @@ export class EffectsManager {
       z,
       radius,
       dps,
-      slowFactor: kind === 'smoke' ? 0.68 : kind === 'flask_splash' ? 0.55 : 0.78,
+      slowFactor:
+        kind === 'smoke' ? 0.68 : kind === 'flask_splash' || kind === 'dirt_patch' ? 0.55 : 0.78,
       fromPlayer,
       life,
       maxLife: life,
@@ -390,25 +656,90 @@ export class EffectsManager {
     });
   }
 
-  spawnRing(x: number, z: number, color: number, startScale: number, endScale: number, duration = 0.34): void {
+  spawnRing(x: number, z: number, color: number, startScale: number, endScale: number, duration = 0.34, fromPlayer = true): void {
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.75, 1.0, 28),
       new THREE.MeshBasicMaterial({
         color,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.85 * (fromPlayer ? this.effectOpacity : 1),
       })
     );
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, 0.12, z);
     mesh.scale.setScalar(startScale);
+    if (fromPlayer && this.effectOpacity <= 0.015) mesh.visible = false;
     this.root.add(mesh);
-    this.rings.push({ mesh, life: duration, maxLife: duration, startScale, endScale });
+    this.rings.push({ mesh, life: duration, maxLife: duration, startScale, endScale, fromPlayer });
   }
 
-  spawnBurst(x: number, y: number, z: number, color: number, count = 8, speed = 5): void {
-    const mat = new THREE.MeshBasicMaterial({ color });
+  spawnShockDome(x: number, z: number, color: number, maxRadius = 6.5, duration = 0.52, fromPlayer = true): void {
+    const geo = new THREE.SphereGeometry(1, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.48 * (fromPlayer ? this.effectOpacity : 1),
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, 0.05, z);
+    mesh.scale.setScalar(0.5);
+    if (fromPlayer && this.effectOpacity <= 0.015) mesh.visible = false;
+    this.root.add(mesh);
+    this.shockDomes.push({ mesh, life: duration, maxLife: duration, maxRadius, fromPlayer });
+  }
+
+  spawnEnergyPillar(x: number, z: number, color: number, radius = 1.15, height = 8.0, duration = 0.45, fromPlayer = true): void {
+    const geo = new THREE.CylinderGeometry(radius * 0.6, radius, height, 18, 1, true);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.68 * (fromPlayer ? this.effectOpacity : 1),
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, height * 0.5, z);
+    if (fromPlayer && this.effectOpacity <= 0.015) mesh.visible = false;
+    this.root.add(mesh);
+    this.pillars.push({ mesh, life: duration, maxLife: duration, fromPlayer });
+  }
+
+  spawnSlashArc(
+    x: number,
+    z: number,
+    facingAngle: number,
+    radius: number,
+    color: number,
+    sweepAngle = 2.4,
+    duration = 0.24,
+    fromPlayer = true
+  ): void {
+    const geo = new THREE.RingGeometry(radius * 0.48, radius, 20, 1, 0, sweepAngle * 0.72);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88 * (fromPlayer ? this.effectOpacity : 1),
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.92, z);
+    const centerRotationZ = facingAngle - Math.PI / 2;
+    const startAngle = centerRotationZ - sweepAngle * 0.65;
+    mesh.rotation.z = startAngle;
+    if (fromPlayer && this.effectOpacity <= 0.015) mesh.visible = false;
+    this.root.add(mesh);
+    this.slashes.push({ mesh, startAngle, sweepAngle, life: duration, maxLife: duration, fromPlayer });
+  }
+
+  spawnBurst(x: number, y: number, z: number, color: number, count = 8, speed = 5, fromPlayer = false): void {
+    const alpha = fromPlayer ? this.effectOpacity : 1;
+    if (alpha <= 0.015) return;
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: alpha < 0.99, opacity: alpha });
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.particleGeo, mat);
       mesh.position.set(x, y, z);
@@ -424,19 +755,212 @@ export class EffectsManager {
         vz: Math.sin(angle) * spd,
         life: 0.42 + Math.random() * 0.25,
         maxLife: 0.65,
+        fromPlayer,
         mesh,
       });
     }
   }
 
-  spawnPickup(kind: 'xp' | 'euro' | 'pastizzi', x: number, z: number, value: number): void {
+  getXpTier(value: number): number {
+    if (value >= 150) return 4;
+    if (value >= 50) return 3;
+    if (value >= 15) return 2;
+    return 1;
+  }
+
+  private applyXpTierVisual(pk: PickupInstance): void {
+    const tier = this.getXpTier(pk.value);
+    const scales = [1.0, 1.24, 1.48, 1.72];
+    const m = pk.mesh as THREE.Mesh;
+    m.material = this.xpTierMats[tier - 1];
+    m.scale.setScalar(scales[tier - 1]);
+  }
+
+  coalesceXpPickups(maxFloorXp = 45): void {
+    const unmagXp = () => this.pickups.filter((p) => p.kind === 'xp' && !p.magnetized);
+    let pool = unmagXp();
+    let guard = 0;
+    while (pool.length > maxFloorXp && guard++ < 35) {
+      let bestA: PickupInstance | null = null;
+      let bestB: PickupInstance | null = null;
+      let bestD2 = Infinity;
+      for (let i = 0; i < pool.length; i++) {
+        for (let j = i + 1; j < pool.length; j++) {
+          const dx = pool[i].x - pool[j].x;
+          const dz = pool[i].z - pool[j].z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestA = pool[i];
+            bestB = pool[j];
+            if (d2 <= 16) break;
+          }
+        }
+        if (bestA && bestD2 <= 16) break;
+      }
+      if (!bestA || !bestB) break;
+      bestA.value += bestB.value;
+      bestA.life = Math.max(bestA.life, bestB.life, 26);
+      bestA.x = (bestA.x + bestB.x) * 0.5;
+      bestA.z = (bestA.z + bestB.z) * 0.5;
+      bestA.mesh.position.x = bestA.x;
+      bestA.mesh.position.z = bestA.z;
+      this.applyXpTierVisual(bestA);
+
+      this.root.remove(bestB.mesh);
+      const rmIdx = this.pickups.indexOf(bestB);
+      if (rmIdx !== -1) this.pickups.splice(rmIdx, 1);
+      pool = unmagXp();
+    }
+  }
+
+  getEuroTier(value: number): number {
+    if (value >= 16) return 4;
+    if (value >= 6) return 3;
+    if (value >= 3) return 2;
+    return 1;
+  }
+
+  private buildEuroCoinStackMesh(tier: number): THREE.Group {
+    const g = new THREE.Group();
+    const count = tier === 1 ? 1 : tier === 2 ? 3 : tier === 3 ? 5 : 7;
+    const mat =
+      tier >= 4
+        ? new THREE.MeshStandardMaterial({ color: 0xffe45e, emissive: 0xb87e0a, metalness: 0.78, roughness: 0.2 })
+        : this.euroMat;
+    const r = tier >= 4 ? 0.34 : tier >= 3 ? 0.29 : 0.24;
+    for (let i = 0; i < count; i++) {
+      const coin = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.065, 14), mat);
+      coin.position.set((i % 2 === 0 ? 0.02 : -0.02) * (tier >= 2 ? 1 : 0), i * 0.075 - 0.1, 0);
+      if (tier === 1) coin.rotation.x = Math.PI / 2;
+      g.add(coin);
+    }
+    return g;
+  }
+
+  private applyEuroTierVisual(pk: PickupInstance): void {
+    const tier = this.getEuroTier(pk.value);
+    const parent = pk.mesh.parent ?? this.root;
+    parent.remove(pk.mesh);
+    const nextMesh = this.buildEuroCoinStackMesh(tier);
+    nextMesh.position.set(pk.x, 0.55, pk.z);
+    parent.add(nextMesh);
+    pk.mesh = nextMesh;
+  }
+
+  coalesceEuroPickups(maxFloorEuros = 24): void {
+    const unmagEuro = () => this.pickups.filter((p) => p.kind === 'euro' && !p.magnetized);
+    let pool = unmagEuro();
+    let guard = 0;
+    while (pool.length > maxFloorEuros && guard++ < 35) {
+      let bestA: PickupInstance | null = null;
+      let bestB: PickupInstance | null = null;
+      let bestD2 = Infinity;
+      for (let i = 0; i < pool.length; i++) {
+        for (let j = i + 1; j < pool.length; j++) {
+          const dx = pool[i].x - pool[j].x;
+          const dz = pool[i].z - pool[j].z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestA = pool[i];
+            bestB = pool[j];
+            if (d2 <= 24) break;
+          }
+        }
+        if (bestA && bestD2 <= 24) break;
+      }
+      if (!bestA || !bestB) break;
+      bestA.value += bestB.value;
+      bestA.life = Math.max(bestA.life, bestB.life, 26);
+      bestA.x = (bestA.x + bestB.x) * 0.5;
+      bestA.z = (bestA.z + bestB.z) * 0.5;
+      this.applyEuroTierVisual(bestA);
+
+      this.root.remove(bestB.mesh);
+      const rmIdx = this.pickups.indexOf(bestB);
+      if (rmIdx !== -1) this.pickups.splice(rmIdx, 1);
+      pool = unmagEuro();
+    }
+  }
+
+  spawnPickup(
+    kind: 'xp' | 'euro' | 'pastizzi' | 'bcrs_ticket' | 'cigarette' | 'skateboard',
+    x: number,
+    z: number,
+    value: number
+  ): void {
     let mesh: THREE.Object3D;
     if (kind === 'xp') {
-      mesh = new THREE.Mesh(this.xpGeo, this.xpMat);
-    } else if (kind === 'euro') {
-      const m = new THREE.Mesh(this.coinGeo, this.euroMat);
-      m.rotation.x = Math.PI / 2;
+      const m = new THREE.Mesh(this.xpGeo, this.xpTierMats[0]);
       mesh = m;
+    } else if (kind === 'euro') {
+      mesh = this.buildEuroCoinStackMesh(this.getEuroTier(value));
+    } else if (kind === 'bcrs_ticket') {
+      if (!this.bcrsCardMat) {
+        this.bcrsCardMat = new THREE.MeshStandardMaterial({
+          map: getBcrsTicketTexture(),
+          emissive: 0x106640,
+          emissiveIntensity: 0.4,
+          roughness: 0.3,
+        });
+      }
+      const g = new THREE.Group();
+      const card = new THREE.Mesh(this.bcrsCardGeo, this.bcrsCardMat);
+      card.position.y = 0.28;
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.48, 0.66, 20),
+        new THREE.MeshBasicMaterial({ color: 0x3ef29b, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = -0.38;
+      g.add(card, halo);
+      mesh = g;
+    } else if (kind === 'cigarette') {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 0.5, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf7f7f5, roughness: 0.6 })
+      );
+      body.rotation.z = Math.PI / 2.4;
+      const filter = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.058, 0.058, 0.16, 8),
+        new THREE.MeshStandardMaterial({ color: 0xd99b43, roughness: 0.7 })
+      );
+      filter.rotation.z = Math.PI / 2.4;
+      filter.position.set(-0.22, -0.06, 0);
+      const ember = new THREE.Mesh(
+        new THREE.SphereGeometry(0.062, 6, 6),
+        new THREE.MeshBasicMaterial({ color: 0xff4517 })
+      );
+      ember.position.set(0.24, 0.065, 0);
+      g.add(body, filter, ember);
+      mesh = g;
+    } else if (kind === 'skateboard') {
+      const g = new THREE.Group();
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(0.92, 0.07, 0.34),
+        new THREE.MeshStandardMaterial({ color: 0xe64833, emissive: 0x5c140c, roughness: 0.4 })
+      );
+      const grip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.84, 0.02, 0.3),
+        new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.9 })
+      );
+      grip.position.y = 0.045;
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x57d4ff, roughness: 0.3 });
+      for (const [wx, wz] of [
+        [-0.28, 0.16],
+        [0.28, 0.16],
+        [-0.28, -0.16],
+        [0.28, -0.16],
+      ]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.05, 8), wheelMat);
+        w.rotation.x = Math.PI / 2;
+        w.position.set(wx, -0.07, wz);
+        g.add(w);
+      }
+      g.add(deck, grip);
+      mesh = g;
     } else {
       const m = new THREE.Mesh(this.pastizziGeo, this.pastizziMat);
       m.scale.set(1.3, 0.68, 0.9);
@@ -445,16 +969,20 @@ export class EffectsManager {
     mesh.position.set(x, 0.55, z);
     this.root.add(mesh);
 
-    this.pickups.push({
+    const pk: PickupInstance = {
       id: this.nextEntityId++,
       kind,
       x,
       z,
       value,
-      life: 26,
+      life: kind === 'bcrs_ticket' || kind === 'skateboard' ? 40 : 26,
       bobPhase: Math.random() * Math.PI * 2,
       mesh,
-    });
+    };
+    if (kind === 'xp') {
+      this.applyXpTierVisual(pk);
+    }
+    this.pickups.push(pk);
   }
 
   spawnDecoy(x: number, z: number, duration: number, isCoinPile = false): void {
@@ -547,7 +1075,55 @@ export class EffectsManager {
       const t = 1 - r.life / r.maxLife;
       const sc = r.startScale + (r.endScale - r.startScale) * t;
       r.mesh.scale.setScalar(sc);
-      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      const effAlpha = r.fromPlayer ? this.effectOpacity : 1;
+      r.mesh.visible = effAlpha > 0.015;
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85 * effAlpha;
+    }
+
+    for (let i = this.shockDomes.length - 1; i >= 0; i--) {
+      const d = this.shockDomes[i];
+      d.life -= dt;
+      if (d.life <= 0) {
+        this.root.remove(d.mesh);
+        this.shockDomes.splice(i, 1);
+        continue;
+      }
+      const t = 1 - d.life / d.maxLife;
+      const ease = 1 - Math.pow(1 - t, 2);
+      d.mesh.scale.setScalar(0.5 + (d.maxRadius - 0.5) * ease);
+      const effAlpha = d.fromPlayer ? this.effectOpacity : 1;
+      d.mesh.visible = effAlpha > 0.015;
+      (d.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.5 * effAlpha;
+    }
+
+    for (let i = this.pillars.length - 1; i >= 0; i--) {
+      const pl = this.pillars[i];
+      pl.life -= dt;
+      if (pl.life <= 0) {
+        this.root.remove(pl.mesh);
+        this.pillars.splice(i, 1);
+        continue;
+      }
+      const t = 1 - pl.life / pl.maxLife;
+      pl.mesh.scale.set(1 + t * 0.45, 1 + t * 0.35, 1 + t * 0.45);
+      const effAlpha = pl.fromPlayer ? this.effectOpacity : 1;
+      pl.mesh.visible = effAlpha > 0.015;
+      (pl.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.68 * effAlpha;
+    }
+
+    for (let i = this.slashes.length - 1; i >= 0; i--) {
+      const sl = this.slashes[i];
+      sl.life -= dt;
+      if (sl.life <= 0) {
+        this.root.remove(sl.mesh);
+        this.slashes.splice(i, 1);
+        continue;
+      }
+      const t = 1 - sl.life / sl.maxLife;
+      sl.mesh.rotation.z = sl.startAngle + sl.sweepAngle * t;
+      const effAlpha = sl.fromPlayer ? this.effectOpacity : 1;
+      sl.mesh.visible = effAlpha > 0.015;
+      (sl.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t * 0.75) * 0.9 * effAlpha;
     }
 
     for (let i = this.decoys.length - 1; i >= 0; i--) {
@@ -569,9 +1145,11 @@ export class EffectsManager {
         continue;
       }
       const fade = Math.min(1, h.life / 1.0);
-      (h.mesh.material as THREE.MeshBasicMaterial).opacity = 0.36 * fade;
+      const effAlpha = h.fromPlayer ? this.effectOpacity : 1;
+      h.mesh.visible = effAlpha > 0.015;
+      (h.mesh.material as THREE.MeshBasicMaterial).opacity = (h.kind === 'dirt_patch' ? 0.72 : 0.36) * fade * effAlpha;
       h.puffTimer -= dt;
-      if (h.puffTimer <= 0) {
+      if (h.puffTimer <= 0 && effAlpha > 0.05) {
         h.puffTimer = 0.35;
         const a = Math.random() * Math.PI * 2;
         const r = Math.random() * h.radius * 0.7;
@@ -579,9 +1157,16 @@ export class EffectsManager {
           h.x + Math.cos(a) * r,
           0.35,
           h.z + Math.sin(a) * r,
-          h.kind === 'stink' ? 0x8de034 : h.kind === 'flask_splash' ? 0x5effb0 : 0xa5adb5,
+          h.kind === 'stink'
+            ? 0x8de034
+            : h.kind === 'flask_splash'
+              ? 0x5effb0
+              : h.kind === 'dirt_patch'
+                ? (Math.random() > 0.4 ? 0x8a5832 : 0x58cf4a)
+                : 0xa5adb5,
           2,
-          1.1
+          1.1,
+          h.fromPlayer
         );
       }
     }

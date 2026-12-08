@@ -1,10 +1,21 @@
 import * as THREE from 'three';
+import type { MapId } from '../types';
+import { MAP_CONFIGS } from '../data/maps';
 import {
   getMediterraneanSkyTexture,
   getSeaSparkleTexture,
   getSunGlintTexture,
   getSunGlowTexture,
 } from '../utils/textures';
+
+interface MapBeaconRef {
+  mapId: MapId;
+  anchor: THREE.Group;
+  hitMesh: THREE.Mesh;
+  diamond: THREE.Mesh;
+  ring: THREE.Mesh;
+  beam: THREE.Mesh;
+}
 
 interface BoatRef {
   group: THREE.Group;
@@ -80,6 +91,11 @@ export class MaltaDiorama {
   readonly islandGroup = new THREE.Group();
   private readonly tritonAnchor = new THREE.Object3D();
   private readonly beaconRings: THREE.Mesh[] = [];
+  private readonly mapBeacons = new Map<MapId, MapBeaconRef>();
+  private readonly beaconHitMeshes: THREE.Mesh[] = [];
+  private selectedBeaconId: MapId | null = 'valletta';
+  private hoveredBeaconId: MapId | null = null;
+  private showAllBeacons = false;
   private readonly foamMeshes: THREE.Mesh[] = [];
   private readonly boats: BoatRef[] = [];
   private readonly birds: BirdRef[] = [];
@@ -96,8 +112,10 @@ export class MaltaDiorama {
   constructor() {
     this.buildSkyAndSun();
     this.buildInfiniteOcean();
+    this.buildDistantCountries();
     this.buildIslands();
     this.buildLandmarks();
+    this.buildMapBeacons();
     this.buildFoliage();
     this.buildBoatsAndBirds();
     this.buildClouds();
@@ -242,6 +260,65 @@ export class MaltaDiorama {
     this.seaMesh.position.y = SEA_LEVEL;
     this.seaMesh.receiveShadow = true;
     this.root.add(this.seaMesh);
+  }
+
+  /**
+   * Distant horizon landmass silhouettes (Sicily + Mt. Etna to the North, Tunisia / North Africa to the SW)
+   * framing Malta smoothly in the central Mediterranean sea.
+   */
+  private buildDistantCountries(): void {
+    const sicilyMat = new THREE.MeshStandardMaterial({
+      color: 0x7b98aa,
+      roughness: 0.92,
+      flatShading: false,
+    });
+    const etnaSnowMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe9f2,
+      roughness: 0.78,
+    });
+    const africaMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa4a0,
+      roughness: 0.95,
+    });
+
+    // Sicily coastline arc to the North-Northeast (distance ~285..340)
+    const sicilyGroup = new THREE.Group();
+    const ridgeSpecs: [number, number, number, number, number][] = [
+      [-110, -310, 48, 8.5, 22],
+      [-55, -295, 52, 11.0, 26],
+      [5, -290, 56, 13.5, 28],
+      [62, -298, 50, 10.5, 24],
+      [118, -318, 46, 8.0, 20],
+    ];
+    for (const [rx, rz, rw, rh, rd] of ridgeSpecs) {
+      const m = new THREE.Mesh(new THREE.ConeGeometry(rw, rh * 1.4, 7), sicilyMat);
+      m.scale.set(1.0, 1.0, rd / rw);
+      m.position.set(rx, SEA_LEVEL + rh * 0.38, rz);
+      sicilyGroup.add(m);
+    }
+
+    // Iconic Mount Etna silhouette rising faintly on the distant Sicilian horizon
+    const etnaBody = new THREE.Mesh(new THREE.ConeGeometry(34, 24, 9), sicilyMat);
+    etnaBody.position.set(34, SEA_LEVEL + 11.5, -315);
+    const etnaCap = new THREE.Mesh(new THREE.ConeGeometry(10.5, 7.5, 9), etnaSnowMat);
+    etnaCap.position.set(34, SEA_LEVEL + 20.2, -315);
+    sicilyGroup.add(etnaBody, etnaCap);
+    this.islandGroup.add(sicilyGroup);
+
+    // Distant Tunisian / North African Atlas coast silhouette to the South-Southwest
+    const tunisiaGroup = new THREE.Group();
+    for (const [tx, tz, tr, th] of [
+      [-235, 210, 58, 7.2],
+      [-185, 260, 66, 8.5],
+      [-125, 295, 54, 6.8],
+      [-270, 150, 48, 6.0],
+    ] as [number, number, number, number][]) {
+      const dune = new THREE.Mesh(new THREE.ConeGeometry(tr, th * 1.3, 8), africaMat);
+      dune.scale.set(1.1, 1.0, 0.45);
+      dune.position.set(tx, SEA_LEVEL + th * 0.34, tz);
+      tunisiaGroup.add(dune);
+    }
+    this.islandGroup.add(tunisiaGroup);
   }
 
   private sampleSmoothContour(points: [number, number][], segments: number): [number, number][] {
@@ -807,6 +884,110 @@ export class MaltaDiorama {
     taPinu.position.set(-16.8, taPinuY + 0.22, -6.2);
     taPinu.castShadow = true;
     this.islandGroup.add(taPinu);
+
+    // --- Kemmuna (Comino) St. Mary's Coastal Watchtower ---
+    const cominoY = this.sampleIslandHeight(-11.4, -3.05);
+    const stMarysTower = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.24), bastionMat);
+    stMarysTower.position.set(-11.45, cominoY + 0.16, -2.92);
+    stMarysTower.castShadow = true;
+    this.islandGroup.add(stMarysTower);
+
+    // --- Mosta Rotunda miniature dome on central Malta ---
+    const mostaY = this.sampleIslandHeight(-2.15, -0.92);
+    const mostaDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.2, 12), wallMat);
+    mostaDrum.position.set(-2.15, mostaY + 0.1, -0.92);
+    const mostaDome = new THREE.Mesh(new THREE.SphereGeometry(0.23, 14, 10), facadeMat);
+    mostaDome.position.set(-2.15, mostaY + 0.22, -0.92);
+    this.islandGroup.add(mostaDrum, mostaDome);
+  }
+
+  private buildMapBeacons(): void {
+    const colors: Record<MapId, number> = {
+      valletta: 0xffd147,
+      rabat: 0x3ef29b,
+      uom: 0xff6b57,
+      mcast_mosta: 0x57d4ff,
+    };
+
+    (Object.keys(MAP_CONFIGS) as MapId[]).forEach((mapId) => {
+      const cfg = MAP_CONFIGS[mapId];
+      const bx = cfg.dioramaPos.x;
+      const bz = cfg.dioramaPos.z;
+      const by = Math.max(0.25, this.sampleIslandHeight(bx, bz));
+
+      const anchor = new THREE.Group();
+      anchor.position.set(bx, by + 0.12, bz);
+      this.islandGroup.add(anchor);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: colors[mapId],
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.48, 28), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.08;
+
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.03, 0.08, 1.3, 12),
+        new THREE.MeshBasicMaterial({ color: colors[mapId], transparent: true, opacity: 0.45 })
+      );
+      beam.position.y = 0.72;
+
+      const diamond = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.MeshStandardMaterial({
+          color: colors[mapId],
+          emissive: colors[mapId],
+          emissiveIntensity: 0.65,
+          roughness: 0.25,
+        })
+      );
+      diamond.position.y = 1.45;
+
+      const hitMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.78, 12, 10),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitMesh.position.y = 0.7;
+      hitMesh.userData.mapId = mapId;
+
+      anchor.add(ring, beam, diamond, hitMesh);
+      this.beaconHitMeshes.push(hitMesh);
+      this.mapBeacons.set(mapId, { mapId, anchor, hitMesh, diamond, ring, beam });
+    });
+
+    this.setMapBeaconsMode(false);
+  }
+
+  setMapBeaconsMode(interactive: boolean): void {
+    this.showAllBeacons = interactive;
+    for (const [id, ref] of this.mapBeacons.entries()) {
+      if (interactive) {
+        ref.anchor.visible = true;
+      } else {
+        ref.anchor.visible = id === 'valletta';
+      }
+    }
+  }
+
+  setBeaconSelection(selectedId: MapId | null, hoveredId: MapId | null): void {
+    this.selectedBeaconId = selectedId;
+    this.hoveredBeaconId = hoveredId;
+  }
+
+  getBeaconHitMeshes(): THREE.Mesh[] {
+    return this.beaconHitMeshes;
+  }
+
+  getLocationWorldPosition(mapId: MapId = 'valletta', target = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    const beacon = this.mapBeacons.get(mapId);
+    if (beacon) {
+      return beacon.anchor.getWorldPosition(target);
+    }
+    return this.tritonAnchor.getWorldPosition(target);
   }
 
   private buildFoliage(): void {
@@ -1072,6 +1253,22 @@ export class MaltaDiorama {
       const scale = 0.85 + t * 1.6;
       ring.scale.set(scale, scale, 1);
       (ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
+    }
+
+    for (const [id, ref] of this.mapBeacons.entries()) {
+      if (!ref.anchor.visible) continue;
+      const isSelected = id === this.selectedBeaconId;
+      const isHovered = id === this.hoveredBeaconId;
+      const pulse = 1 + Math.sin(this.elapsed * (isSelected ? 5.0 : 2.8)) * 0.14;
+      const targetScale = isSelected ? 1.38 : isHovered ? 1.24 : 0.92;
+      ref.diamond.scale.setScalar(targetScale * pulse);
+      ref.diamond.rotation.y += dt * (isSelected ? 3.2 : 1.6);
+      ref.diamond.position.y = (this.showAllBeacons ? 1.4 : 1.1) + Math.sin(this.elapsed * 3.0 + ref.anchor.position.x) * 0.1;
+      const rScale = (isSelected ? 1.6 : isHovered ? 1.35 : 1.0) * (1 + ((this.elapsed * 0.9) % 1) * 0.9);
+      ref.ring.scale.set(rScale, rScale, 1);
+      (ref.ring.material as THREE.MeshBasicMaterial).opacity = (1 - ((this.elapsed * 0.9) % 1)) * (isSelected ? 0.95 : 0.68);
+      ref.beam.visible = this.showAllBeacons;
+      (ref.beam.material as THREE.MeshBasicMaterial).opacity = isSelected ? 0.78 : isHovered ? 0.6 : 0.32;
     }
 
     for (const b of this.boats) {

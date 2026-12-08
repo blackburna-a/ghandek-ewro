@@ -28,12 +28,19 @@ const engine = new GameEngine(canvasHost, worldOverlay, sunFade, {
   onShopOpened: () => ui.renderState('SHOP'),
   onHudTick: () => ui.updateHud(),
   onSaveChanged: () => {
-    if (engine.state === 'MENU') ui.renderState('MENU');
+    if (engine.state === 'TITLE') ui.renderState('TITLE');
+    else if (engine.state === 'MENU') ui.renderState('MENU');
+    else if (engine.state === 'MAP_SELECT') ui.renderState('MAP_SELECT');
+    else if (engine.state === 'PAUSED') ui.renderState('PAUSED');
+    else if (engine.state === 'PLAYING') ui.syncHudToggles();
   },
   onLobbyChanged: () => {
     if (engine.state === 'MENU') ui.renderState('MENU');
   },
   onLevelUpTimerTick: (secondsLeft) => ui.updateLevelUpTimer(secondsLeft),
+  onMapSelectHoverChanged: () => {
+    if (engine.state === 'MAP_SELECT') ui.renderState('MAP_SELECT');
+  },
 });
 
 ui = new UIController(uiRoot, engine);

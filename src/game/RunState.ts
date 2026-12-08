@@ -3,35 +3,58 @@ import type {
   ClassId,
   DifficultyId,
   EvolutionId,
+  MapId,
   PlayerStats,
   RelicId,
   RunSnapshotMutator,
   SaveData,
   UpgradeOption,
+  UpgradeRarity,
   WeaponId,
 } from '../types';
-import { BASE_PLAYER_STATS, DIFFICULTIES, META_UPGRADES, STUDENT_CLASSES } from '../data/config';
+import {
+  BASE_PLAYER_STATS,
+  DIFFICULTIES,
+  META_UPGRADES,
+  RARITY_TIERS,
+  STUDENT_CLASSES,
+  isEvolutionUnlocked,
+  isRelicUnlocked,
+  isWeaponUnlocked,
+} from '../data/config';
+import { MAP_CONFIGS } from '../data/maps';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import { SeededRNG } from '../utils/rng';
 
 export class RunState implements RunSnapshotMutator {
   readonly seed: string;
-  readonly rng: SeededRNG;
   readonly difficultyId: DifficultyId;
   readonly classId: ClassId;
+  readonly mapId: MapId;
+  readonly nightMode: boolean;
+  readonly rng: SeededRNG;
 
   weapons = new Map<WeaponId, number>();
+  weaponRarityMult = new Map<WeaponId, number>();
   relics: RelicId[] = [];
+  relicLevels = new Map<RelicId, number>();
+  relicRarityMult = new Map<RelicId, number>();
   evolutions: EvolutionId[] = [];
   banishedIds = new Set<string>();
+  activeSynergies: string[] = [];
+
+  maxWeaponSlots = 4;
+  maxAccessorySlots = 4;
 
   stats: PlayerStats;
   level = 1;
   xp = 0;
-  xpToNext = 38;
+  xpToNext = 54;
   pendingLevelUps = 0;
+  pendingPostCapShop = false;
 
   euros = 0;
+  private euroFracAccum = 0;
   score = 0;
   kills = 0;
   zoneIndex = 0;
@@ -42,30 +65,62 @@ export class RunState implements RunSnapshotMutator {
 
   rerollsLeft = 1;
   banishesLeft = 1;
+  revivalsLeft = 0;
 
   tempDamageBonus = 0;
   tempSpeedBonus = 0;
   nextZoneSpawnMult = 1;
+
+  cigSpeedTimer = 0;
+  skateSpeedTimer = 0;
 
   activeSkillCooldown = 0;
   dashCooldownTimer = 0;
 
   encounteredBeggars = new Set<BeggarType>();
 
-  private readonly saveData: SaveData;
+  readonly saveData: SaveData;
 
-  constructor(seed: string, difficultyId: DifficultyId, classId: ClassId, saveData: SaveData) {
+  constructor(
+    seed: string,
+    difficultyId: DifficultyId,
+    classId: ClassId,
+    saveData: SaveData,
+    mapId: MapId = 'valletta',
+    nightMode = false
+  ) {
     this.seed = seed;
     this.rng = new SeededRNG(seed);
     this.difficultyId = difficultyId;
     this.classId = classId;
+    this.mapId = mapId;
+    this.nightMode = nightMode;
     this.saveData = saveData;
 
+    const mapCfg = MAP_CONFIGS[mapId];
+    if (mapCfg.endlessOnly) {
+      this.endlessMode = true;
+      this.endlessWave = 1;
+    }
+
+    const meta = saveData.metaUpgrades;
     const cls = STUDENT_CLASSES[classId];
     this.weapons.set(cls.startingWeapon, 1);
+    this.weaponRarityMult.set(cls.startingWeapon, 1);
     this.relics.push(cls.startingRelic);
-    this.euros = cls.startingEuros + saveData.metaUpgrades.starting_euro * META_UPGRADES.starting_euro.perRankValue;
-    this.rerollsLeft = 1 + saveData.metaUpgrades.rerolls * META_UPGRADES.rerolls.perRankValue;
+    this.relicLevels.set(cls.startingRelic, 1);
+    this.relicRarityMult.set(cls.startingRelic, 1);
+
+    this.maxWeaponSlots = 4 + (meta.weapon_slots ?? 0) * META_UPGRADES.weapon_slots.perRankValue;
+    this.maxAccessorySlots = 4 + (meta.accessory_slots ?? 0) * META_UPGRADES.accessory_slots.perRankValue;
+
+    this.euros = Math.round(
+      (cls.startingEuros + (meta.starting_euro ?? 0) * META_UPGRADES.starting_euro.perRankValue) *
+        Math.max(0.5, mapCfg.coinDropMult)
+    );
+    this.rerollsLeft = 1 + (meta.rerolls ?? 0) * META_UPGRADES.rerolls.perRankValue;
+    this.banishesLeft = 1 + (meta.banishes ?? 0) * META_UPGRADES.banishes.perRankValue;
+    this.revivalsLeft = (meta.revival ?? 0) * META_UPGRADES.revival.perRankValue;
 
     this.stats = {
       hp: BASE_PLAYER_STATS.maxHp,
@@ -81,9 +136,59 @@ export class RunState implements RunSnapshotMutator {
       areaMult: 1,
       projSpeedMult: 1,
       bonusPierce: 0,
+      hpRegen: 0,
+      xpMult: 1,
+      enemyCountMult: 1,
+      rarityMod: 1,
+      critMult: 1.75,
     };
 
     this.recalculateStats(true);
+  }
+
+  getMaxWeaponLevel(): number {
+    return 10 + (this.saveData.metaUpgrades.extra_max_level ?? 0);
+  }
+
+  getMaxRelicLevel(): number {
+    return 5 + (this.saveData.metaUpgrades.extra_max_level ?? 0);
+  }
+
+  getLevelCap(): number {
+    return 30 + (this.saveData.metaUpgrades.extra_max_level ?? 0) * 5;
+  }
+
+  isAtLevelCap(): boolean {
+    return this.level >= this.getLevelCap();
+  }
+
+  tickConsumableBuffs(dt: number): void {
+    let changed = false;
+    if (this.cigSpeedTimer > 0) {
+      this.cigSpeedTimer = Math.max(0, this.cigSpeedTimer - dt);
+      if (this.cigSpeedTimer === 0) changed = true;
+    }
+    if (this.skateSpeedTimer > 0) {
+      this.skateSpeedTimer = Math.max(0, this.skateSpeedTimer - dt);
+      if (this.skateSpeedTimer === 0) changed = true;
+    }
+    if (changed) {
+      this.recalculateStats(false);
+    }
+  }
+
+  applyCigaretteBuff(): void {
+    this.cigSpeedTimer = 6.5;
+    this.recalculateStats(false);
+  }
+
+  applySkateboardBuff(): void {
+    this.skateSpeedTimer = 7.5;
+    this.recalculateStats(false);
+  }
+
+  getWeaponEffectiveMult(id: WeaponId): number {
+    return this.weaponRarityMult.get(id) ?? 1.0;
   }
 
   recalculateStats(fillHp = false): void {
@@ -94,77 +199,177 @@ export class RunState implements RunSnapshotMutator {
     let maxHp =
       BASE_PLAYER_STATS.maxHp +
       cls.hpBonus +
-      meta.max_hp * META_UPGRADES.max_hp.perRankValue +
-      (this.level - 1) * 4;
-    let speed =
-      (BASE_PLAYER_STATS.speed + cls.speedBonus) *
-      (1 + meta.move_speed * META_UPGRADES.move_speed.perRankValue + this.tempSpeedBonus);
-    let damageMult = 1 + this.tempDamageBonus + (this.level - 1) * 0.03;
-    let cooldownMult = 1;
-    let critChance = 0.06 + cls.critBonus + meta.luck * META_UPGRADES.luck.perRankValue;
-    let pickupRadius = BASE_PLAYER_STATS.pickupRadius;
-    let luck = meta.luck * META_UPGRADES.luck.perRankValue;
-    let armor = 0;
+      (meta.max_hp ?? 0) * META_UPGRADES.max_hp.perRankValue +
+      (this.level - 1) * 3;
+
+    const cigBoost = this.cigSpeedTimer > 0 ? 0.22 : 0;
+    const skateBoost = this.skateSpeedTimer > 0 ? 0.55 : 0;
+    let speedMult =
+      1 + (meta.move_speed ?? 0) * META_UPGRADES.move_speed.perRankValue + this.tempSpeedBonus + cigBoost + skateBoost;
+
+    let damageMult =
+      1 +
+      this.tempDamageBonus +
+      (meta.damage ?? 0) * META_UPGRADES.damage.perRankValue +
+      (this.level - 1) * 0.02;
+    let cooldownMult = 1 - (meta.attack_speed ?? 0) * META_UPGRADES.attack_speed.perRankValue;
+    let critChance = 0.06 + cls.critBonus + (meta.luck ?? 0) * META_UPGRADES.luck.perRankValue;
+    let pickupRadius =
+      BASE_PLAYER_STATS.pickupRadius *
+      (1 + (meta.pickup_radius ?? 0) * META_UPGRADES.pickup_radius.perRankValue);
+    let luck = (meta.luck ?? 0) * META_UPGRADES.luck.perRankValue;
+    let armor = (meta.armor ?? 0) * META_UPGRADES.armor.perRankValue;
     let dashCd = BASE_PLAYER_STATS.dashCooldown * (1 - cls.dashCdrBonus);
-    let areaMult = 1;
+    let areaMult = 1 + (meta.area_size ?? 0) * META_UPGRADES.area_size.perRankValue;
     let projSpeedMult = 1;
     let bonusPierce = 0;
+    let hpRegen = (meta.hp_regen ?? 0) * META_UPGRADES.hp_regen.perRankValue;
+    let xpMult =
+      1 +
+      (meta.xp_gain ?? 0) * META_UPGRADES.xp_gain.perRankValue +
+      (meta.crowd_curse ?? 0) * 0.1;
+    let enemyCountMult = 1 + (meta.crowd_curse ?? 0) * META_UPGRADES.crowd_curse.perRankValue;
+    let rarityMod = 1 + (meta.rarity_luck ?? 0) * META_UPGRADES.rarity_luck.perRankValue + luck * 1.2;
+    let critMult = 1.75;
 
     for (const r of this.relics) {
+      const lv = this.relicLevels.get(r) ?? 1;
+      const rBoost = this.relicRarityMult.get(r) ?? 1.0;
+      const scale = (1 + (lv - 1) * 0.48) * rBoost;
       switch (r) {
         case 'tallinja_card':
-          speed *= 1.12;
-          dashCd *= 0.85;
+          speedMult += 0.12 * scale;
+          dashCd *= Math.pow(0.86, scale);
           break;
         case 'pastizzi_pouch':
-          maxHp += 25;
+          maxHp += Math.round(24 * scale);
+          hpRegen += 1.2 * scale;
           break;
         case 'kinnie_bottle':
-          cooldownMult *= 0.88;
+          cooldownMult *= Math.pow(0.89, scale);
           break;
         case 'cisk_can':
-          damageMult += 0.18;
+          damageMult += 0.16 * scale;
           break;
         case 'ftira':
-          maxHp += 30;
-          armor += 2;
+          maxHp += Math.round(28 * scale);
+          armor += Math.round(2 * lv);
           break;
         case 'earphones':
-          damageMult += 0.15;
+          damageMult += 0.14 * scale;
           break;
         case 'mcast_id':
-          pickupRadius *= 1.2;
+          pickupRadius *= 1 + 0.2 * scale;
           break;
         case 'luzzu_eye':
-          critChance += 0.12;
-          luck += 0.12;
+          critChance += 0.11 * scale;
+          luck += 0.1 * scale;
+          rarityMod += 0.18 * scale;
           break;
         case 'bus_schedule':
-          cooldownMult *= 0.9;
+          cooldownMult *= Math.pow(0.91, scale);
           break;
         case 'xemxija':
-          speed *= 1.12;
-          critChance += 0.1;
+          speedMult += 0.12 * scale;
+          critChance += 0.1 * scale;
           break;
         case 'grip_tape':
-          areaMult += 0.22;
-          damageMult += 0.12;
+          areaMult += 0.2 * scale;
+          damageMult += 0.11 * scale;
           break;
         case 'steel_bearings':
-          projSpeedMult += 0.25;
-          bonusPierce += 2;
+          projSpeedMult += 0.24 * scale;
+          bonusPierce += 1 + lv;
           break;
         case 'bunsen_catalyst':
-          areaMult += 0.25;
-          cooldownMult *= 0.9;
+          areaMult += 0.22 * scale;
+          cooldownMult *= Math.pow(0.91, scale);
           break;
         case 'harbour_rope':
-          maxHp += 20;
-          armor += 2;
-          areaMult += 0.18;
+          maxHp += Math.round(18 * scale);
+          armor += 1 + lv;
+          areaMult += 0.16 * scale;
+          break;
+        case 'fertile_soil':
+          areaMult += 0.16 * scale;
+          damageMult += 0.13 * scale;
+          break;
+        case 'qaghaq_ghasel':
+          xpMult += 0.22 * scale;
+          rarityMod += 0.12 * scale;
+          break;
+        case 'bcrs_pass':
+          pickupRadius *= 1 + 0.38 * scale;
+          speedMult += 0.08 * scale;
+          break;
+        case 'festa_murtali':
+          enemyCountMult += 0.28 * scale;
+          xpMult += 0.18 * scale;
+          break;
+        case 'valletta_megaphone':
+          enemyCountMult += 0.32 * scale;
+          areaMult += 0.14 * scale;
+          break;
+        case 'maltese_cross':
+          critChance += 0.13 * scale;
+          damageMult += 0.14 * scale;
+          rarityMod += 0.2 * scale;
+          break;
+        case 'hobz_zejt':
+          maxHp += Math.round(24 * scale);
+          hpRegen += 1.4 * scale;
+          armor += Math.round(2 * lv);
+          break;
+        case 'twistees_pack':
+          pickupRadius *= 1 + 0.22 * scale;
+          xpMult += 0.12 * scale;
+          cooldownMult *= Math.pow(0.93, scale);
           break;
       }
     }
+
+    // Build Synergy Calculations — reward intentional combinations!
+    const activeSyns: string[] = [];
+    const hasMelee =
+      this.weapons.has('baseball_bat') ||
+      this.weapons.has('hoe') ||
+      this.weapons.has('maritime_hook') ||
+      this.weapons.has('backpack_swing');
+    if (hasMelee && speedMult >= 1.25) {
+      activeSyns.push('kinetic_cleave');
+      damageMult += 0.28;
+      areaMult += 0.15;
+    }
+
+    const hasChemWeapon =
+      this.weapons.has('kinnie_spray') || this.weapons.has('lab_flask') || this.weapons.has('festa_petard');
+    if (hasChemWeapon && (this.hasRelic('bunsen_catalyst') || this.hasRelic('kinnie_bottle'))) {
+      activeSyns.push('overpressure_chem');
+      areaMult += 0.25;
+      cooldownMult *= 0.88;
+    }
+
+    const hasPierceWeapon = this.weapons.has('slingshot') || this.weapons.has('coin_toss') || bonusPierce >= 2;
+    if (hasPierceWeapon && critChance >= 0.25) {
+      activeSyns.push('sharpshooter');
+      critMult = 2.35;
+    }
+
+    if (armor >= 5 && hpRegen >= 2.5) {
+      activeSyns.push('iron_commuter');
+      maxHp += 25;
+      armor += 2;
+    }
+
+    if (enemyCountMult >= 1.3 && xpMult >= 1.2) {
+      activeSyns.push('festa_greed');
+      rarityMod += 0.35;
+      cooldownMult *= 0.9;
+    }
+
+    this.activeSynergies = activeSyns;
+
+    const speed = (BASE_PLAYER_STATS.speed + cls.speedBonus) * speedMult;
 
     this.stats.maxHp = Math.round(maxHp);
     if (fillHp) {
@@ -177,19 +382,28 @@ export class RunState implements RunSnapshotMutator {
 
     this.stats.speed = speed;
     this.stats.damageMult = damageMult;
-    this.stats.cooldownMult = Math.max(0.55, cooldownMult);
-    this.stats.critChance = Math.min(0.75, critChance);
+    this.stats.cooldownMult = Math.max(0.38, cooldownMult);
+    this.stats.critChance = Math.min(0.88, critChance);
     this.stats.pickupRadius = pickupRadius;
     this.stats.luck = luck;
     this.stats.armor = armor;
-    this.stats.dashCooldown = Math.max(0.95, dashCd);
+    this.stats.dashCooldown = Math.max(0.75, dashCd);
     this.stats.areaMult = areaMult;
     this.stats.projSpeedMult = projSpeedMult;
     this.stats.bonusPierce = bonusPierce;
+    this.stats.hpRegen = hpRegen;
+    this.stats.xpMult = xpMult;
+    this.stats.enemyCountMult = enemyCountMult;
+    this.stats.rarityMod = rarityMod;
+    this.stats.critMult = critMult;
   }
 
   hasRelic(id: RelicId): boolean {
     return this.relics.includes(id);
+  }
+
+  getRelicLevel(id: RelicId): number {
+    return this.relicLevels.get(id) ?? (this.hasRelic(id) ? 1 : 0);
   }
 
   hasEvolution(id: EvolutionId): boolean {
@@ -197,13 +411,18 @@ export class RunState implements RunSnapshotMutator {
   }
 
   addXp(amount: number): boolean {
-    this.xp += amount;
+    this.xp += Math.max(1, Math.round(amount * this.stats.xpMult));
     let leveled = false;
+    const cap = this.getLevelCap();
     while (this.xp >= this.xpToNext) {
       this.xp -= this.xpToNext;
       this.level += 1;
-      this.pendingLevelUps += 1;
-      this.xpToNext = Math.round(35 + this.level * 18 + Math.pow(this.level, 1.35) * 5);
+      if (this.level <= cap) {
+        this.pendingLevelUps += 1;
+      } else if (this.level % 10 === 0) {
+        this.pendingPostCapShop = true;
+      }
+      this.xpToNext = Math.round(50 + this.level * 28 + Math.pow(this.level, 1.46) * 7.2);
       this.recalculateStats(false);
       this.heal(4);
       leveled = true;
@@ -221,9 +440,21 @@ export class RunState implements RunSnapshotMutator {
     this.heal(Math.round(this.stats.maxHp * pct));
   }
 
-  addEuros(amount: number): void {
-    const mult = this.hasRelic('mcast_id') ? 1.25 : 1;
-    this.euros += Math.max(1, Math.round(amount * mult));
+  addEuros(amount: number): number {
+    const idLv = this.getRelicLevel('mcast_id');
+    const festaLv = this.getRelicLevel('festa_murtali');
+    const relicMult =
+      1 +
+      (idLv > 0 ? 0.25 * (1 + (idLv - 1) * 0.48) : 0) +
+      (festaLv > 0 ? 0.18 * (1 + (festaLv - 1) * 0.48) : 0);
+    const mapMult = MAP_CONFIGS[this.mapId].coinDropMult;
+    this.euroFracAccum += amount * relicMult * mapMult;
+    const whole = Math.floor(this.euroFracAccum);
+    if (whole > 0) {
+      this.euroFracAccum -= whole;
+      this.euros += whole;
+    }
+    return whole;
   }
 
   addTempDamageBonus(amount: number): void {
@@ -241,19 +472,47 @@ export class RunState implements RunSnapshotMutator {
   }
 
   grantRandomRelic(): string | null {
-    const pool = (Object.keys(RELICS) as RelicId[]).filter((id) => !this.relics.includes(id));
-    if (pool.length === 0) return null;
-    const picked = this.rng.pick(pool);
-    this.relics.push(picked);
+    const maxAcc = this.getMaxRelicLevel();
+    if (this.relics.length < this.maxAccessorySlots) {
+      const pool = (Object.keys(RELICS) as RelicId[]).filter(
+        (id) => !this.relics.includes(id) && isRelicUnlocked(id, this.saveData)
+      );
+      if (pool.length > 0) {
+        const picked = this.rng.pick(pool);
+        this.relics.push(picked);
+        this.relicLevels.set(picked, 1);
+        this.recalculateStats(false);
+        return picked;
+      }
+    }
+    const upgradable = this.relics.filter((id) => this.getRelicLevel(id) < maxAcc);
+    if (upgradable.length === 0) return null;
+    const picked = this.rng.pick(upgradable);
+    this.relicLevels.set(picked, this.getRelicLevel(picked) + 1);
     this.recalculateStats(false);
     return picked;
   }
 
+  private rollCardRarity(): UpgradeRarity {
+    const mod = Math.max(0.7, this.stats.rarityMod);
+    const wLeg = Math.min(0.24, 0.045 * Math.pow(mod, 1.35));
+    const wRare = Math.min(0.38, 0.15 * Math.pow(mod, 1.15));
+    const wUncommon = 0.28 + Math.min(0.12, (mod - 1) * 0.08);
+    const roll = this.rng.next();
+    if (roll < wLeg) return 'legendary';
+    if (roll < wLeg + wRare) return 'rare';
+    if (roll < wLeg + wRare + wUncommon) return 'uncommon';
+    return 'common';
+  }
+
   buildLevelUpChoices(count = 3): UpgradeOption[] {
     const candidates: UpgradeOption[] = [];
+    const maxWpnLv = this.getMaxWeaponLevel();
+    const maxRelLv = this.getMaxRelicLevel();
 
-    // 1. Check Weapon Evolutions (Weapon Lv >= 4 + paired Relic owned)
+    // 1. Check Weapon Evolutions (Weapon Lv >= 4 + paired Accessory owned)
     for (const evo of Object.values(EVOLUTIONS)) {
+      if (!isEvolutionUnlocked(evo.id, this.saveData)) continue;
       const wLv = this.weapons.get(evo.weaponId) ?? 0;
       if (!this.hasEvolution(evo.id) && wLv >= 4 && this.hasRelic(evo.relicId)) {
         candidates.push({
@@ -265,64 +524,83 @@ export class RunState implements RunSnapshotMutator {
           description: evo.description,
           icon: evo.icon,
           rarity: 'evolution',
+          rarityLabel: RARITY_TIERS.evolution.label,
+          rarityMult: 1,
         });
       }
     }
 
-    // 2. Weapons (new or level up, cap 4 weapons unless already owned)
+    // 2. Weapons (new up to maxWeaponSlots, or level up existing, filtering out class-locked)
     const ownedCount = this.weapons.size;
     for (const def of Object.values(WEAPONS)) {
+      if (!isWeaponUnlocked(def.id, this.saveData)) continue;
       const lv = this.weapons.get(def.id) ?? 0;
-      if (lv >= def.maxLevel) continue;
-      if (lv === 0 && ownedCount >= 4) continue;
+      if (lv >= maxWpnLv) continue;
+      if (lv === 0 && ownedCount >= this.maxWeaponSlots) continue;
       const optId = `wpn_${def.id}`;
       if (this.banishedIds.has(optId)) continue;
 
-      const nextSpec = def.levels[Math.min(lv, def.levels.length - 1)];
-      const curSpec = lv > 0 ? def.levels[lv - 1] : null;
+      const rarity = this.rollCardRarity();
+      const tier = RARITY_TIERS[rarity];
+      const nextLv = Math.min(maxWpnLv, lv + tier.bonusSteps);
+      const nextSpec = def.levels[Math.min(nextLv - 1, def.levels.length - 1)];
+      const curSpec = lv > 0 ? def.levels[Math.min(lv - 1, def.levels.length - 1)] : null;
+      const bonusNote = tier.mult > 1 ? ` • +${Math.round((tier.mult - 1) * 100)}% Power` : '';
       const statPreview = curSpec
-        ? `DMG ${curSpec.damage} → ${nextSpec.damage} • CD ${curSpec.cooldown.toFixed(2)}s → ${nextSpec.cooldown.toFixed(2)}s`
-        : `DMG ${nextSpec.damage} • Count ${nextSpec.count} • CD ${nextSpec.cooldown.toFixed(2)}s`;
+        ? `Lv.${lv} → Lv.${nextLv} • DMG ${curSpec.damage} → ${Math.round(nextSpec.damage * tier.mult)}${bonusNote}`
+        : `DMG ${Math.round(nextSpec.damage * tier.mult)} • Count ${nextSpec.count} • CD ${nextSpec.cooldown.toFixed(2)}s${bonusNote}`;
 
       candidates.push({
         id: optId,
         kind: 'weapon',
         weaponId: def.id,
         title: def.name,
-        subtitle: lv === 0 ? `New Weapon • ${def.malteseTag}` : `Lv.${lv} → Lv.${lv + 1}`,
+        subtitle: lv === 0 ? `New Weapon • ${def.malteseTag}` : `Weapon Lv.${lv} → Lv.${nextLv}`,
         description: def.description,
         statPreview,
         icon: def.icon,
-        rarity: lv === 0 ? 'rare' : 'common',
-        nextLevel: lv + 1,
+        rarity,
+        rarityLabel: tier.label,
+        rarityMult: tier.mult,
+        nextLevel: nextLv,
       });
     }
 
-    // 3. Relics (cap 6 relics)
-    if (this.relics.length < 6) {
-      for (const rel of Object.values(RELICS)) {
-        if (this.hasRelic(rel.id)) continue;
-        const optId = `rel_${rel.id}`;
-        if (this.banishedIds.has(optId)) continue;
-        candidates.push({
-          id: optId,
-          kind: 'relic',
-          relicId: rel.id,
-          title: rel.name,
-          subtitle: `Maltese Relic • ${rel.malteseTag}`,
-          description: rel.description,
-          icon: rel.icon,
-          rarity: 'rare',
-        });
-      }
+    // 3. Accessories (filtering out class-locked)
+    const canAddRelic = this.relics.length < this.maxAccessorySlots;
+    for (const rel of Object.values(RELICS)) {
+      if (!isRelicUnlocked(rel.id, this.saveData)) continue;
+      const lv = this.getRelicLevel(rel.id);
+      if (lv >= maxRelLv) continue;
+      if (lv === 0 && !canAddRelic) continue;
+      const optId = `rel_${rel.id}`;
+      if (this.banishedIds.has(optId)) continue;
+
+      const rarity = this.rollCardRarity();
+      const tier = RARITY_TIERS[rarity];
+      const nextLv = Math.min(maxRelLv, lv + tier.bonusSteps);
+      const bonusNote = tier.mult > 1 ? ` • ×${tier.mult.toFixed(2)} Potency` : '';
+
+      candidates.push({
+        id: optId,
+        kind: 'relic',
+        relicId: rel.id,
+        title: rel.name,
+        subtitle: lv === 0 ? `New Accessory • ${rel.malteseTag}` : `Accessory Lv.${lv} → Lv.${nextLv}`,
+        description: rel.description,
+        statPreview: lv === 0 ? `Equip Slot${bonusNote}` : `+48% Scaling${bonusNote}`,
+        icon: rel.icon,
+        rarity,
+        rarityLabel: tier.label,
+        rarityMult: tier.mult,
+        nextLevel: nextLv,
+      });
     }
 
-    // Ensure evolutions appear upfront when unlocked, and shuffle remaining pool
     const evos = candidates.filter((c) => c.kind === 'evolution');
     const others = this.rng.shuffle(candidates.filter((c) => c.kind !== 'evolution'));
     const chosen = [...evos, ...others].slice(0, count);
 
-    // Fallback stat options if everything is maxed out
     const fallbacks: UpgradeOption[] = [
       {
         id: 'stat_heal',
@@ -330,10 +608,12 @@ export class RunState implements RunSnapshotMutator {
         statKey: 'heal_max',
         title: 'Fresh Pastizzi Box',
         subtitle: 'Instant Recovery',
-        description: 'Restore 40% Sabar HP and gain +10 Max Sabar.',
-        statPreview: '+40% Sabar HP • +10 Max Sabar',
+        description: 'Restore 40% Ħajja HP and gain +10 Max Ħajja.',
+        statPreview: '+40% Ħajja HP • +10 Max Ħajja',
         icon: './icons/pastizz.jpg',
-        rarity: 'common',
+        rarity: 'uncommon',
+        rarityLabel: RARITY_TIERS.uncommon.label,
+        rarityMult: 1.15,
       },
       {
         id: 'stat_damage',
@@ -343,19 +623,23 @@ export class RunState implements RunSnapshotMutator {
         subtitle: 'Stat Boost',
         description: '+12% All Weapon Damage for this run.',
         statPreview: '+12% All Weapon Damage',
-        icon: './icons/espresso.svg',
-        rarity: 'common',
+        icon: './icons/espresso.jpg',
+        rarity: 'rare',
+        rarityLabel: RARITY_TIERS.rare.label,
+        rarityMult: 1.35,
       },
       {
         id: 'stat_euros',
         kind: 'stat',
         statKey: 'euro_stash',
         title: 'Found €10 Note',
-        subtitle: 'Valletta Luck',
+        subtitle: 'Maltese Luck',
         description: 'Pick up +€10 for Il-Kjosk shop.',
         statPreview: '+€10 Wallet',
-        icon: './icons/euro_note.svg',
+        icon: './icons/euro_note.jpg',
         rarity: 'common',
+        rarityLabel: RARITY_TIERS.common.label,
+        rarityMult: 1.0,
       },
     ];
 
@@ -366,41 +650,56 @@ export class RunState implements RunSnapshotMutator {
   }
 
   applyUpgradeOption(opt: UpgradeOption): void {
+    const rMult = opt.rarityMult ?? 1.0;
+    const maxWpnLv = this.getMaxWeaponLevel();
+    const maxRelLv = this.getMaxRelicLevel();
+
     if (opt.kind === 'weapon' && opt.weaponId) {
       const cur = this.weapons.get(opt.weaponId) ?? 0;
-      this.weapons.set(opt.weaponId, Math.min(WEAPONS[opt.weaponId].maxLevel, cur + 1));
+      const target = opt.nextLevel ?? cur + 1;
+      this.weapons.set(opt.weaponId, Math.min(maxWpnLv, target));
+      const prevBonus = this.weaponRarityMult.get(opt.weaponId) ?? 1.0;
+      const bonusAdd = Math.max(0, (rMult - 1) * 0.45);
+      this.weaponRarityMult.set(opt.weaponId, prevBonus + bonusAdd);
     } else if (opt.kind === 'relic' && opt.relicId) {
+      const cur = this.getRelicLevel(opt.relicId);
+      const target = opt.nextLevel ?? cur + 1;
       if (!this.relics.includes(opt.relicId)) {
         this.relics.push(opt.relicId);
-        this.recalculateStats(false);
       }
+      this.relicLevels.set(opt.relicId, Math.min(maxRelLv, target));
+      const prevBonus = this.relicRarityMult.get(opt.relicId) ?? 1.0;
+      const bonusAdd = Math.max(0, (rMult - 1) * 0.35);
+      this.relicRarityMult.set(opt.relicId, prevBonus + bonusAdd);
+      this.recalculateStats(false);
     } else if (opt.kind === 'evolution' && opt.evolutionId) {
       if (!this.evolutions.includes(opt.evolutionId)) {
         this.evolutions.push(opt.evolutionId);
       }
     } else if (opt.kind === 'stat') {
       if (opt.statKey === 'heal_max') {
-        this.stats.maxHp += 10;
+        this.stats.maxHp += Math.round(10 * rMult);
         this.healPercent(0.4);
       } else if (opt.statKey === 'damage_up') {
-        this.addTempDamageBonus(0.12);
+        this.addTempDamageBonus(0.1 * rMult);
       } else if (opt.statKey === 'euro_stash') {
-        this.addEuros(10);
+        this.euros += Math.round(10 * rMult);
       } else if (opt.statKey === 'speed_up') {
-        this.addTempSpeedBonus(0.08);
+        this.addTempSpeedBonus(0.08 * rMult);
       }
     }
   }
 
   computeStipendjuEarned(victory: boolean): number {
     const diffMult = DIFFICULTIES[this.difficultyId].stipendjuMult;
-    const metaMult = 1 + this.saveData.metaUpgrades.stipendju_bonus * META_UPGRADES.stipendju_bonus.perRankValue;
+    const nightMult = this.nightMode ? 1.5 : 1.0;
+    const metaMult = 1 + (this.saveData.metaUpgrades.stipendju_bonus ?? 0) * META_UPGRADES.stipendju_bonus.perRankValue;
     const base =
       10 +
       Math.floor(this.kills * 0.4) +
       this.zoneIndex * 14 +
       (victory ? 35 : 0) +
       this.endlessWave * 8;
-    return Math.max(8, Math.round(base * diffMult * metaMult));
+    return Math.max(8, Math.round(base * diffMult * nightMult * metaMult));
   }
 }

@@ -69,6 +69,20 @@ function attachClassWeaponProp(rightArm: THREE.Group, classId: ClassId): void {
     const briefcase = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.26, 0.34), makeMat(0x4a311e));
     briefcase.position.set(0.05, -0.58, 0.04);
     rightArm.add(briefcase);
+  } else if (classId === 'agriculture') {
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.035, 1.12, 7),
+      makeMat(0x9a6230, { roughness: 0.72 })
+    );
+    shaft.rotation.x = Math.PI / 2 - 0.3;
+    shaft.position.set(0.02, -0.45, 0.42);
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.045, 0.16),
+      makeMat(0xc8d2dc, { metalness: 0.75, roughness: 0.3 })
+    );
+    blade.position.set(0.02, -0.32, 0.94);
+    blade.rotation.x = 0.55;
+    rightArm.add(shaft, blade);
   } else if (classId === 'health') {
     const kit = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.28), makeMat(0xf5f5f5));
     kit.position.set(0.05, -0.56, 0.04);
@@ -209,6 +223,15 @@ export function createStudentMesh(classId: ClassId): CharacterVisualHandle {
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.035, 8, 1, false, -0.9, 1.8), makeMat(0x162436));
     brim.position.set(0, 1.79, 0.14);
     bodyGroup.add(cap, brim);
+  } else if (classId === 'agriculture') {
+    const strawMat = makeMat(0xe5c375, { roughness: 0.85 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.045, 10), strawMat);
+    brim.position.set(0, 1.82, 0);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.16, 10), strawMat);
+    crown.position.set(0, 1.91, 0);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.275, 0.275, 0.05, 10), makeMat(0x5a7d32));
+    band.position.set(0, 1.86, 0);
+    bodyGroup.add(brim, crown, band);
   } else if (classId === 'health') {
     const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.04), makeMat(0xffffff));
     crossH.position.set(-0.1, 1.06, 0.22);
@@ -262,11 +285,11 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
 
   const isBoss = type.startsWith('boss_');
   const scale =
-    type === 'boss_terminus'
+    type === 'boss_terminus' || type === 'boss_uom_driver'
       ? 1.85
-      : type === 'boss_two_euro' || type === 'boss_kiosk'
+      : type === 'boss_two_euro' || type === 'boss_kiosk' || type === 'boss_serkin'
         ? 1.72
-        : type === 'boss_smoker' || type === 'boss_triton'
+        : type === 'boss_smoker' || type === 'boss_triton' || type === 'boss_mosta_dean'
           ? 1.64
           : type === 'boss_stinky'
             ? 1.58
@@ -278,8 +301,17 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
 
   bodyGroup.scale.setScalar(scale);
 
-  const skinMat = makeMat(type === 'nanna' ? 0xd9b091 : 0xcfa07a, { roughness: 0.72 });
-  const shirtHex = type === 'hustler' ? '#d8cfb8' : type === 'nanna' ? '#564759' : '#c9bfa6';
+  const skinMat = makeMat(type === 'nanna' ? 0xd9b091 : type === 'bus_driver' || type === 'boss_uom_driver' ? 0x9c6b49 : 0xcfa07a, { roughness: 0.72 });
+  const shirtHex =
+    type === 'hustler'
+      ? '#d8cfb8'
+      : type === 'nanna'
+        ? '#564759'
+        : type === 'bus_driver' || type === 'boss_uom_driver'
+          ? '#6cb6eb'
+          : type === 'art_student' || type === 'boss_mosta_dean'
+            ? '#232830'
+            : '#c9bfa6';
   const patchHex =
     type === 'boss_stinky'
       ? '#6e8c35'
@@ -293,31 +325,54 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
               ? '#8c4e66'
               : type === 'boss_terminus'
                 ? '#2a6b73'
-                : '#7d6c4d';
+                : type === 'parker' || type === 'boss_serkin'
+                  ? '#eef5f7'
+                  : type === 'art_student' || type === 'boss_mosta_dean'
+                    ? '#ff70a6'
+                    : '#7d6c4d';
   const vestBaseHex =
-    type === 'classic'
-      ? '#5b563c'
-      : type === 'hustler'
-        ? '#c7bfa4'
-        : type === 'nanna'
-          ? '#3b3340'
-          : type === 'blocker'
-            ? '#5c4635'
-            : type === 'swarmer'
-              ? '#4b4e44'
-              : type === 'boss_stinky'
-                ? '#4c5e2c'
-                : type === 'boss_smoker'
-                  ? '#5a5f66'
-                  : type === 'boss_two_euro'
-                    ? '#6b2242'
-                    : '#4a3a2f';
+    type === 'parker' || type === 'boss_serkin'
+      ? '#c8ef1f'
+      : type === 'bus_driver' || type === 'boss_uom_driver'
+        ? '#1a4973'
+        : type === 'art_student'
+          ? '#5e3c78'
+          : type === 'boss_mosta_dean'
+            ? '#1d222b'
+            : type === 'tea_beggar'
+              ? '#6e4e35'
+              : type === 'classic'
+                ? '#5b563c'
+                : type === 'hustler'
+                  ? '#c7bfa4'
+                  : type === 'nanna'
+                    ? '#3b3340'
+                    : type === 'blocker'
+                      ? '#5c4635'
+                      : type === 'swarmer'
+                        ? '#4b4e44'
+                        : type === 'boss_stinky'
+                          ? '#4c5e2c'
+                          : type === 'boss_smoker'
+                            ? '#5a5f66'
+                            : type === 'boss_two_euro'
+                              ? '#6b2242'
+                              : '#4a3a2f';
 
   const vestTex = getWornFabricTexture(vestBaseHex, patchHex);
   const vestMat = makeMat(0xffffff, { map: vestTex, roughness: 0.88 });
   const shirtMat = makeMat(new THREE.Color(shirtHex).getHex(), { roughness: 0.84 });
   const pantsMat = makeMat(type === 'nanna' ? 0x38323e : 0x3b3832, { roughness: 0.86 });
-  const capMat = makeMat(type === 'boss_terminus' ? 0x1e3c4c : 0x3a3228, { roughness: 0.82 });
+  const capMat = makeMat(
+    type === 'boss_terminus' || type === 'bus_driver' || type === 'boss_uom_driver'
+      ? 0x163859
+      : type === 'art_student' || type === 'boss_mosta_dean'
+        ? 0x7b2d8a
+        : type === 'parker' || type === 'boss_serkin'
+          ? 0x2a2f36
+          : 0x3a3228,
+    { roughness: 0.82 }
+  );
   const tinMat = makeMat(0xb8bec2, { roughness: 0.4, metalness: 0.6 });
 
   const shadow = new THREE.Mesh(
@@ -423,12 +478,17 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
     const scarf = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.22, 8), makeMat(0x2a232e));
     scarf.position.set(0, 0.14, -0.02);
     headGroup.add(scarf);
-  } else if (type === 'boss_terminus' || type === 'boss_two_euro') {
+  } else if (type === 'art_student' || type === 'boss_mosta_dean') {
+    const beret = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.24, 0.1, 12), capMat);
+    beret.rotation.z = 0.22;
+    beret.position.set(0.03, 0.21, 0);
+    headGroup.add(beret);
+  } else if (type === 'boss_terminus' || type === 'boss_two_euro' || type === 'bus_driver' || type === 'boss_uom_driver') {
     const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.23, 0.18, 8), capMat);
     capCrown.position.y = 0.22;
     const capBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.04, 8, 1, false, -0.9, 1.8), makeMat(0x16191e));
     capBrim.position.set(0, 0.12, 0.14);
-    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), makeMat(0xf4c842));
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), makeMat(type === 'bus_driver' || type === 'boss_uom_driver' ? 0x52c43e : 0xf4c842));
     crest.position.set(0, 0.22, 0.24);
     headGroup.add(capCrown, capBrim, crest);
   } else {
@@ -494,6 +554,27 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
     const ticket = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.22), makeMat(0xf5eed6));
     ticket.position.set(0, -0.5, 0.08);
     rightArm.add(ticket);
+  } else if (type === 'parker' || type === 'boss_serkin') {
+    rightArm.rotation.x = -1.65;
+    const baton = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.035, 0.03, 0.42, 8),
+      makeMat(type === 'boss_serkin' ? 0xff4c29 : 0xeff75e)
+    );
+    baton.position.set(0, -0.58, 0.06);
+    rightArm.add(baton);
+  } else if (type === 'tea_beggar') {
+    const teacup = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.065, 0.16, 10), makeMat(0xf5e9d0));
+    teacup.position.set(0, -0.49, 0.07);
+    const tea = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.03, 10), makeMat(0x8a4818));
+    tea.position.set(0, -0.42, 0.07);
+    rightArm.add(teacup, tea);
+  } else if (type === 'art_student' || type === 'boss_mosta_dean') {
+    const camera = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.14), makeMat(0x1f2329));
+    camera.position.set(0, -0.48, 0.08);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.12, 10), makeMat(0x3a4a5e));
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(0, -0.48, 0.18);
+    rightArm.add(camera, lens);
   } else {
     const cupMat = isBoss ? makeMat(0xd9a838, { metalness: 0.6, roughness: 0.35 }) : tinMat;
     const r = isBoss ? 0.13 : 0.085;

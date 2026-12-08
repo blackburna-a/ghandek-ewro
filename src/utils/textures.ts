@@ -795,3 +795,200 @@ export function getBurgerKingArcadeSignTexture(): THREE.CanvasTexture {
   tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
+
+/** Crisp Malta BCRS €0.10 bottle refund voucher texture for magnet floor pickups. */
+export function getBcrsTicketTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'bcrs_ticket_v1',
+    256,
+    384,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#f8fbf7';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#18a86b';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(8, 8, w - 16, h - 16);
+
+      ctx.fillStyle = '#118a57';
+      ctx.fillRect(16, 18, w - 32, 76);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 34px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BCRS MALTA', w / 2, 56);
+
+      ctx.fillStyle = '#0e5237';
+      ctx.font = '900 54px Outfit, Segoe UI, sans-serif';
+      ctx.fillText('€0.10', w / 2, 162);
+
+      ctx.fillStyle = '#18a86b';
+      ctx.font = 'bold 22px Outfit, Segoe UI, sans-serif';
+      ctx.fillText('MAGNET VOUCHER', w / 2, 214);
+
+      // Barcode lines
+      ctx.fillStyle = '#1a232a';
+      const bars = [4, 2, 6, 3, 2, 5, 2, 4, 6, 2, 3, 5, 2, 4];
+      let bx = 34;
+      for (let i = 0; i < bars.length; i++) {
+        const bw = bars[i] * 2.1;
+        ctx.fillRect(bx, 254, bw, 88);
+        bx += bw + 6;
+      }
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** Authentic Rabat Is-Serkin (Crystal Palace Bar) green & cream Maltese pastizzerija signboard. */
+export function getSerkinSignTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'serkin_sign_v1',
+    512,
+    160,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#15472b';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#f5e7c4';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(6, 6, w - 12, h - 12);
+
+      ctx.fillStyle = '#ffd966';
+      ctx.font = '900 44px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('IS-SERKIN', w / 2, 54);
+
+      ctx.fillStyle = '#f5f0e0';
+      ctx.font = 'bold 22px Outfit, Segoe UI, sans-serif';
+      ctx.fillText('CRYSTAL PALACE BAR • PASTIZZI & TE\'', w / 2, 114);
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** University of Malta (L-Università ta' Malta) Msida campus gateway banner. */
+export function getUomSignTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'uom_sign_v1',
+    512,
+    160,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#8b1e24';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#f2dec0';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(6, 6, w - 12, h - 12);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 32px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('UNIVERSITY OF MALTA', w / 2, 54);
+
+      ctx.fillStyle = '#ffd978';
+      ctx.font = 'bold 20px Outfit, Segoe UI, sans-serif';
+      ctx.fillText("L-UNIVERSITÀ TA' MALTA • MSIDA", w / 2, 110);
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** MCAST Mosta (Institute for the Creative Arts) sleek turquoise/dark facade signboard. */
+export function getMcastMostaSignTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'mcast_mosta_sign_v1',
+    512,
+    160,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#172330';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#16a39a';
+      ctx.fillRect(0, 0, 22, h);
+      ctx.fillRect(w - 22, 0, 22, h);
+
+      ctx.fillStyle = '#ffd94a';
+      ctx.font = '900 40px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('MCAST MOSTA', w / 2, 56);
+
+      ctx.fillStyle = '#d7f3f0';
+      ctx.font = 'bold 20px Outfit, Segoe UI, sans-serif';
+      ctx.fillText('INSTITUTE FOR THE CREATIVE ARTS', w / 2, 112);
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** Sun-baked Maltese parking tarmac with crisp white bay lines. */
+export function getParkingAsphaltTexture(): THREE.CanvasTexture {
+  return makeSmoothTexture(
+    'parking_asphalt_v1',
+    512,
+    512,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#3c4249';
+      ctx.fillRect(0, 0, w, h);
+
+      for (let i = 0; i < 1500; i++) {
+        const x = (i * 79) % w;
+        const y = (i * 137 + Math.floor(i / 9) * 17) % h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      ctx.fillStyle = 'rgba(236, 240, 244, 0.52)';
+      for (let x = 0; x < w; x += 128) {
+        ctx.fillRect(x + 4, 24, 6, 150);
+        ctx.fillRect(x + 4, 338, 6, 150);
+      }
+      ctx.fillRect(0, 250, 140, 4);
+      ctx.fillRect(256, 250, 140, 4);
+    },
+    4,
+    4
+  );
+}
+
+/** Colorful Valletta kiosk fascia sign texture. */
+export function getKioskBannerTexture(title: string, bgHex: string, textHex = '#ffffff'): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    `kiosk_banner_${title}_${bgHex}`,
+    384,
+    96,
+    (ctx, w, h) => {
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(4, 4, w - 8, h - 8);
+      ctx.fillStyle = textHex;
+      ctx.font = '900 32px Outfit, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, w / 2, h / 2 + 2);
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
