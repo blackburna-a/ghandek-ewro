@@ -10,18 +10,18 @@ import type {
   WeaponLevelSpec,
 } from '../types';
 
-function expandWeaponLevels(base: WeaponLevelSpec[]): WeaponLevelSpec[] {
+function expandWeaponLevels(base: WeaponLevelSpec[], lockRange = false): WeaponLevelSpec[] {
   const levels = base.map((s) => ({ ...s }));
   const lv5 = levels[levels.length - 1];
   for (let step = 1; step <= 8; step++) {
     levels.push({
-      damage: Math.round(lv5.damage * Math.pow(1.22, step)),
+      damage: Math.round(lv5.damage * Math.pow(lockRange ? 1.16 : 1.22, step)),
       cooldown: Number(Math.max(0.14, lv5.cooldown * Math.pow(0.92, step)).toFixed(2)),
       count: lv5.count + (step >= 2 ? 1 : 0) + (step >= 4 ? 1 : 0) + (step >= 6 ? 1 : 0),
-      range: Number((lv5.range * (1 + step * 0.08)).toFixed(1)),
+      range: lockRange ? lv5.range : Number((lv5.range * (1 + step * 0.08)).toFixed(1)),
       knockback: Number((lv5.knockback * (1 + step * 0.08)).toFixed(1)),
       pierce: lv5.pierce >= 90 ? 99 : lv5.pierce + step,
-      areaScale: Number((lv5.areaScale * (1 + step * 0.08)).toFixed(2)),
+      areaScale: lockRange ? lv5.areaScale : Number((lv5.areaScale * (1 + step * 0.08)).toFixed(2)),
     });
   }
   return levels;
@@ -33,16 +33,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: 'Varsity Baseball Bat',
     malteseTag: 'MCAST Sports Swing',
     icon: './icons/baseball_bat.jpg',
-    description: 'Swings a heavy bat in a tight forward arc. Scales sharply with Move Speed & Area synergies.',
+    description: 'Swings a heavy bat in a tight forward arc. Level-ups raise damage & knockback while keeping base reach fixed.',
     maxLevel: 10,
     evolutionId: 'grand_slam',
     evolutionRelic: 'grip_tape',
     levels: [
-      { damage: 20, cooldown: 1.32, count: 1, range: 3.5, knockback: 9.5, pierce: 99, areaScale: 0.88 },
-      { damage: 28, cooldown: 1.18, count: 1, range: 4.1, knockback: 11.2, pierce: 99, areaScale: 1.02 },
-      { damage: 38, cooldown: 1.04, count: 2, range: 4.7, knockback: 13.0, pierce: 99, areaScale: 1.18 },
-      { damage: 50, cooldown: 0.9, count: 2, range: 5.4, knockback: 15.0, pierce: 99, areaScale: 1.34 },
-      { damage: 66, cooldown: 0.78, count: 2, range: 6.1, knockback: 17.5, pierce: 99, areaScale: 1.5 },
+      { damage: 17, cooldown: 1.38, count: 1, range: 3.4, knockback: 8.0, pierce: 99, areaScale: 0.92 },
+      { damage: 23, cooldown: 1.28, count: 1, range: 3.4, knockback: 9.0, pierce: 99, areaScale: 0.92 },
+      { damage: 30, cooldown: 1.18, count: 1, range: 3.4, knockback: 10.2, pierce: 99, areaScale: 0.92 },
+      { damage: 39, cooldown: 1.08, count: 2, range: 3.4, knockback: 11.5, pierce: 99, areaScale: 0.92 },
+      { damage: 49, cooldown: 0.98, count: 2, range: 3.4, knockback: 13.0, pierce: 99, areaScale: 0.92 },
     ],
   },
   slingshot: {
@@ -262,7 +262,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
 
 for (const w of Object.values(WEAPONS)) {
   w.maxLevel = 13;
-  w.levels = expandWeaponLevels(w.levels);
+  w.levels = expandWeaponLevels(w.levels, w.id === 'baseball_bat');
 }
 
 export const EVOLUTIONS: Record<EvolutionId, EvolutionDef> = {

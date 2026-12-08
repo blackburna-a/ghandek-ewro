@@ -1209,10 +1209,29 @@ export class CombatSystem {
             }
           }
         }
-      } else if (wId === 'baseball_bat' || wId === 'maritime_hook') {
+      } else if (wId === 'baseball_bat') {
+        this.sound.playBackpackSwing();
+        const radius = spec.range * spec.areaScale * (1 + Math.max(0, run.stats.areaMult - 1) * 0.5) * (evoBat ? 1.2 : 1);
+        const ringColor = evoBat ? 0xffd147 : 0xffe066;
+        const sweep = evoBat ? Math.PI * 1.9 : 2.2;
+        this.emitSlash(ox, oz, facingAngle, radius, ringColor, sweep, 0.25);
+        this.emitRing(ox, oz, ringColor, 0.7, radius, 0.25);
+        for (const b of this.beggars) {
+          const dx = b.x - ox;
+          const dz = b.z - oz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= radius + b.radius) {
+            const angTo = Math.atan2(dx, dz);
+            const diffAng = Math.abs(Math.atan2(Math.sin(angTo - facingAngle), Math.cos(angTo - facingAngle)));
+            if (evoBat || diffAng < 1.25) {
+              this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false);
+            }
+          }
+        }
+      } else if (wId === 'maritime_hook') {
         this.sound.playBackpackSwing();
         const radius = spec.range * areaScale;
-        const ringColor = evoBat ? 0xffd147 : evoHook ? 0x6ee7ff : wId === 'baseball_bat' ? 0xffe066 : 0x57d4ff;
+        const ringColor = evoHook ? 0x6ee7ff : 0x57d4ff;
         this.emitSlash(
           ox,
           oz,
@@ -1232,7 +1251,7 @@ export class CombatSystem {
             const diffAng = Math.abs(Math.atan2(Math.sin(angTo - facingAngle), Math.cos(angTo - facingAngle)));
             if (hasEvo || spec.count >= 2 || diffAng < 1.95) {
               this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false);
-              if (wId === 'maritime_hook') b.slowTimer = Math.max(b.slowTimer, evoHook ? 2.2 : 1.0);
+              b.slowTimer = Math.max(b.slowTimer, evoHook ? 2.2 : 1.0);
             }
           }
         }
