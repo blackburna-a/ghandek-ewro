@@ -9,6 +9,7 @@ import type {
   LobbyMember,
   NetEvent,
   SnapshotPlayer,
+  SnapshotVendor,
   UpgradeOption,
   WeaponId,
 } from '../types';
@@ -17,7 +18,7 @@ import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES, isWeaponUnlocked } fr
 import { MAP_CONFIGS } from '../data/maps';
 import { WEAPONS } from '../data/upgrades';
 import type { GameArena } from '../scene/ArenaTypes';
-import { createBeggarMesh, createStudentMesh } from '../scene/CharacterMeshes';
+import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
 import { EffectsManager } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 import { RunState } from './RunState';
@@ -25,6 +26,8 @@ import { RunState } from './RunState';
 export interface CombatCallbacks {
   onLevelUp: () => void;
   onPostCapShop: () => void;
+  onVendorInteract: () => void;
+  onAnnouncement: (title: string, subtitle: string) => void;
   onPlayerDied: () => void;
   onBossDefeated: (type: BeggarType) => void;
   onBeggarEncountered: (type: BeggarType) => void;
@@ -104,6 +107,16 @@ export class CombatSystem {
   private orbitHitTimers = new Map<number, number>();
   private nextBeggarId = 1;
 
+  activeVendor: {
+    x: number;
+    z: number;
+    timeLeft: number;
+    speechTimer: number;
+    bobPhase: number;
+    mesh: THREE.Group;
+  } | null = null;
+  private vendorSpawnTimer = 60;
+
   private arena: GameArena;
   private readonly effects: EffectsManager;
   private readonly sound: SoundEngine;
@@ -152,6 +165,7 @@ export class CombatSystem {
     this.hazardDmgAccum = 0;
     this.weaponTimers.clear();
     this.orbitHitTimers.clear();
+    this.vendorSpawnTimer = 55 + run.rng.range(0, 30);
 
     // Spawn remote co-op students beside Triton Fountain
     const remoteMembers = coopMembers.filter((m) => m.id !== hostId && !m.isHost);
@@ -229,6 +243,26 @@ export class CombatSystem {
     if (this.playerVisual) {
       this.actorGroup.remove(this.playerVisual.root);
     }
+    this.dismissVendor(false);
+  }
+
+  getVendorSnapshot(): SnapshotVendor | null {
+    if (!this.activeVendor) return null;
+    return {
+      x: this.activeVendor.x,
+      z: this.activeVendor.z,
+      timeLeft: this.activeVendor.timeLeft,
+    };
+  }
+
+  dismissVendor(saidThanks = false): void {
+    if (!this.activeVendor) return;
+    if (saidThanks) {
+      this.emitSpeech(this.activeVendor.x, 2.3, this.activeVendor.z, 'Grazzi boss! Enjoy the shades!', true, 2.2);
+      this.emitBurst(this.activeVendor.x, 1.0, this.activeVendor.z, 0xffd94a, 14, 5.5);
+    }
+    this.actorGroup.remove(this.activeVendor.mesh);
+    this.activeVendor = null;
   }
 
   removePeer(peerId: string): void {
@@ -418,7 +452,7 @@ export class CombatSystem {
     const def = BEGGARS[type];
     const diff = DIFFICULTIES[run.difficultyId];
     const mapDuration = MAP_CONFIGS[run.mapId].durationSec;
-    const coopMult = 1 + this.coopPeers.size * 0.45;
+    const coopMult = 1 + this.coopPeers.size;
     const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - mapDuration) / 60) : 0;
     const waveScale =
       (1 + (run.waveNumber - 1) * 0.1) *
@@ -816,6 +850,92 @@ export class CombatSystem {
     this.updateProjectiles(dt, run, bounds, obstacles);
     this.updateBeggars(dt, run, bounds, obstacles);
     this.updatePickups(dt, run);
+    this.updateVendorEvent(dt, run, obstacles);
+  }
+
+  private updateVendorEvent(
+    dt: number,
+    run: RunState,
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    if (!this.activeVendor) {
+      this.vendorSpawnTimer -= dt;
+      if (this.vendorSpawnTimer <= 0 && !this.getActiveBoss()) {
+        this.vendorSpawnTimer = 95 + run.rng.range(0, 45);
+        for (let tries = 0; tries < 14; tries++) {
+          const ang = run.rng.range(0, Math.PI * 2);
+          const dist = run.rng.range(9.5, 14.5);
+          const clamped = this.arena.constrainPoint(
+            this.playerX + Math.cos(ang) * dist,
+            this.playerZ + Math.sin(ang) * dist,
+            0.9,
+            run.zoneIndex
+          );
+          if (!this.pointHitsObstacle(clamped.x, clamped.z, obstacles)) {
+            const mesh = createSunglassesVendorMesh();
+            mesh.position.set(clamped.x, 0, clamped.z);
+            this.actorGroup.add(mesh);
+            this.activeVendor = {
+              x: clamped.x,
+              z: clamped.z,
+              timeLeft: 45,
+              speechTimer: 4.5,
+              bobPhase: 0,
+              mesh,
+            };
+            this.sound.playLevelUp();
+            this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+            this.emitBurst(clamped.x, 1.0, clamped.z, 0xffd94a, 18, 6.5);
+            this.emitSpeech(clamped.x, 2.35, clamped.z, 'Boss! Sunglasses, special price!', true, 2.6);
+            this.callbacks.onAnnouncement(
+              '🕶️ Sunglasses Vendor Spotted!',
+              'Walk up to him to buy random street items before he leaves!'
+            );
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    const v = this.activeVendor;
+    v.timeLeft -= dt;
+    v.bobPhase += dt * 3.0;
+    const body = v.mesh.getObjectByName('vendorBody');
+    if (body) {
+      body.position.y = Math.sin(v.bobPhase) * 0.06;
+      body.rotation.y += dt * 0.45;
+    }
+    v.speechTimer -= dt;
+    if (v.speechTimer <= 0) {
+      v.speechTimer = 6.5;
+      const lines = [
+        'Ray-Ban, Gucci, special price my friend!',
+        'Come look boss, good deal!',
+        'Best shades in Malta, €10 only!',
+        'Boss, you need sunglasses for this sun!',
+      ];
+      this.emitSpeech(v.x, 2.35, v.z, run.rng.pick(lines), true, 2.2);
+    }
+
+    if (v.timeLeft <= 0) {
+      this.emitSpeech(v.x, 2.35, v.z, 'Ok boss, see you next time!', false, 2.0);
+      this.dismissVendor(false);
+      return;
+    }
+
+    let touched = !this.playerDowned && Math.hypot(this.playerX - v.x, this.playerZ - v.z) < 2.6;
+    if (!touched) {
+      for (const p of this.coopPeers.values()) {
+        if (!p.downed && Math.hypot(p.x - v.x, p.z - v.z) < 2.6) {
+          touched = true;
+          break;
+        }
+      }
+    }
+    if (touched) {
+      this.callbacks.onVendorInteract();
+    }
   }
 
   private updateCoopPeers(
@@ -1867,6 +1987,10 @@ export class CombatSystem {
     if (b.def.isBoss || run.rng.chance(0.03 + run.stats.luck * 0.06)) {
       this.effects.spawnPickup('pastizzi', b.x + 0.4, b.z - 0.4, 24);
     }
+    const imqaretCount = this.effects.pickups.filter((pk) => pk.kind === 'imqaret').length;
+    if (imqaretCount < 1 && run.rng.chance(b.def.isBoss ? 0.08 : 0.0045 + run.stats.luck * 0.006)) {
+      this.effects.spawnPickup('imqaret', b.x - 0.25, b.z + 0.5, 1);
+    }
     const cigCount = this.effects.pickups.filter((pk) => pk.kind === 'cigarette').length;
     if (cigCount < 3 && run.rng.chance(0.022 + run.stats.luck * 0.03)) {
       this.effects.spawnPickup('cigarette', b.x + 0.35, b.z + 0.35, 1);
@@ -2040,6 +2164,19 @@ export class CombatSystem {
           this.emitBurst(nearest.x, 1.0, nearest.z, 0x3ef29b, 24, 9.5);
           this.callbacks.onCameraShake(0.4);
           this.emitFloatText(nearest.x, 2.4, nearest.z, 'BCRS TICKET! MAGNET!', 'heal');
+        } else if (pk.kind === 'imqaret') {
+          this.sound.playHeal();
+          this.sound.playLevelUp();
+          this.emitNetEvent({ kind: 'sfx', sound: 'heal' });
+          this.emitRing(nearest.x, nearest.z, 0xffd94a, 0.7, 5.5, 0.42);
+          this.emitBurst(nearest.x, 1.0, nearest.z, 0xffd94a, 20, 7.5);
+          if (nearest.kind === 'host') {
+            run.heal(run.stats.maxHp);
+            this.emitFloatText(this.playerX, 2.4, this.playerZ, '🍯 IMQARET! FULL ĦAJJA!', 'heal');
+          } else if (nearest.peer) {
+            nearest.peer.hp = nearest.peer.maxHp;
+            this.emitFloatText(nearest.x, 2.4, nearest.z, '🍯 IMQARET! FULL ĦAJJA!', 'heal');
+          }
         } else {
           this.sound.playHeal();
           this.emitNetEvent({ kind: 'sfx', sound: 'heal' });

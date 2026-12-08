@@ -682,3 +682,133 @@ export function buildKioskShopItems(
 
   return items;
 }
+
+export function buildVendorShopItems(
+  ownedWeapons: Map<WeaponId, number>,
+  ownedRelics: RelicId[],
+  rngPickWeapon: () => WeaponId | null,
+  rngPickRelic: () => RelicId | null,
+  rngChance: (p: number) => boolean,
+  costMult = 1
+): ShopItem[] {
+  const c = (base: number) => Math.max(4, Math.round(base * costMult));
+  const items: ShopItem[] = [];
+
+  const pickedWeapon = rngPickWeapon();
+  if (pickedWeapon) {
+    const wDef = WEAPONS[pickedWeapon];
+    const curLv = ownedWeapons.get(pickedWeapon) ?? 0;
+    items.push({
+      id: `vendor_wpn_${pickedWeapon}`,
+      name: curLv > 0 ? `${wDef.name} (+1 Lv)` : wDef.name,
+      subtitle: curLv > 0 ? `Black-Market Tune-Up (Lv.${curLv}→${curLv + 1})` : `Street Bargain Weapon`,
+      description: wDef.description,
+      icon: wDef.icon,
+      cost: c(curLv > 0 ? 13 : 16),
+      sold: false,
+      kind: 'weapon',
+      weaponId: pickedWeapon,
+    });
+  } else {
+    items.push({
+      id: 'vendor_spice_espresso',
+      name: 'Contraband Espresso Shot',
+      subtitle: 'Special Price My Friend!',
+      description: '+15% Weapon Damage for the rest of the run.',
+      icon: './icons/espresso.jpg',
+      cost: c(10),
+      sold: false,
+      kind: 'damage',
+    });
+  }
+
+  const pickedRelic = rngPickRelic();
+  if (pickedRelic) {
+    const rDef = RELICS[pickedRelic];
+    items.push({
+      id: `vendor_rel_${pickedRelic}`,
+      name: rDef.name,
+      subtitle: 'Random Accessory Deal',
+      description: rDef.description,
+      icon: rDef.icon,
+      cost: c(12),
+      sold: false,
+      kind: 'relic',
+      relicId: pickedRelic,
+    });
+  } else {
+    items.push({
+      id: 'vendor_luck_dice',
+      name: 'Street Vendor Dice (+2)',
+      subtitle: 'Lucky Shuffle',
+      description: 'Gain +2 Rerolls for upcoming Level-Up cards.',
+      icon: './icons/reroll_dice.svg',
+      cost: c(6),
+      sold: false,
+      kind: 'reroll',
+    });
+  }
+
+  if (!ownedRelics.includes('xemxija')) {
+    const shades = RELICS.xemxija;
+    items.push({
+      id: 'vendor_shades_relic',
+      name: 'Signature Shades (Special Price!)',
+      subtitle: 'Signature Accessory Deal',
+      description: shades.description,
+      icon: shades.icon,
+      cost: c(10),
+      sold: false,
+      kind: 'relic',
+      relicId: 'xemxija',
+    });
+  } else if (rngChance(0.5)) {
+    items.push({
+      id: 'vendor_polarized_shades',
+      name: 'Polarized Designer Shades',
+      subtitle: '"Best quality boss!"',
+      description: '+15% Weapon Damage — crisp glare-free aim.',
+      icon: './icons/sunglasses.jpg',
+      cost: c(11),
+      sold: false,
+      kind: 'damage',
+    });
+  } else {
+    items.push({
+      id: 'vendor_sport_shades',
+      name: 'Turbo Tourist Shades',
+      subtitle: '"Only €10 for you!"',
+      description: '+10% Move Speed for the rest of the run.',
+      icon: './icons/sunglasses.jpg',
+      cost: c(9),
+      sold: false,
+      kind: 'speed',
+    });
+  }
+
+  if (rngChance(0.65)) {
+    items.push({
+      id: 'vendor_imqaret_full',
+      name: 'Fresh Imqaret Tray',
+      subtitle: 'Rare Golden Pastry',
+      description: 'Restores 100% of your Max Ħajja HP immediately.',
+      icon: './icons/imqaret.jpg',
+      cost: c(11),
+      sold: false,
+      kind: 'full_heal',
+    });
+  } else {
+    items.push({
+      id: 'vendor_ftira_deal',
+      name: 'Harbour Ftira Special',
+      subtitle: 'Extra Filling',
+      description: '+20 Max Ħajja HP and heals 25 HP.',
+      icon: './icons/ftira.jpg',
+      cost: c(9),
+      sold: false,
+      kind: 'max_hp',
+    });
+  }
+
+  return items;
+}

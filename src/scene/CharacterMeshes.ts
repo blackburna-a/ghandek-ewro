@@ -599,3 +599,110 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
     baseEmissives,
   };
 }
+
+/** Builds a friendly street vendor carrying a tray of sunglasses with a glowing golden beacon ring. */
+export function createSunglassesVendorMesh(): THREE.Group {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  body.name = 'vendorBody';
+  root.add(body);
+
+  const skinMat = makeMat(0x4a2c1a, { roughness: 0.72 });
+  const shirtMat = makeMat(0x168f7f, { roughness: 0.65 });
+  const goldTrimMat = makeMat(0xf5c644, { metalness: 0.45, roughness: 0.32 });
+  const pantsMat = makeMat(0x1e2838, { roughness: 0.8 });
+  const shoeMat = makeMat(0xf2f4f8, { roughness: 0.6 });
+  const frameMat = makeMat(0x12151a, { metalness: 0.5, roughness: 0.25 });
+
+  // Glow beacon ring on ground
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(1.1, 1.42, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffd94a, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.name = 'vendorRing';
+  root.add(ring);
+
+  // Legs + white sneakers
+  for (const sx of [-0.15, 0.15]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.72, 0.24), pantsMat);
+    leg.position.set(sx, 0.4, 0);
+    leg.castShadow = true;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.34), shoeMat);
+    shoe.position.set(sx, 0.065, 0.04);
+    body.add(leg, shoe);
+  }
+
+  // Torso (bright patterned turquoise summer polo with gold collar stripe)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.78, 0.34), shirtMat);
+  torso.position.y = 1.12;
+  torso.castShadow = true;
+  const sash = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.09, 0.36), goldTrimMat);
+  sash.position.y = 1.38;
+  body.add(torso, sash);
+
+  // Head + stylish shades + straw sunhat
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), skinMat);
+  head.position.y = 1.78;
+  head.castShadow = true;
+  const brim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.38, 0.04, 14),
+    makeMat(0xe5c485, { roughness: 0.85 })
+  );
+  brim.position.y = 1.98;
+  const crown = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.25, 0.16, 12),
+    makeMat(0xd4ad6a, { roughness: 0.82 })
+  );
+  crown.position.y = 2.06;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.045, 12), goldTrimMat);
+  band.position.y = 2.01;
+  body.add(head, brim, crown, band);
+
+  for (const lx of [-0.095, 0.095]) {
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.04), frameMat);
+    lens.position.set(lx, 1.81, 0.22);
+    body.add(lens);
+  }
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.025, 0.04), goldTrimMat);
+  bridge.position.set(0, 1.82, 0.22);
+  body.add(bridge);
+
+  // Arms holding forward tray of colourful sunglasses
+  for (const sx of [-0.4, 0.4]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.52, 0.18), skinMat);
+    arm.position.set(sx, 1.15, 0.18);
+    arm.rotation.x = -0.85;
+    body.add(arm);
+  }
+
+  const tray = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, 0.05, 0.44),
+    makeMat(0x6b4122, { roughness: 0.7 })
+  );
+  tray.position.set(0, 1.06, 0.44);
+  tray.rotation.x = 0.25;
+  const cloth = new THREE.Mesh(
+    new THREE.BoxGeometry(0.7, 0.02, 0.38),
+    makeMat(0x1f3652, { roughness: 0.85 })
+  );
+  cloth.position.set(0, 1.09, 0.44);
+  cloth.rotation.x = 0.25;
+  body.add(tray, cloth);
+
+  const shadeColors = [0xffd94a, 0x34d6c4, 0xff5e57, 0x11151c, 0xc97cff, 0x57b8ff];
+  for (let i = 0; i < 6; i++) {
+    const col = Math.floor(i % 3) - 1;
+    const row = Math.floor(i / 3) - 0.5;
+    const pair = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.035, 0.09),
+      makeMat(shadeColors[i], { metalness: 0.35, roughness: 0.22 })
+    );
+    pair.position.set(col * 0.21, 1.12 - row * 0.035, 0.44 + row * 0.14);
+    pair.rotation.x = 0.25;
+    body.add(pair);
+  }
+
+  return root;
+}

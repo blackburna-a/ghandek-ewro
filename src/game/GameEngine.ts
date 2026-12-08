@@ -13,15 +13,17 @@ import type {
   SaveData,
   ShopItem,
   UpgradeOption,
+  WeaponId,
 } from '../types';
 import {
   META_UPGRADES,
   STUDENT_CLASSES,
   getMetaUpgradeCost,
   isRelicUnlocked,
+  isWeaponUnlocked,
 } from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
-import { buildKioskShopItems, RELICS, ROUTE_CHOICES } from '../data/upgrades';
+import { buildKioskShopItems, buildVendorShopItems, RELICS, ROUTE_CHOICES, WEAPONS } from '../data/upgrades';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
 import type { GameArena } from '../scene/ArenaTypes';
 import { VallettaArena } from '../scene/VallettaArena';
@@ -103,7 +105,7 @@ export class GameEngine {
   currentRouteChoices: RouteOption[] = [];
   currentNetRouteChoices: NetRouteChoiceSummary[] = [];
   currentShopItems: ShopItem[] = [];
-  currentShopReason: 'zone' | 'level_cap' = 'zone';
+  currentShopReason: 'zone' | 'level_cap' | 'vendor' = 'zone';
 
   private readonly callbacks: EngineCallbacks;
   private readonly fadeEl: HTMLDivElement;
@@ -256,6 +258,13 @@ export class GameEngine {
     this.combat = new CombatSystem(this.activeArena, this.effects, this.sound, {
       onLevelUp: () => this.openLevelUpModal(),
       onPostCapShop: () => this.openPostCapShopModal(),
+      onVendorInteract: () => this.openVendorShop(),
+      onAnnouncement: (t, s) => {
+        this.callbacks.onAnnouncement(t, s);
+        if (this.net.role === 'host') {
+          this.pendingNetAnnouncements.push({ kind: 'announcement', title: t, subtitle: s });
+        }
+      },
       onPlayerDied: () => this.finishRun(false),
       onBossDefeated: (type) => {
         if (this.run) this.waveDirector.onBossDefeated(type, this.run);
@@ -290,6 +299,7 @@ export class GameEngine {
       onMessage: (fromPeerId, msg) => this.handleNetMessage(fromPeerId, msg),
       onPeerDisconnected: (peerId) => {
         this.combat.removePeer(peerId);
+        this.run?.setCoopPlayerCount(1 + this.combat.coopPeers.size);
         if (this.pendingLevelUpPeers.delete(peerId)) {
           this.checkTeamLevelUpComplete();
         }
@@ -551,6 +561,7 @@ export class GameEngine {
     this.clientMirror.clear();
     this.combat.recordNetEvents = isHost;
     this.combat.initRun(this.run, this.net.members, this.net.localPeerId);
+    this.run.setCoopPlayerCount(1 + this.combat.coopPeers.size);
     this.waveDirector.resetForNewRun(this.run);
     this.lastBusTriggeredSent = false;
     this.pendingNetAnnouncements.length = 0;
@@ -577,6 +588,7 @@ export class GameEngine {
     this.nightMode = nightMode;
     this.activateArena(mapId);
     this.run = new RunState(seed, difficulty, this.selectedClass, this.saveData, mapId, nightMode);
+    this.run.setCoopPlayerCount(Math.max(1, this.net.members.length));
     this.effects.clearAll();
     this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
     this.combat.clearEntities();
@@ -606,12 +618,16 @@ export class GameEngine {
     item.sold = true;
     this.sound.playPickupEuro();
 
+    const maxWpnLv = this.run.getMaxWeaponLevel();
     if (targetPeerId && targetPeerId !== this.net.localPeerId) {
       const peer = this.combat.coopPeers.get(targetPeerId);
       if (peer) {
         switch (item.kind) {
           case 'heal':
             peer.hp = Math.min(peer.maxHp, peer.hp + Math.round(peer.maxHp * 0.5));
+            break;
+          case 'full_heal':
+            peer.hp = peer.maxHp;
             break;
           case 'max_hp':
             peer.maxHp += 20;
@@ -630,6 +646,12 @@ export class GameEngine {
             peer.damageMult += 0.12;
             peer.cooldownMult = Math.max(0.6, peer.cooldownMult * 0.92);
             break;
+          case 'weapon':
+            if (item.weaponId) {
+              const cur = peer.weapons.get(item.weaponId) ?? 0;
+              peer.weapons.set(item.weaponId, Math.min(maxWpnLv, cur + 1));
+            }
+            break;
         }
       }
       return true;
@@ -639,6 +661,9 @@ export class GameEngine {
     switch (item.kind) {
       case 'heal':
         this.run.healPercent(0.5);
+        break;
+      case 'full_heal':
+        this.run.heal(this.run.stats.maxHp);
         break;
       case 'max_hp':
         this.run.stats.maxHp += 20;
@@ -652,6 +677,13 @@ export class GameEngine {
         break;
       case 'reroll':
         this.run.rerollsLeft += 2;
+        break;
+      case 'weapon':
+        if (item.weaponId) {
+          const cur = this.run.weapons.get(item.weaponId) ?? 0;
+          this.run.weapons.set(item.weaponId, Math.min(maxWpnLv, cur + 1));
+          this.recordDiscoveredWeapon(item.weaponId);
+        }
         break;
       case 'relic':
         if (item.relicId) {
@@ -1099,6 +1131,66 @@ export class GameEngine {
     this.openKioskShop('level_cap');
   }
 
+  private openVendorShop(): void {
+    if (!this.run || this.state !== 'PLAYING' || this.net.role === 'client') return;
+    const maxWpnLv = this.run.getMaxWeaponLevel();
+    const maxRelLv = this.run.getMaxRelicLevel();
+    const rngPickWeapon = (): WeaponId | null => {
+      const slotsFull = this.run!.weapons.size >= this.run!.maxWeaponSlots;
+      const avail = (Object.keys(WEAPONS) as WeaponId[]).filter((id) => {
+        if (!isWeaponUnlocked(id, this.saveData)) return false;
+        const lv = this.run!.weapons.get(id) ?? 0;
+        if (lv >= maxWpnLv) return false;
+        return slotsFull ? lv > 0 : true;
+      });
+      return avail.length > 0 ? this.run!.rng.pick(avail) : null;
+    };
+    const rngPickRelic = () => {
+      const slotsFull = this.run!.relics.length >= this.run!.maxAccessorySlots;
+      const avail = (Object.keys(RELICS) as (keyof typeof RELICS)[]).filter((id) => {
+        if (!isRelicUnlocked(id, this.saveData)) return false;
+        const lv = this.run!.getRelicLevel(id);
+        if (lv >= maxRelLv) return false;
+        return slotsFull ? lv > 0 : true;
+      });
+      return avail.length > 0 ? this.run!.rng.pick(avail) : null;
+    };
+    const costMult = this.run.mapId === 'rabat' ? 0.55 : 1.0;
+    this.currentShopReason = 'vendor';
+    this.currentShopItems = buildVendorShopItems(
+      this.run.weapons,
+      this.run.relics,
+      rngPickWeapon,
+      rngPickRelic,
+      (p) => this.run!.rng.chance(p),
+      costMult
+    );
+
+    if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
+      this.hostShopDone = false;
+      this.waitingForTeammates = false;
+      this.pendingShopPeers.clear();
+      this.peerShopItems.clear();
+      for (const peerId of this.combat.coopPeers.keys()) {
+        const peerCopy = this.currentShopItems.map((it) => ({ ...it }));
+        this.peerShopItems.set(peerId, peerCopy);
+        this.pendingShopPeers.add(peerId);
+        this.net.sendTo(peerId, {
+          type: 'shop_offer',
+          items: peerCopy,
+          reason: 'vendor',
+          zoneIndex: this.run.zoneIndex,
+          wallet: this.run.euros,
+        });
+      }
+      this.teamShopDeadline = 28.0;
+    }
+
+    this.sound.playMenuClick();
+    this.setState('SHOP');
+    this.callbacks.onShopOpened(this.currentShopItems);
+  }
+
   private openKioskShop(reason: 'zone' | 'level_cap'): void {
     if (!this.run) return;
     const rngPickRelic = () => {
@@ -1176,6 +1268,8 @@ export class GameEngine {
 
     if (this.currentShopReason === 'zone') {
       this.waveDirector.advanceToNextZone(this.run);
+    } else if (this.currentShopReason === 'vendor') {
+      this.combat.dismissVendor(true);
     }
     this.setState('PLAYING');
   }
@@ -1188,6 +1282,9 @@ export class GameEngine {
       this.waveDirector.advanceToNextZone(this.run);
       this.net.broadcast({ type: 'route_selected', zoneIndex: this.run.zoneIndex });
     } else {
+      if (this.currentShopReason === 'vendor') {
+        this.combat.dismissVendor(true);
+      }
       this.net.broadcast({ type: 'resume_play' });
     }
     this.setState('PLAYING');
@@ -1623,6 +1720,7 @@ export class GameEngine {
           z: h.z,
           radius: h.radius,
         })),
+        vendor: this.combat.getVendorSnapshot(),
         events,
       },
     });
@@ -1764,6 +1862,7 @@ export class GameEngine {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
+      window.scrollTo(0, 0);
     };
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', () => {
@@ -2018,11 +2117,18 @@ export class GameEngine {
       { passive: false }
     );
 
+    for (const evt of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
+      document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+    }
+
     window.addEventListener(
       'touchstart',
       (e) => {
         this.sound.unlock();
         document.body.classList.add('is-touch');
+        if (e.touches.length >= 2) {
+          e.preventDefault();
+        }
         if (this.state === 'MAP_SELECT' && e.touches.length === 1 && !(e.target as HTMLElement)?.closest('.ui-interactive')) {
           const hit = this.updateMapBeaconHover(e.touches[0].clientX, e.touches[0].clientY);
           if (hit) {
@@ -2032,20 +2138,31 @@ export class GameEngine {
           return;
         }
         if (e.touches.length === 2 && this.state === 'PLAYING') {
+          const t0Interactive = (e.touches[0].target as HTMLElement | null)?.closest('.ui-interactive');
+          const t1Interactive = (e.touches[1].target as HTMLElement | null)?.closest('.ui-interactive');
+          if (t0Interactive || t1Interactive) {
+            this.lastPinchDist = null;
+            return;
+          }
           this.lastPinchDist = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
             e.touches[0].clientY - e.touches[1].clientY
           );
         }
       },
-      { passive: true }
+      { passive: false }
     );
 
     window.addEventListener(
       'touchmove',
       (e) => {
+        if (e.touches.length >= 2) {
+          e.preventDefault();
+        }
         if (e.touches.length === 2 && this.state === 'PLAYING') {
-          if ((e.target as HTMLElement)?.closest('.ui-interactive')) return;
+          const t0Interactive = (e.touches[0].target as HTMLElement | null)?.closest('.ui-interactive');
+          const t1Interactive = (e.touches[1].target as HTMLElement | null)?.closest('.ui-interactive');
+          if (t0Interactive || t1Interactive) return;
           const dist = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
             e.touches[0].clientY - e.touches[1].clientY
@@ -2057,13 +2174,15 @@ export class GameEngine {
           this.lastPinchDist = dist;
         }
       },
-      { passive: true }
+      { passive: false }
     );
 
-    window.addEventListener('touchend', (e) => {
+    const resetPinch = (e: TouchEvent) => {
       if (e.touches.length < 2) {
         this.lastPinchDist = null;
       }
-    });
+    };
+    window.addEventListener('touchend', resetPinch);
+    window.addEventListener('touchcancel', resetPinch);
   }
 }

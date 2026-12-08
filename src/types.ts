@@ -309,8 +309,9 @@ export interface ShopItem {
   icon: string;
   cost: number;
   sold: boolean;
-  kind: 'heal' | 'max_hp' | 'speed' | 'damage' | 'relic' | 'reroll';
+  kind: 'heal' | 'full_heal' | 'max_hp' | 'speed' | 'damage' | 'relic' | 'weapon' | 'reroll';
   relicId?: RelicId;
+  weaponId?: WeaponId;
 }
 
 export interface RunRecord {
@@ -517,10 +518,16 @@ export interface SnapshotProjectile {
 
 export interface SnapshotPickup {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
+  kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
   x: number;
   z: number;
   tier?: number;
+}
+
+export interface SnapshotVendor {
+  x: number;
+  z: number;
+  timeLeft: number;
 }
 
 export interface SnapshotHazard {
@@ -552,6 +559,7 @@ export interface WorldSnapshot {
   projectiles: SnapshotProjectile[];
   pickups: SnapshotPickup[];
   hazards: SnapshotHazard[];
+  vendor?: SnapshotVendor | null;
   events: NetEvent[];
 }
 
@@ -593,7 +601,7 @@ export type NetMessage =
   | { type: 'route_offer'; choices: NetRouteChoiceSummary[] }
   | { type: 'route_pick'; optionIndex: number }
   | { type: 'route_selected'; zoneIndex: number }
-  | { type: 'shop_offer'; items: ShopItem[]; reason: 'zone' | 'level_cap'; zoneIndex: number; wallet: number }
+  | { type: 'shop_offer'; items: ShopItem[]; reason: 'zone' | 'level_cap' | 'vendor'; zoneIndex: number; wallet: number }
   | { type: 'shop_buy'; itemIndex: number }
   | { type: 'shop_buy_ack'; itemIndex: number; wallet: number }
   | { type: 'shop_done' }

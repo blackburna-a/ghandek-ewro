@@ -64,6 +64,7 @@ canvas {
   inset: 0;
   z-index: 10;
   pointer-events: none;
+  touch-action: none;
 }
 
 .ui-interactive {
@@ -764,6 +765,7 @@ canvas {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  touch-action: none;
 }
 
 .hud-top {
@@ -1304,16 +1306,26 @@ canvas {
   border-color: #fff0b3;
 }
 
+.coop-class-preview {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(10, 22, 36, 0.72);
+  border: 1px solid rgba(52, 214, 196, 0.35);
+}
+
 /* Modals (Level Up, Route Choice, Kiosk Shop, Pause, Summary) */
 .modal-overlay {
   position: absolute;
   inset: 0;
+  z-index: 40;
   background: rgba(7, 15, 26, 0.76);
   backdrop-filter: blur(6px);
   display: flex;
   justify-content: center;
   align-items: center;
   padding: 20px;
+  touch-action: none;
 }
 
 .modal-box {

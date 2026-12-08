@@ -129,22 +129,22 @@ export class UIController {
     } else if (state === 'ZOOMING') {
       this.renderZoomOverlay();
     } else if (state === 'PLAYING') {
-      this.renderHud();
+      this.renderHud(true);
       this.updateHud();
     } else if (state === 'LEVEL_UP') {
-      this.renderHud();
+      this.renderHud(false);
       this.updateHud();
       this.renderLevelUpModal(this.engine.currentUpgradeChoices);
     } else if (state === 'ROUTE_CHOICE') {
-      this.renderHud();
+      this.renderHud(false);
       this.updateHud();
       this.renderRouteModal(this.engine.currentRouteChoices);
     } else if (state === 'SHOP') {
-      this.renderHud();
+      this.renderHud(false);
       this.updateHud();
       this.renderShopModal(this.engine.currentShopItems);
     } else if (state === 'PAUSED') {
-      this.renderHud();
+      this.renderHud(false);
       this.updateHud();
       this.renderPauseModal();
     } else if (state === 'VICTORY') {
@@ -440,6 +440,9 @@ export class UIController {
           `<button class="speed-pill-btn ${this.engine.selectedClass === cid ? 'active' : ''}" data-room-class="${cid}">${STUDENT_CLASSES[cid].name.replace(' Student', '')}</button>`
       )
       .join('');
+    const selCls = STUDENT_CLASSES[this.engine.selectedClass];
+    const selWpn = WEAPONS[selCls.startingWeapon];
+    const selRel = RELICS[selCls.startingRelic];
 
     const rosterHtml =
       net.members.length === 0
@@ -523,6 +526,17 @@ export class UIController {
         <div class="speed-pill-row" style="grid-template-columns:repeat(4,1fr)">${diffBtns}</div>
         <div class="card-sub" style="margin-top:6px">Your MCAST Course</div>
         <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(95px,1fr))">${classOpts}</div>
+        <div class="coop-class-preview">
+          <div style="display:flex;align-items:center;gap:8px">
+            <img class="shop-icon-img" style="width:32px;height:32px" src="${selWpn.icon}" alt="${this.esc(selWpn.name)}" />
+            <div>
+              <div style="font-size:12.5px;font-weight:800;color:#ffffff">${this.esc(selCls.name)} <span style="color:#ffd94a">• ${this.esc(selCls.subtitle)}</span></div>
+              <div style="font-size:11px;color:#34d6c4;font-weight:700">Starts: ${this.esc(selWpn.name)} & ${this.esc(selRel.name)}</div>
+            </div>
+          </div>
+          <div style="font-size:11px;color:#d8e6f2;margin-top:4px;line-height:1.35">${this.esc(selCls.description)}</div>
+          <div style="font-size:11px;color:#ffd94a;margin-top:2px;line-height:1.3"><strong>Skill (E): ${this.esc(selCls.activeName)}</strong> — ${this.esc(selCls.activeDesc)}</div>
+        </div>
       </div>
 
       <div class="section-label">Lobby Roster</div>
@@ -1060,7 +1074,7 @@ export class UIController {
     this.uiRoot.appendChild(el);
   }
 
-  private renderHud(): void {
+  private renderHud(showTouchControls = true): void {
     const run = this.engine.run;
     if (!run) return;
     const mapCfg = MAP_CONFIGS[run.mapId];
@@ -1128,7 +1142,9 @@ export class UIController {
         </div>
       </div>
 
-      <div class="touch-controls">
+      ${
+        showTouchControls
+          ? `<div class="touch-controls">
         <div class="touch-actions ui-interactive">
           <button class="touch-action-btn" id="btn-touch-dash">DASH</button>
           <button class="touch-action-btn skill-btn" id="btn-touch-skill">SKILL</button>
@@ -1138,7 +1154,9 @@ export class UIController {
             <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
           </div>
         </div>
-      </div>
+      </div>`
+          : ''
+      }
     `;
 
     this.uiRoot.appendChild(hud);
@@ -1163,7 +1181,9 @@ export class UIController {
     this.touchDashBtn = hud.querySelector('#btn-touch-dash');
     this.touchSkillBtn = hud.querySelector('#btn-touch-skill');
 
-    this.bindTouchControls(hud);
+    if (showTouchControls) {
+      this.bindTouchControls(hud);
+    }
     this.refreshToastDom();
 
     hud.querySelector('#btn-hud-autofire')?.addEventListener('click', () => {
@@ -1431,6 +1451,26 @@ export class UIController {
       ctx.arc(toMx(this.engine.combat.playerX), toMz(this.engine.combat.playerZ), 3.6, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    const vendor =
+      this.engine.net.role === 'client'
+        ? this.engine.clientMirror.latestSnapshot?.vendor
+        : this.engine.combat.activeVendor;
+    if (vendor) {
+      const vx = toMx(vendor.x);
+      const vz = toMz(vendor.z);
+      ctx.fillStyle = '#ffd94a';
+      ctx.strokeStyle = '#12151a';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(vx, vz - 4.5);
+      ctx.lineTo(vx + 4.5, vz);
+      ctx.lineTo(vx, vz + 4.5);
+      ctx.lineTo(vx - 4.5, vz);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   private renderLevelUpModal(choices: UpgradeOption[]): void {
@@ -1603,23 +1643,26 @@ export class UIController {
       })
       .join('');
 
+    const isVendor = this.engine.currentShopReason === 'vendor';
+    const shopHeading = isVendor ? '🕶️ Sunglasses Vendor' : 'Il-Kjosk';
+    const shopSub = isWaiting
+      ? `Ready! Waiting for teammates to finish shopping...`
+      : isVendor
+        ? 'Boss, special price for you! Random street deals before he moves on.'
+        : this.engine.currentShopReason === 'level_cap'
+          ? 'Post-Cap Bonus Shop (Every 10 Levels past Cap!)'
+          : 'Every player can buy supplies before heading down!';
+    const continueLabel = isVendor ? 'Grazzi Boss, Continue →' : 'Continue Commute →';
+
     modal.innerHTML = `
       <div class="modal-box">
         <div class="modal-header">
-          <div class="modal-title">Il-Kjosk — Team Wallet: <span style="color:#ffd94a">€${run.euros}</span></div>
-          <div class="modal-sub">
-            ${
-              isWaiting
-                ? 'Ready! Waiting for teammates to finish shopping at Il-Kjosk...'
-                : this.engine.currentShopReason === 'level_cap'
-                  ? 'Post-Cap Bonus Shop (Every 10 Levels past Cap!)'
-                  : 'Every player can buy supplies before heading down!'
-            }
-          </div>
+          <div class="modal-title">${shopHeading} — Team Wallet: <span style="color:#ffd94a">€${run.euros}</span></div>
+          <div class="modal-sub">${shopSub}</div>
         </div>
         ${isWaiting ? '<div style="text-align:center;padding:24px;font-weight:800;color:#ffd94a">⏳ Waiting for teammates...</div>' : `<div class="grid-3">${itemsHtml}</div>`}
         <div class="modal-footer">
-          ${isWaiting ? '' : `<button class="btn-gold" id="btn-shop-continue">Continue Commute → <span class="key-badge">Enter</span></button>`}
+          ${isWaiting ? '' : `<button class="btn-gold" id="btn-shop-continue">${continueLabel} <span class="key-badge">Enter</span></button>`}
         </div>
       </div>
     `;

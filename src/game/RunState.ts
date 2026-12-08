@@ -49,6 +49,7 @@ export class RunState implements RunSnapshotMutator {
   stats: PlayerStats;
   level = 1;
   xp = 0;
+  coopPlayerCount = 1;
   xpToNext = 54;
   pendingLevelUps = 0;
   pendingPostCapShop = false;
@@ -410,6 +411,26 @@ export class RunState implements RunSnapshotMutator {
     return this.evolutions.includes(id);
   }
 
+  getCoopXpNeedMultiplier(): number {
+    if (this.coopPlayerCount >= 4) return 10; // 0.1x rate
+    if (this.coopPlayerCount === 3) return 4; // 0.25x rate
+    if (this.coopPlayerCount === 2) return 2; // 0.5x rate
+    return 1;
+  }
+
+  computeXpToNext(level: number): number {
+    const base =
+      level <= 1
+        ? 54
+        : 50 + level * 28 + Math.pow(level, 1.46) * 7.2;
+    return Math.round(base * this.getCoopXpNeedMultiplier());
+  }
+
+  setCoopPlayerCount(count: number): void {
+    this.coopPlayerCount = Math.max(1, Math.min(4, Math.round(count)));
+    this.xpToNext = this.computeXpToNext(this.level);
+  }
+
   addXp(amount: number): boolean {
     this.xp += Math.max(1, Math.round(amount * this.stats.xpMult));
     let leveled = false;
@@ -422,7 +443,7 @@ export class RunState implements RunSnapshotMutator {
       } else if (this.level % 10 === 0) {
         this.pendingPostCapShop = true;
       }
-      this.xpToNext = Math.round(50 + this.level * 28 + Math.pow(this.level, 1.46) * 7.2);
+      this.xpToNext = this.computeXpToNext(this.level);
       this.recalculateStats(false);
       this.heal(4);
       leveled = true;

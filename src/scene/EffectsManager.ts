@@ -67,7 +67,7 @@ export interface TelegraphZone {
 
 export interface PickupInstance {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
+  kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard';
   x: number;
   z: number;
   value: number;
@@ -885,7 +885,7 @@ export class EffectsManager {
   }
 
   spawnPickup(
-    kind: 'xp' | 'euro' | 'pastizzi' | 'bcrs_ticket' | 'cigarette' | 'skateboard',
+    kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard',
     x: number,
     z: number,
     value: number
@@ -961,6 +961,26 @@ export class EffectsManager {
       }
       g.add(deck, grip);
       mesh = g;
+    } else if (kind === 'imqaret') {
+      const g = new THREE.Group();
+      const crust = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.16, 0.46),
+        new THREE.MeshStandardMaterial({ color: 0xc97b28, emissive: 0x5c2f05, emissiveIntensity: 0.45, roughness: 0.48 })
+      );
+      crust.rotation.y = Math.PI / 4;
+      const filling = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.18, 0.28),
+        new THREE.MeshStandardMaterial({ color: 0x42200a, roughness: 0.72 })
+      );
+      filling.rotation.y = Math.PI / 4;
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.42, 0.58, 18),
+        new THREE.MeshBasicMaterial({ color: 0xffd94a, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = -0.32;
+      g.add(crust, filling, halo);
+      mesh = g;
     } else {
       const m = new THREE.Mesh(this.pastizziGeo, this.pastizziMat);
       m.scale.set(1.3, 0.68, 0.9);
@@ -975,7 +995,7 @@ export class EffectsManager {
       x,
       z,
       value,
-      life: kind === 'bcrs_ticket' || kind === 'skateboard' ? 40 : 26,
+      life: kind === 'bcrs_ticket' || kind === 'skateboard' || kind === 'imqaret' ? 38 : 26,
       bobPhase: Math.random() * Math.PI * 2,
       mesh,
     };

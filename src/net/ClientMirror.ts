@@ -6,7 +6,7 @@ import type {
   SnapshotPlayer,
   WorldSnapshot,
 } from '../types';
-import { createBeggarMesh, createStudentMesh } from '../scene/CharacterMeshes';
+import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
 import { EffectsManager, applyObjectOpacity, buildProjectileVisualMesh } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 
@@ -62,6 +62,7 @@ export class ClientMirror {
   private projectiles = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; vx: number; vz: number }>();
   private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; bob: number }>();
   private hazards = new Map<number, THREE.Mesh>();
+  private vendorMesh: THREE.Group | null = null;
 
   latestSnapshot: WorldSnapshot | null = null;
 
@@ -84,6 +85,10 @@ export class ClientMirror {
     this.pickups.clear();
     for (const hz of this.hazards.values()) this.root.remove(hz);
     this.hazards.clear();
+    if (this.vendorMesh) {
+      this.root.remove(this.vendorMesh);
+      this.vendorMesh = null;
+    }
     this.latestSnapshot = null;
   }
 
@@ -227,7 +232,9 @@ export class ClientMirror {
                   ? 0xf7f7f5
                   : pk.kind === 'skateboard'
                     ? 0xe64833
-                    : 0xe8a846;
+                    : pk.kind === 'imqaret'
+                      ? 0xd68524
+                      : 0xe8a846;
         const geo =
           pk.kind === 'xp'
             ? new THREE.OctahedronGeometry(0.24, 1)
@@ -239,7 +246,9 @@ export class ClientMirror {
                   ? new THREE.CylinderGeometry(0.06, 0.06, 0.48, 8)
                   : pk.kind === 'skateboard'
                     ? new THREE.BoxGeometry(0.86, 0.1, 0.32)
-                    : new THREE.SphereGeometry(0.2, 10, 8);
+                    : pk.kind === 'imqaret'
+                      ? new THREE.BoxGeometry(0.44, 0.16, 0.44)
+                      : new THREE.SphereGeometry(0.2, 10, 8);
         const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 }));
         if (pk.kind === 'xp') mesh.scale.setScalar(xpScales[tierIdx]);
         mesh.position.set(pk.x, 0.55, pk.z);
@@ -296,6 +305,17 @@ export class ClientMirror {
         this.root.remove(mesh);
         this.hazards.delete(id);
       }
+    }
+
+    if (snap.vendor) {
+      if (!this.vendorMesh) {
+        this.vendorMesh = createSunglassesVendorMesh();
+        this.root.add(this.vendorMesh);
+      }
+      this.vendorMesh.position.set(snap.vendor.x, 0, snap.vendor.z);
+    } else if (this.vendorMesh) {
+      this.root.remove(this.vendorMesh);
+      this.vendorMesh = null;
     }
 
     for (const ev of snap.events) {
@@ -457,6 +477,14 @@ export class ClientMirror {
       pk.mesh.position.z += (pk.tz - pk.mesh.position.z) * corr;
       pk.mesh.position.y = 0.55 + Math.sin(pk.bob) * 0.14;
       pk.mesh.rotation.y += dt * 2.4;
+    }
+
+    if (this.vendorMesh) {
+      const body = this.vendorMesh.getObjectByName('vendorBody');
+      if (body) {
+        body.position.y = Math.sin(performance.now() * 0.003) * 0.06;
+        body.rotation.y += dt * 0.4;
+      }
     }
   }
 }
