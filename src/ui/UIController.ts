@@ -1070,22 +1070,16 @@ export class UIController {
     hud.innerHTML = `
       ${run.nightMode ? '<div class="night-vignette"></div>' : ''}
       <div class="hud-top">
-        <div class="hud-left-col" style="display:flex;flex-direction:column;gap:6px">
-          <div class="hud-panel hud-left">
-            <div>
-              <div class="bar-row"><span>Ħajja (HP)</span><span id="hud-hp-txt">100/100</span></div>
-              <div class="progress-track"><div class="progress-fill-hp" id="hud-hp-fill"></div></div>
-            </div>
-            <div class="hud-wallet-row">
-              <span style="color:#b6c7d9">Wallet</span>
-              <span id="hud-euro-txt" style="color:#ffd94a">€5</span>
-            </div>
-            <div class="hud-stat-chips hud-dash-skill-chips">
-              <span class="stat-chip" id="hud-dash-txt">Dash: Ready</span>
-              <span class="stat-chip" id="hud-skill-txt">Skill (E): Ready</span>
-            </div>
-            <div class="hud-stat-chips" id="hud-buffs"></div>
+        <div class="hud-left-col">
+          <div class="hud-panel hud-euro-pill">
+            <img class="hud-euro-icon" src="./icons/euro_coin.jpg" alt="Euro" />
+            <span class="hud-euro-amount" id="hud-euro-txt">€5</span>
           </div>
+          <div class="hud-stat-chips hud-dash-skill-chips">
+            <span class="stat-chip" id="hud-dash-txt">Dash: Ready</span>
+            <span class="stat-chip" id="hud-skill-txt">Skill (E): Ready</span>
+          </div>
+          <div class="hud-stat-chips" id="hud-buffs"></div>
           <div class="coop-teammates" id="hud-mates"></div>
         </div>
 
@@ -1122,6 +1116,11 @@ export class UIController {
       </div>
 
       <div class="hud-xp-bar-wrap">
+        <div class="hud-hp-track">
+          <div class="hud-hp-fill" id="hud-hp-fill"></div>
+          <div class="hud-hp-label">Ħajja</div>
+          <div class="hud-hp-numbers" id="hud-hp-txt">100/100</div>
+        </div>
         <div class="hud-xp-track">
           <div class="hud-xp-fill" id="hud-xp-fill"></div>
           <div class="hud-xp-level-badge" id="hud-lvl-txt">LVL 1</div>

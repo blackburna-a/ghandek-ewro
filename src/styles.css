@@ -782,6 +782,40 @@ canvas {
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
 }
 
+.hud-left-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.hud-euro-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px 6px 7px;
+  border-radius: 999px;
+  width: fit-content;
+}
+
+.hud-euro-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid #ffe48d;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  flex-shrink: 0;
+}
+
+.hud-euro-amount {
+  font-size: 17px;
+  font-weight: 900;
+  color: #ffd94a;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
 .hud-left {
   width: 265px;
   display: flex;
@@ -867,6 +901,12 @@ canvas {
   background: rgba(255, 255, 255, 0.08);
   font-size: 12px;
   font-weight: 700;
+}
+
+.hud-left-col .stat-chip {
+  background: var(--navy);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
 }
 
 .hud-center {
@@ -964,7 +1004,7 @@ canvas {
   justify-content: space-between;
   align-items: flex-end;
   gap: 12px;
-  margin-bottom: 30px;
+  margin-bottom: 46px;
 }
 
 .controls-hint {
@@ -1047,6 +1087,52 @@ canvas {
   bottom: calc(8px + env(safe-area-inset-bottom));
   z-index: 14;
   pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hud-hp-track {
+  position: relative;
+  width: 100%;
+  height: 15px;
+  border-radius: 999px;
+  background: rgba(8, 19, 32, 0.88);
+  border: 1.5px solid rgba(245, 118, 72, 0.72);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.hud-hp-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d93636 0%, #f58c42 100%);
+  box-shadow: 0 0 10px rgba(245, 118, 72, 0.45);
+  transition: width 0.12s linear;
+}
+
+.hud-hp-label {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fff6ec;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.hud-hp-numbers {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fff6ec;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
 }
 
 .hud-xp-track {
@@ -1724,6 +1810,20 @@ body.is-touch .hud-bottom {
     padding: 5px 7px;
     border-radius: 9px;
   }
+  .hud-left-col {
+    gap: 4px;
+  }
+  .hud-euro-pill {
+    padding: 4px 9px 4px 5px;
+    gap: 5px;
+  }
+  .hud-euro-icon {
+    width: 20px;
+    height: 20px;
+  }
+  .hud-euro-amount {
+    font-size: 13px;
+  }
   .hud-left {
     width: 124px;
     gap: 3px;
@@ -1748,7 +1848,13 @@ body.is-touch .hud-bottom {
     font-size: 9.5px;
     border-radius: 7px;
   }
-  .hud-center {
+  .hud-left-col .stat-chip {
+  background: var(--navy);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
+}
+
+.hud-center {
     min-width: 0;
     flex: 1;
     gap: 4px;
@@ -1809,7 +1915,7 @@ body.is-touch .hud-bottom {
   .hud-bottom,
   body.is-touch .hud-bottom {
     justify-content: center;
-    margin-bottom: 100px;
+    margin-bottom: 108px;
   }
   .loadout-bar {
     padding: 3px 6px;
@@ -1847,9 +1953,21 @@ body.is-touch .hud-bottom {
     left: calc(8px + env(safe-area-inset-left));
     right: calc(8px + env(safe-area-inset-right));
     bottom: calc(5px + env(safe-area-inset-bottom));
+    gap: 3px;
+  }
+  .hud-hp-track {
+    height: 11px;
+  }
+  .hud-hp-label {
+    left: 8px;
+    font-size: 9px;
+  }
+  .hud-hp-numbers {
+    right: 8px;
+    font-size: 9px;
   }
   .hud-xp-track {
-    height: 13px;
+    height: 12px;
   }
   .hud-xp-level-badge {
     padding: 1px 10px;
@@ -1863,7 +1981,7 @@ body.is-touch .hud-bottom {
   /* Touch Controls */
   .touch-actions {
     left: calc(12px + env(safe-area-inset-left));
-    bottom: calc(24px + env(safe-area-inset-bottom));
+    bottom: calc(36px + env(safe-area-inset-bottom));
     gap: 8px;
   }
   .touch-action-btn {
@@ -1878,7 +1996,7 @@ body.is-touch .hud-bottom {
   .touch-joystick-zone {
     width: 46vw;
     height: 40vh;
-    bottom: calc(18px + env(safe-area-inset-bottom));
+    bottom: calc(32px + env(safe-area-inset-bottom));
     padding-right: calc(16px + env(safe-area-inset-right));
     padding-bottom: 10px;
   }
@@ -2098,6 +2216,17 @@ body.is-touch .hud-bottom {
   }
 
   /* Landscape HUD layout */
+  .hud-euro-pill {
+    padding: 3px 8px 3px 4px;
+    gap: 5px;
+  }
+  .hud-euro-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .hud-euro-amount {
+    font-size: 12px;
+  }
   .hud-left {
     width: 128px;
     padding: 4px 6px;
@@ -2136,16 +2265,26 @@ body.is-touch .hud-bottom {
     align-items: stretch;
     gap: 3px;
   }
+  .hud-xp-bar-wrap {
+    bottom: calc(4px + env(safe-area-inset-bottom));
+    gap: 2px;
+  }
+  .hud-hp-track {
+    height: 10px;
+  }
+  .hud-xp-track {
+    height: 11px;
+  }
   .hud-bottom,
   body.is-touch .hud-bottom {
-    margin-bottom: 18px;
+    margin-bottom: 34px;
     max-width: 52vw;
     margin-left: auto;
     margin-right: auto;
   }
   .touch-actions {
     left: calc(12px + env(safe-area-inset-left));
-    bottom: calc(18px + env(safe-area-inset-bottom));
+    bottom: calc(32px + env(safe-area-inset-bottom));
     gap: 7px;
   }
   .touch-action-btn {
@@ -2160,7 +2299,7 @@ body.is-touch .hud-bottom {
   .touch-joystick-zone {
     width: 36vw;
     height: 56vh;
-    bottom: calc(14px + env(safe-area-inset-bottom));
+    bottom: calc(28px + env(safe-area-inset-bottom));
     padding-right: calc(14px + env(safe-area-inset-right));
     padding-bottom: 8px;
   }
