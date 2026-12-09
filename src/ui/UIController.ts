@@ -203,9 +203,8 @@ export class UIController {
       </div>
 
       <div class="title-hero">
-        <div class="title-kicker">Malta • Valletta • Rabat • Tal-Qroqq • Mosta</div>
         <h1 class="title-logo">Għandek Ewro?</h1>
-        <p class="title-sub">Survive Malta’s iconic streets, bus termini & car parks without losing your €1.</p>
+        <p class="title-sub">Survive Malta’s commute without losing your €1.</p>
       </div>
 
       <div class="title-actions">
@@ -215,9 +214,6 @@ export class UIController {
             ? `<button class="btn-gold ui-interactive" id="btn-title-join-room">JOIN ROOM ${this.esc(this.engine.joinRoomInput)}</button>`
             : ''
         }
-        <div class="title-controls-note">
-          WASD Move • Space Dash • E Skill • Q Aim • F Auto-Fire • 1–3 Draft Cards • M Mute • P/Esc Pause
-        </div>
       </div>
     `;
     this.uiRoot.appendChild(wrap);
@@ -244,7 +240,6 @@ export class UIController {
     panel.className = 'menu-panel';
     const isClient = this.engine.net.role === 'client';
     const activeDiff = isClient ? this.engine.net.hostDifficulty : this.engine.selectedDifficulty;
-    const activeMap = isClient ? this.engine.net.hostMapId : this.engine.selectedMap;
     const activeNight = isClient ? this.engine.net.hostNightMode : this.engine.nightMode;
     const roomBadge =
       this.engine.net.role === 'solo'
@@ -258,10 +253,10 @@ export class UIController {
           <span class="menu-brand">Għandek Ewro?</span>
         </div>
         <div class="tab-bar">
-          <button class="tab-btn ${this.menuTab === 'play' ? 'active' : ''}" data-tab="play">Commute Setup</button>
+          <button class="tab-btn ${this.menuTab === 'play' ? 'active' : ''}" data-tab="play">Play</button>
           <button class="tab-btn ${this.menuTab === 'coop' ? 'active' : ''}" data-tab="coop">Co-op (${this.esc(roomBadge)})</button>
           <button class="tab-btn ${this.menuTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">Stipendju (${this.engine.saveData.stipendju})</button>
-          <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Malta Codex</button>
+          <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Codex</button>
           <button class="tab-btn ${this.menuTab === 'unlocks' ? 'active' : ''}" data-tab="unlocks">Unlocks</button>
           <button class="tab-btn ${this.menuTab === 'stats' ? 'active' : ''}" data-tab="stats">Stats</button>
         </div>
@@ -276,7 +271,7 @@ export class UIController {
         </div>
         <div class="menu-footer-cta">
           <span style="font-size:12.5px;color:#b6c7d9">
-            ${DIFFICULTIES[activeDiff].name} • ${MAP_CONFIGS[activeMap].name}${activeNight ? ' • 🌙 Night' : ''} • ${STUDENT_CLASSES[this.engine.selectedClass].name}
+            ${DIFFICULTIES[activeDiff].name}${activeNight ? ' • 🌙' : ''} • ${STUDENT_CLASSES[this.engine.selectedClass].name.replace(' Student', '')}
           </span>
           <button class="btn-gold" id="btn-start-run" ${isClient ? 'disabled' : ''}>
             ${isClient ? 'Waiting for Host...' : 'START COMMUTE →'}
@@ -345,13 +340,12 @@ export class UIController {
         const d = DIFFICULTIES[id];
         const sel = activeDiff === id ? 'selected' : '';
         return `
-          <div class="select-card ${sel}" data-diff="${id}" style="${isClient ? 'opacity:0.75;cursor:default' : ''}">
+          <div class="select-card diff-card diff-${id} ${sel}" data-diff="${id}" title="${this.esc(d.description)}" style="${isClient ? 'opacity:0.75;cursor:default' : ''}">
             <div class="card-title-row">
               <span class="card-title">${d.name}</span>
-              <span class="card-tag" style="color:${d.color}">${d.badge}</span>
+              <span class="card-tag diff-badge">${d.badge}</span>
             </div>
-            <div class="card-sub">${d.malteseName} • ${d.stipendjuMult}x Stipendju</div>
-            <div class="card-desc">${d.description}</div>
+            <div class="card-sub">${d.malteseName} • ${d.stipendjuMult}× 🎓</div>
           </div>
         `;
       })
@@ -369,16 +363,12 @@ export class UIController {
           return `
             <div class="select-card locked-class" data-class="${id}" data-unlocked="0">
               <div class="card-title-row">
-                <span class="card-title">🔒 ${this.esc(c.name)}</span>
+                <span class="card-title">🔒 ${this.esc(c.name.replace(' Student', ''))}</span>
                 <span class="card-tag">LOCKED</span>
               </div>
-              <div class="card-sub">MCAST Classified Institute</div>
-              <div class="card-desc">
-                Course capabilities, signature weapon, and exclusive items are classified until unlocked.
-              </div>
-              <div style="margin-top:auto;padding-top:8px">
-                <button class="btn-gold" data-unlock-class="${id}" style="width:100%;padding:8px 10px;font-size:12px" ${canAfford ? '' : 'disabled'}>
-                  Unlock Course (${c.unlockCost} 🎓)
+              <div style="margin-top:auto;padding-top:6px">
+                <button class="btn-gold" data-unlock-class="${id}" style="width:100%;padding:7px 10px;font-size:12px" ${canAfford ? '' : 'disabled'}>
+                  Unlock (${c.unlockCost} 🎓)
                 </button>
               </div>
             </div>
@@ -386,15 +376,14 @@ export class UIController {
         }
 
         return `
-          <div class="select-card ${sel}" data-class="${id}" data-unlocked="1">
+          <div class="select-card ${sel}" data-class="${id}" data-unlocked="1" title="${this.esc(`${c.institute} — ${c.description}`)}">
             <div class="card-title-row">
-              <span class="card-title">${this.esc(c.name)}</span>
-              <img class="shop-icon-img" style="width:32px;height:32px" src="${wDef.icon}" alt="${this.esc(wDef.name)}" />
+              <span class="card-title">${this.esc(c.name.replace(' Student', ''))}</span>
+              <img class="shop-icon-img" style="width:30px;height:30px" src="${wDef.icon}" alt="${this.esc(wDef.name)}" />
             </div>
-            <div class="card-sub">${this.esc(c.institute)}</div>
-            <div class="card-desc">${this.esc(c.description)}</div>
-            <div style="font-size:11px;color:#ffd94a;margin-top:4px">
-              Active (E/RMB): <strong>${this.esc(c.activeName)}</strong>
+            <div class="card-sub">${this.esc(c.subtitle)}</div>
+            <div style="font-size:11px;color:#ffd94a;margin-top:2px">
+              Skill: <strong>${this.esc(c.activeName)}</strong>
             </div>
           </div>
         `;
@@ -402,16 +391,16 @@ export class UIController {
       .join('');
 
     container.innerHTML = `
-      <div class="section-label">1. Select Difficulty & Atmosphere ${isClient ? '(Controlled by Host)' : '(Diffikultà)'}</div>
+      <div class="section-label">Difficulty ${isClient ? '(Host)' : ''}</div>
       <div class="grid-4">${diffCards}</div>
-      <div class="select-card ${activeNight ? 'selected' : ''}" id="card-night-toggle" style="margin-bottom:16px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;${isClient ? 'opacity:0.75;cursor:default' : ''}">
-        <div>
-          <div class="card-title">🌙 Night Mode ${activeNight ? '(ACTIVE)' : '(OFF)'}</div>
-          <div class="card-desc">Reduced lantern vision • 2× Enemy Damage Taken • 2×+ Scaling Enemy Spawns • +50% Stipendju</div>
+      <div class="select-card night-toggle-card ${activeNight ? 'selected' : ''}" id="card-night-toggle" style="margin-bottom:14px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;${isClient ? 'opacity:0.75;cursor:default' : ''}">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="card-title">🌙 Night Mode</span>
+          <span class="card-desc">Low Vision • 2× DMG • 2× Spawns • +50% 🎓</span>
         </div>
-        <span class="card-tag" style="color:${activeNight ? '#ffd94a' : '#b6c7d9'}">${activeNight ? 'ENABLED' : 'DAYLIGHT'}</span>
+        <span class="card-tag" style="color:${activeNight ? '#ffd94a' : '#b6c7d9'}">${activeNight ? 'ON' : 'OFF'}</span>
       </div>
-      <div class="section-label">2. Select MCAST Student Course (${Object.keys(STUDENT_CLASSES).length} Institutes • Stipendju: 🎓 ${this.engine.saveData.stipendju})</div>
+      <div class="section-label">MCAST Course</div>
       <div class="grid-3">${classCards}</div>
     `;
 
