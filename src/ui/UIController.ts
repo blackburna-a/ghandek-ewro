@@ -407,7 +407,11 @@ export class UIController {
     } else if (this.menuTab === 'upgrades') this.renderMetaUpgradesTab(body);
     else if (this.menuTab === 'codex') this.renderCodexTab(body);
     else if (this.menuTab === 'unlocks') this.renderUnlocksTab(body);
-    else this.renderStatsTab(body);
+    else if (this.menuTab === 'stats') this.renderStatsTab(body);
+    else {
+      this.menuTab = 'play';
+      this.renderPlaySetupTab(body);
+    }
 
     const targetScroll = restoreScrollTop > 0 ? restoreScrollTop : (this.menuScrollByTab[this.menuTab] ?? 0);
     if (targetScroll > 0) {
@@ -429,11 +433,12 @@ export class UIController {
       this.engine.toggleMute();
       this.renderState('MENU');
     });
-    panel.querySelectorAll('.tab-btn').forEach((btn) => {
+    panel.querySelectorAll('.menu-header .tab-btn[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const nextTab = (btn as HTMLElement).dataset.tab as MenuTab | undefined;
+        if (!nextTab) return;
         this.engine.sound.playMenuClick();
         this.resetConfirmPending = false;
-        const nextTab = (btn as HTMLElement).dataset.tab as MenuTab;
         if (nextTab !== this.menuTab) {
           this.menuScrollByTab[nextTab] = 0;
         }
