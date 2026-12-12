@@ -49,7 +49,7 @@ import {
 import { randomSeedCode } from '../utils/rng';
 import { MultiplayerManager } from '../net/MultiplayerManager';
 import { ClientMirror } from '../net/ClientMirror';
-import { consumePreRunDishForRun } from './CookingSystem';
+import { consumePreRunDishForRun, restoreActiveMealBuff } from './CookingSystem';
 import { getClassCustomisation } from './EconomySystem';
 import { RunState } from './RunState';
 import { CombatSystem } from './CombatSystem';
@@ -425,13 +425,16 @@ export class GameEngine {
     );
   }
 
-  notifySaveMutated(): void {
+  notifySaveMutated(skipUiRerender = false): void {
     this.net.updateLocalProfile(
       this.playerName,
       this.selectedClass,
-      getClassCustomisation(this.saveData, this.selectedClass)
+      getClassCustomisation(this.saveData, this.selectedClass),
+      skipUiRerender
     );
-    this.callbacks.onSaveChanged();
+    if (!skipUiRerender) {
+      this.callbacks.onSaveChanged();
+    }
   }
 
   getLevelUpDuration(): number {
@@ -454,7 +457,7 @@ export class GameEngine {
     this.saveData = clearCheckpoint(this.saveData, true);
 
     this.activateArena(cp.mapId);
-    const mealBuff = consumePreRunDishForRun(this.saveData);
+    const mealBuff = restoreActiveMealBuff(cp.activeDishId, cp.activeDishQuality);
     this.run = new RunState(randomSeedCode(), cp.difficulty, cp.classId, this.saveData, cp.mapId, cp.nightMode, mealBuff);
     this.run.elapsedSec = cp.elapsedSec;
     this.run.level = cp.level;
@@ -527,17 +530,21 @@ export class GameEngine {
     this.callbacks.onSaveChanged();
   }
 
-  setSeedInput(seed: string): void {
+  setSeedInput(seed: string, broadcast = true): void {
     this.seedInput = seed;
-    this.net.updateHostSettings(this.selectedDifficulty, seed, this.selectedMap, this.nightMode);
+    if (broadcast) {
+      this.net.updateHostSettings(this.selectedDifficulty, seed, this.selectedMap, this.nightMode, true);
+    }
   }
 
-  setEffectOpacity(val: number): void {
+  setEffectOpacity(val: number, silent = false): void {
     const clamped = Math.max(0, Math.min(1, val));
     this.saveData.effectOpacity = clamped;
     this.effects.setEffectOpacity(clamped);
     saveProgress(this.saveData);
-    this.callbacks.onSaveChanged();
+    if (!silent) {
+      this.callbacks.onSaveChanged();
+    }
   }
 
   private setState(next: GameState): void {
@@ -777,12 +784,22 @@ export class GameEngine {
 
   private applyShopItemToRun(item: ShopItem, targetPeerId?: string): boolean {
     if (!this.run || item.sold || this.run.euros < item.cost) return false;
+
+    const maxWpnLv = this.run.getMaxWeaponLevel();
+    const maxRelLv = this.run.getMaxRelicLevel();
+    const isRemotePeer = Boolean(targetPeerId && targetPeerId !== this.net.localPeerId);
+
+    if (!isRemotePeer && item.kind === 'relic' && item.relicId) {
+      const owned = this.run.hasRelic(item.relicId);
+      if (!owned && this.run.relics.length >= this.run.maxAccessorySlots) return false;
+      if (owned && this.run.getRelicLevel(item.relicId) >= maxRelLv) return false;
+    }
+
     this.run.euros -= item.cost;
     item.sold = true;
     this.sound.playPickupEuro();
 
-    const maxWpnLv = this.run.getMaxWeaponLevel();
-    if (targetPeerId && targetPeerId !== this.net.localPeerId) {
+    if (isRemotePeer && targetPeerId) {
       const peer = this.combat.coopPeers.get(targetPeerId);
       if (peer) {
         switch (item.kind) {
@@ -820,7 +837,6 @@ export class GameEngine {
       return true;
     }
 
-    const maxRelLv = this.run.getMaxRelicLevel();
     switch (item.kind) {
       case 'heal':
         this.run.healPercent(0.5);
@@ -829,7 +845,7 @@ export class GameEngine {
         this.run.heal(this.run.stats.maxHp);
         break;
       case 'max_hp':
-        this.run.stats.maxHp += 20;
+        this.run.addTempMaxHpBonus(20);
         this.run.heal(25);
         break;
       case 'speed':
@@ -1133,7 +1149,8 @@ export class GameEngine {
   }
 
   activateKonamiUnlock(): void {
-    this.saveData = unlockEverythingSave(this.saveData);
+    Object.assign(this.saveData, unlockEverythingSave(this.saveData));
+    this.run?.recalculateStats(false);
     this.sound.playLevelUp();
     this.callbacks.onAnnouncement('KONAMI CODE ACTIVATED!', 'All MCAST classes, Codex entries & items unlocked!');
     this.callbacks.onSaveChanged();
@@ -1141,6 +1158,7 @@ export class GameEngine {
 
   resetSaveFromScratch(): void {
     this.saveData = resetAllSaveData();
+    this.playerName = 'Student';
     this.selectedClass = 'sports';
     this.selectedMap = 'valletta';
     this.nightMode = false;
@@ -1148,6 +1166,12 @@ export class GameEngine {
     this.maltaDiorama.setNightMode(false);
     this.effects.setEffectOpacity(this.saveData.effectOpacity);
     this.sound.setMuted(this.saveData.muted);
+    this.net.updateLocalProfile(
+      this.playerName,
+      this.selectedClass,
+      getClassCustomisation(this.saveData, this.selectedClass),
+      true
+    );
     this.sound.playMenuClick();
     this.callbacks.onSaveChanged();
   }
@@ -1371,7 +1395,8 @@ export class GameEngine {
       rngPickWeapon,
       rngPickRelic,
       (p) => this.run!.rng.chance(p),
-      costMult
+      costMult,
+      this.run.maxAccessorySlots
     );
 
     if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
@@ -1402,6 +1427,7 @@ export class GameEngine {
   private openKioskShop(reason: 'zone' | 'level_cap'): void {
     if (!this.run) return;
     const rngPickRelic = () => {
+      if (this.run!.relics.length >= this.run!.maxAccessorySlots) return null;
       const avail = (Object.keys(RELICS) as (keyof typeof RELICS)[]).filter(
         (id) => !this.run!.hasRelic(id) && isRelicUnlocked(id, this.saveData)
       );

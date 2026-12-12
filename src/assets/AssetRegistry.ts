@@ -33,7 +33,6 @@ const ASSET_MANIFEST: Record<string, AssetSpec> = {
 
   // Street & Nature (Quaternius CC0)
   street_lamp: { key: 'street_lamp', url: './models/street/StreetLight.glb', targetHeight: 4.8 },
-  street_bench: { key: 'street_bench', url: './models/street/Bench.glb', targetHeight: 0.95 },
   nature_tree_1: { key: 'nature_tree_1', url: './models/nature/Tree_1.glb', targetHeight: 4.8 },
   nature_bush_1: { key: 'nature_bush_1', url: './models/nature/Bush_1.glb', targetHeight: 1.2 },
 

@@ -91,6 +91,15 @@ let activeSlotFilter: EquipSlot | 'all' = 'all';
 let previewGearId: string | null = null;
 let savedYaw = 0.42;
 
+export function resetCustomiseUiState(): void {
+  activeTargetClass = null;
+  lastKnownSelectedClass = null;
+  activeSubTab = 'appearance';
+  activeSlotFilter = 'all';
+  previewGearId = null;
+  savedYaw = 0.42;
+}
+
 function ensureCustomiseStyles(): void {
   if (typeof document === 'undefined') return;
   if (document.getElementById('customise-ui-styles')) return;
@@ -488,7 +497,17 @@ function createCharacterStage(
   const width = Math.max(180, Math.round(rect.width || 270));
   const height = Math.max(180, Math.round(rect.height || 270));
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  } catch {
+    host.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:16px;text-align:center;color:#b6c7d9;font-size:12px;">3D Preview unavailable (WebGL context limit). Appearance &amp; gear changes still apply.</div>';
+    return {
+      updateCharacter: () => {},
+      dispose: () => {},
+    };
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -948,7 +967,7 @@ export function renderCustomiseTab(
       if (!isTargetUnlocked) return;
       updateClassAppearance(engine.saveData, targetClassId, patch);
       engine.sound.playMenuClick();
-      engine.notifySaveMutated();
+      engine.notifySaveMutated(true);
       if (stageHost.isConnected) {
         stage.updateCharacter(targetClassId, getPreviewCustom());
         refreshDynamicSections();
@@ -1095,7 +1114,7 @@ export function renderCustomiseTab(
         const slot = (btn as HTMLElement).dataset.unequipStat as EquipSlot;
         equipStatGear(engine.saveData, targetClassId, slot, null);
         engine.sound.playMenuClick();
-        engine.notifySaveMutated();
+        engine.notifySaveMutated(true);
         if (stageHost.isConnected) {
           stage.updateCharacter(targetClassId, getPreviewCustom());
           refreshDynamicSections();
@@ -1117,7 +1136,7 @@ export function renderCustomiseTab(
           previewGearId = null;
         }
         engine.sound.playMenuClick();
-        engine.notifySaveMutated();
+        engine.notifySaveMutated(true);
         if (stageHost.isConnected) {
           stage.updateCharacter(targetClassId, getPreviewCustom());
           refreshDynamicSections();
@@ -1241,7 +1260,7 @@ export function renderCustomiseTab(
         const slot = (btn as HTMLElement).dataset.clearCosmetic as EquipSlot;
         equipCosmeticGear(engine.saveData, targetClassId, slot, null);
         engine.sound.playMenuClick();
-        engine.notifySaveMutated();
+        engine.notifySaveMutated(true);
         if (stageHost.isConnected) {
           stage.updateCharacter(targetClassId, getPreviewCustom());
           refreshDynamicSections();
@@ -1263,7 +1282,7 @@ export function renderCustomiseTab(
           previewGearId = null;
         }
         engine.sound.playMenuClick();
-        engine.notifySaveMutated();
+        engine.notifySaveMutated(true);
         if (stageHost.isConnected) {
           stage.updateCharacter(targetClassId, getPreviewCustom());
           refreshDynamicSections();

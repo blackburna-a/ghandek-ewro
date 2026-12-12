@@ -87,6 +87,7 @@ let activeSuper5Reveal: Super5RevealState | null = null;
 let activeSuper5RevealInterval: number | null = null;
 
 let activeCelebrateCleanup: (() => void) | null = null;
+let activeScratchClose: (() => void) | null = null;
 
 function esc(str: string): string {
   return String(str)
@@ -102,6 +103,30 @@ function clearSuper5RevealTimer(): void {
     window.clearInterval(activeSuper5RevealInterval);
     activeSuper5RevealInterval = null;
   }
+}
+
+export function cleanupShopGambleTimers(): void {
+  clearSuper5RevealTimer();
+}
+
+export function closeScratchCardModal(): void {
+  activeScratchClose?.();
+}
+
+export function resetShopGambleUiState(): void {
+  clearSuper5RevealTimer();
+  activeScratchClose?.();
+  if (activeCelebrateCleanup) {
+    activeCelebrateCleanup();
+    activeCelebrateCleanup = null;
+  }
+  selectedMaypoleQuality = 'standard';
+  selectedTerranovaSlot = 'all';
+  selectedSuper5Numbers = [];
+  selectedSuper5TierCost = SUPER5_ENTRY_TIERS[0].cost;
+  shopFeedback = null;
+  gambleFeedback = null;
+  activeSuper5Reveal = null;
 }
 
 function formatStatBonuses(stats?: EquipmentStatBonus): string[] {
@@ -463,7 +488,6 @@ export function renderShopTab(
           isError: false,
         };
         engine.notifySaveMutated();
-        onRerender();
       } else {
         engine.sound.playMenuClick();
         shopFeedback = { text: res.reason ?? 'Could not purchase ticket.', isError: true };
@@ -496,7 +520,6 @@ export function renderShopTab(
           isError: false,
         };
         engine.notifySaveMutated();
-        onRerender();
       } else {
         engine.sound.playMenuClick();
         shopFeedback = { text: res.reason ?? 'Could not buy ingredient.', isError: true };
@@ -525,7 +548,6 @@ export function renderShopTab(
           isError: false,
         };
         engine.notifySaveMutated();
-        onRerender();
       } else {
         engine.sound.playMenuClick();
         shopFeedback = { text: res.reason ?? 'Purchase failed.', isError: true };
@@ -952,7 +974,6 @@ export function renderGambleTab(
           isError: false,
         };
         engine.notifySaveMutated();
-        onRerender();
       } else {
         engine.sound.playMenuClick();
         gambleFeedback = { text: res.reason ?? 'Could not purchase ticket.', isError: true };
@@ -970,7 +991,6 @@ export function renderGambleTab(
         gambleFeedback = null;
         const newCardId = res.card.instanceId;
         engine.notifySaveMutated();
-        onRerender();
         openScratchCardModal(newCardId, engine, onRerender);
       } else {
         engine.sound.playMenuClick();
@@ -1040,16 +1060,15 @@ export function renderGambleTab(
 
   container.querySelector('#btn-super5-buy')?.addEventListener('click', () => {
     const res = buySuper5Entry(engine.saveData, selectedSuper5Numbers, selectedSuper5TierCost);
-    if (res.ok && res.entry) {
-      engine.sound.playPickupEuro();
-      selectedSuper5Numbers = [];
-      gambleFeedback = {
-        text: 'Super 5 ticket entered! Complete 1 commute round to unlock the draw.',
-        isError: false,
-      };
-      engine.notifySaveMutated();
-      onRerender();
-    } else {
+      if (res.ok && res.entry) {
+        engine.sound.playPickupEuro();
+        selectedSuper5Numbers = [];
+        gambleFeedback = {
+          text: 'Super 5 ticket entered! Complete 1 commute round to unlock the draw.',
+          isError: false,
+        };
+        engine.notifySaveMutated();
+      } else {
       engine.sound.playMenuClick();
       gambleFeedback = { text: res.reason ?? 'Could not buy Super 5 ticket.', isError: true };
       onRerender();
@@ -1144,10 +1163,15 @@ export function renderGambleTab(
         if (currentCount >= 5) {
           clearSuper5RevealTimer();
           activeSuper5Reveal.completed = true;
-          onRerender();
-          if (activeSuper5Reveal.won) {
-            engine.sound.playLevelUp();
-            showGamblingWinCelebrate(celebrateLabel);
+          const stageStillMounted = document.querySelector<HTMLElement>(
+            `[data-super5-reveal-id="${entry.entryId}"]`
+          );
+          if (stageStillMounted) {
+            onRerender();
+            if (activeSuper5Reveal.won) {
+              engine.sound.playLevelUp();
+              showGamblingWinCelebrate(celebrateLabel);
+            }
           }
         } else {
           const stageEl = document.querySelector<HTMLElement>(
@@ -1176,7 +1200,10 @@ export function renderGambleTab(
               statusTag.textContent = `Drawing balls (${currentCount}/5)...`;
             }
           } else {
-            onRerender();
+            // Left Super 5 view mid-animation: complete reveal silently instead of hijacking active screen
+            clearSuper5RevealTimer();
+            activeSuper5Reveal.revealedCount = 5;
+            activeSuper5Reveal.completed = true;
           }
         }
       }, 550);
@@ -1264,6 +1291,7 @@ export function openScratchCardModal(
   const oddsTable = getTicketOddsTable(card.ticketId);
   const rarityStyle = ITEM_RARITY_META[def.rarity];
 
+  activeScratchClose?.();
   document.querySelectorAll('.scratch-modal-overlay').forEach((el) => el.remove());
 
   const overlay = document.createElement('div');
@@ -1435,10 +1463,36 @@ export function openScratchCardModal(
   const tileEls = Array.from(overlay.querySelectorAll<HTMLElement>('[data-tile-idx]'));
   const dotEls = Array.from(overlay.querySelectorAll<HTMLElement>('[data-tile-dot]'));
 
-  const closeModal = (): void => {
+  const closeModal = (notifyDone = true): void => {
+    window.removeEventListener('keydown', onScratchKeyDown, true);
+    if (activeScratchClose === forceCloseModal) {
+      activeScratchClose = null;
+    }
     overlay.remove();
-    onDone();
+    if (notifyDone) onDone();
   };
+  const forceCloseModal = (): void => closeModal(false);
+  const onScratchKeyDown = (e: KeyboardEvent): void => {
+    if (!overlay.isConnected) {
+      window.removeEventListener('keydown', onScratchKeyDown, true);
+      return;
+    }
+    if (e.key === 'Escape' || e.code === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      engine.sound.playMenuClick();
+      closeModal(true);
+      return;
+    }
+    if (['Enter', 'NumpadEnter', 'Space', 'KeyP'].includes(e.code)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+    }
+  };
+  activeScratchClose = forceCloseModal;
+  window.addEventListener('keydown', onScratchKeyDown, true);
 
   const toggleFlip = (): void => {
     engine.sound.playMenuClick();

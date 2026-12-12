@@ -696,7 +696,8 @@ export function buildVendorShopItems(
   rngPickWeapon: () => WeaponId | null,
   rngPickRelic: () => RelicId | null,
   rngChance: (p: number) => boolean,
-  costMult = 1
+  costMult = 1,
+  maxAccessorySlots = 6
 ): ShopItem[] {
   const c = (base: number) => Math.max(4, Math.round(base * costMult));
   const items: ShopItem[] = [];
@@ -756,7 +757,7 @@ export function buildVendorShopItems(
     });
   }
 
-  if (!ownedRelics.includes('xemxija')) {
+  if (!ownedRelics.includes('xemxija') && ownedRelics.length < maxAccessorySlots) {
     const shades = RELICS.xemxija;
     items.push({
       id: 'vendor_shades_relic',

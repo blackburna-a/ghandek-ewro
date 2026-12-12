@@ -304,7 +304,7 @@ export function computeEquipmentBonuses(
     const gearId = custom.statEquipment[slot];
     if (!gearId || !ownsGear(save, gearId)) continue;
     const gear = GEAR_CATALOG[gearId];
-    if (!gear || gear.category !== 'equipment' || !gear.stats) continue;
+    if (!gear || gear.category !== 'equipment' || gear.slot !== slot || !gear.stats) continue;
     for (const key of STAT_BONUS_KEYS) {
       const val = gear.stats[key];
       if (typeof val === 'number' && Number.isFinite(val)) {

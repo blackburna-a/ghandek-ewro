@@ -16,7 +16,7 @@ import type {
   Super5State,
   WeaponId,
 } from '../types';
-import { META_UPGRADES } from '../data/config';
+import { DIFFICULTIES, META_UPGRADES } from '../data/config';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import {
@@ -207,14 +207,27 @@ function sanitizeScratchCards(raw: unknown): ScratchCardInstance[] {
       claimed: Boolean(item.claimed),
     });
   }
-  return cards.slice(-60);
+  if (cards.length > 65) {
+    // Prune oldest claimed cards first so held unscratched cards are preserved
+    const kept: ScratchCardInstance[] = [];
+    let toRemove = cards.length - 65;
+    for (const c of cards) {
+      if (toRemove > 0 && c.claimed) {
+        toRemove--;
+        continue;
+      }
+      kept.push(c);
+    }
+    return kept.slice(-65);
+  }
+  return cards;
 }
 
 function sanitizeSuper5Entry(raw: unknown): Super5Entry | null {
   if (!isPlainRecord(raw)) return null;
   if (typeof raw.entryId !== 'string' || !Array.isArray(raw.numbers)) return null;
   const numbers = raw.numbers.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 99);
-  if (numbers.length !== 5) return null;
+  if (numbers.length !== 5 || new Set(numbers).size !== 5) return null;
   return {
     entryId: raw.entryId,
     numbers,
@@ -273,7 +286,10 @@ function sanitizeClassCustomisation(raw: unknown): Partial<Record<ClassId, Class
     if (isPlainRecord(entry.statEquipment)) {
       for (const [slot, gearId] of Object.entries(entry.statEquipment)) {
         if (typeof gearId === 'string' && gearId.length > 0) {
-          statEq[slot as keyof ClassCustomisation['statEquipment']] = gearId;
+          const gear = GEAR_CATALOG[gearId];
+          if (gear && gear.slot === slot) {
+            statEq[slot as keyof ClassCustomisation['statEquipment']] = gearId;
+          }
         }
       }
     }
@@ -281,7 +297,10 @@ function sanitizeClassCustomisation(raw: unknown): Partial<Record<ClassId, Class
     if (isPlainRecord(entry.cosmeticEquipment)) {
       for (const [slot, gearId] of Object.entries(entry.cosmeticEquipment)) {
         if (typeof gearId === 'string' && gearId.length > 0) {
-          cosEq[slot as keyof ClassCustomisation['cosmeticEquipment']] = gearId;
+          const gear = GEAR_CATALOG[gearId];
+          if (gear && gear.slot === slot) {
+            cosEq[slot as keyof ClassCustomisation['cosmeticEquipment']] = gearId;
+          }
         }
       }
     }
@@ -313,12 +332,30 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
     typeof raw.mapId !== 'string' ||
     !VALID_MAPS.includes(raw.mapId as MapId) ||
     typeof raw.difficulty !== 'string' ||
+    !(raw.difficulty in DIFFICULTIES) ||
     typeof raw.classId !== 'string' ||
+    !ALL_CLASS_IDS.includes(raw.classId as ClassId) ||
     !Array.isArray(raw.weapons) ||
     !Array.isArray(raw.relics)
   ) {
     return null;
   }
+  const weapons = raw.weapons
+    .filter(isPlainRecord)
+    .filter((w) => typeof w.id === 'string' && w.id in WEAPONS)
+    .map((w) => ({
+      id: w.id as WeaponId,
+      level: typeof w.level === 'number' && Number.isFinite(w.level) ? Math.max(1, Math.floor(w.level)) : 1,
+      rarityMult: typeof w.rarityMult === 'number' && Number.isFinite(w.rarityMult) ? Math.max(0.5, w.rarityMult) : 1,
+    }));
+  const relics = raw.relics
+    .filter(isPlainRecord)
+    .filter((r) => typeof r.id === 'string' && r.id in RELICS)
+    .map((r) => ({
+      id: r.id as RelicId,
+      level: typeof r.level === 'number' && Number.isFinite(r.level) ? Math.max(1, Math.floor(r.level)) : 1,
+      rarityMult: typeof r.rarityMult === 'number' && Number.isFinite(r.rarityMult) ? Math.max(0.5, r.rarityMult) : 1,
+    }));
   return {
     checkpointId: raw.checkpointId,
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
@@ -333,18 +370,10 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
     kills: typeof raw.kills === 'number' && Number.isFinite(raw.kills) ? Math.max(0, Math.floor(raw.kills)) : 0,
     score: typeof raw.score === 'number' && Number.isFinite(raw.score) ? Math.max(0, Math.floor(raw.score)) : 0,
     hp: typeof raw.hp === 'number' && Number.isFinite(raw.hp) ? Math.max(1, raw.hp) : 100,
-    weapons: raw.weapons.filter(isPlainRecord).map((w) => ({
-      id: w.id as WeaponId,
-      level: typeof w.level === 'number' ? w.level : 1,
-      rarityMult: typeof w.rarityMult === 'number' ? w.rarityMult : 1,
-    })),
-    relics: raw.relics.filter(isPlainRecord).map((r) => ({
-      id: r.id as RelicId,
-      level: typeof r.level === 'number' ? r.level : 1,
-      rarityMult: typeof r.rarityMult === 'number' ? r.rarityMult : 1,
-    })),
+    weapons,
+    relics,
     evolutions: Array.isArray(raw.evolutions)
-      ? (raw.evolutions.filter((e): e is EvolutionId => typeof e === 'string') as EvolutionId[])
+      ? (raw.evolutions.filter((e): e is EvolutionId => typeof e === 'string' && e in EVOLUTIONS) as EvolutionId[])
       : [],
     activeDishId: typeof raw.activeDishId === 'string' ? raw.activeDishId : undefined,
     activeDishQuality: raw.activeDishQuality ? sanitizeQuality(raw.activeDishQuality) : undefined,

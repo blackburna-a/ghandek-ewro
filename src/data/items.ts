@@ -784,6 +784,7 @@ export const GEAR_CATALOG: Record<string, GearItemDef> = {
 export const HAIR_COLORS = [
   { id: 'espresso', name: 'Espresso', hex: 0x261d17 },
   { id: 'chestnut', name: 'Chestnut', hex: 0x5c3824 },
+  { id: 'warm_chestnut', name: 'Warm Auburn', hex: 0x8a5832 },
   { id: 'honey', name: 'Honey Blonde', hex: 0xc9964c },
   { id: 'jet', name: 'Jet Black', hex: 0x16181e },
   { id: 'terracotta', name: 'Copper', hex: 0xa44735 },

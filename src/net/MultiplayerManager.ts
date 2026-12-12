@@ -281,17 +281,28 @@ export class MultiplayerManager {
     });
   }
 
-  updateHostSettings(difficulty: DifficultyId, seed: string, mapId?: MapId, nightMode?: boolean): void {
+  updateHostSettings(
+    difficulty: DifficultyId,
+    seed: string,
+    mapId?: MapId,
+    nightMode?: boolean,
+    silentLobbyCb = false
+  ): void {
     if (this.role !== 'host') return;
     this.hostDifficulty = difficulty;
     this.hostSeed = seed;
     if (mapId !== undefined) this.hostMapId = mapId;
     if (nightMode !== undefined) this.hostNightMode = nightMode;
     this.broadcastLobbyState();
-    this.callbacks.onLobbyUpdated();
+    if (!silentLobbyCb) this.callbacks.onLobbyUpdated();
   }
 
-  updateLocalProfile(name: string, classId: ClassId, customisation?: ClassCustomisation): void {
+  updateLocalProfile(
+    name: string,
+    classId: ClassId,
+    customisation?: ClassCustomisation,
+    silentLobbyCb = false
+  ): void {
     this.localName = name.trim() || 'Student';
     this.localClassId = classId;
     if (customisation !== undefined) this.localCustomisation = customisation;
@@ -303,7 +314,7 @@ export class MultiplayerManager {
         if (customisation !== undefined) me.customisation = customisation;
       }
       this.broadcastLobbyState();
-      this.callbacks.onLobbyUpdated();
+      if (!silentLobbyCb) this.callbacks.onLobbyUpdated();
     } else if (this.role === 'client' && this.clientConn?.open) {
       this.sendToHost({
         type: 'update_profile',

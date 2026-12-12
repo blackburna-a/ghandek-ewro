@@ -1916,9 +1916,10 @@ export class CombatSystem {
         if (d <= b.radius + 0.55) {
           hitTimers.set(b.id, spec.cooldown * cdMult);
           const kLen = Math.hypot(b.x - ownerX, b.z - ownerZ) || 1;
+          const rarityMult = ownerId === this.hostId ? run.getWeaponEffectiveMult('tallinja_orbit') : 1.0;
           this.damageBeggar(
             b,
-            spec.damage * dmgMult,
+            spec.damage * dmgMult * rarityMult,
             ((b.x - ownerX) / kLen) * spec.knockback,
             ((b.z - ownerZ) / kLen) * spec.knockback,
             run,
@@ -2732,11 +2733,19 @@ export class CombatSystem {
           this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
           const isBossDrop = pk.value >= 2;
           const card = grantDroppedScratchCard(run.saveData, isBossDrop);
-          const def = card ? SCRATCH_TICKETS[card.ticketId] : null;
-          saveProgress(run.saveData);
-          this.emitBurst(nearest.x, 1.1, nearest.z, 0xdfaf39, 20, 8.0);
-          this.emitFloatText(nearest.x, 2.4, nearest.z, `🎟️ ${def?.name ?? 'SCRATCH CARD'}!`, 'euro');
-          this.emitPickupBanner('🎟️ LOTTERY DROP!', `Added "${def?.name ?? 'ScratchiZ'}" to Inventory!`, 'gamble');
+          if (card) {
+            const def = SCRATCH_TICKETS[card.ticketId];
+            saveProgress(run.saveData);
+            this.emitBurst(nearest.x, 1.1, nearest.z, 0xdfaf39, 20, 8.0);
+            this.emitFloatText(nearest.x, 2.4, nearest.z, `🎟️ ${def?.name ?? 'SCRATCH CARD'}!`, 'euro');
+            this.emitPickupBanner('🎟️ LOTTERY DROP!', `Added "${def?.name ?? 'ScratchiZ'}" to Inventory!`, 'gamble');
+          } else {
+            run.saveData.stipendju += 10;
+            saveProgress(run.saveData);
+            this.emitBurst(nearest.x, 1.1, nearest.z, 0xdfaf39, 14, 7.0);
+            this.emitFloatText(nearest.x, 2.4, nearest.z, '🎟️ Pouch Full • +10 🎓', 'euro');
+            this.emitPickupBanner('🎟️ TICKET POUCH FULL', '50 max held — converted into +10 Stipendju!', 'gamble');
+          }
         } else if (pk.kind === 'ingredient') {
           this.sound.playPickupEuro();
           this.emitNetEvent({ kind: 'sfx', sound: 'pickupEuro' });

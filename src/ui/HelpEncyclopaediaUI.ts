@@ -474,6 +474,20 @@ function ensureHelpStyles(): void {
         gap: 6px;
       }
     }
+
+    @media (max-width: 900px), (orientation: landscape) and (max-height: 540px) {
+      .help-fab {
+        width: 38px;
+        height: 38px;
+        font-size: 17px;
+        bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+        right: calc(10px + env(safe-area-inset-right, 0px));
+      }
+      .menu-footer,
+      .map-info-card {
+        padding-right: 58px !important;
+      }
+    }
   `;
   document.head.appendChild(style);
 }
@@ -532,6 +546,10 @@ export function attachHelpButton(uiRoot: HTMLDivElement): HTMLButtonElement {
 
   uiRoot.appendChild(button);
   return button;
+}
+
+export function closeHelpEncyclopaediaModal(): void {
+  activeModalClose?.();
 }
 
 export function openHelpEncyclopaediaModal(): void {
@@ -675,6 +693,15 @@ export function openHelpEncyclopaediaModal(): void {
       e.stopImmediatePropagation();
       e.stopPropagation();
       closeModal();
+      return;
+    }
+    if (
+      document.activeElement !== searchInput &&
+      ['Enter', 'NumpadEnter', 'Space', 'KeyP', 'KeyM', 'KeyS', 'KeyA', 'KeyF', 'KeyQ', 'KeyU'].includes(e.code)
+    ) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
     }
   };
 

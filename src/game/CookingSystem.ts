@@ -33,6 +33,16 @@ function buildActiveMealBuff(recipe: DishRecipeDef, quality: IngredientQuality):
   };
 }
 
+export function restoreActiveMealBuff(
+  dishId?: string,
+  quality?: IngredientQuality
+): ActiveMealBuff | null {
+  if (!dishId) return null;
+  const recipe = DISH_RECIPES[dishId];
+  if (!recipe) return null;
+  return buildActiveMealBuff(recipe, quality ?? 'standard');
+}
+
 export function getDishInventoryQty(
   save: SaveData,
   dishId: string,

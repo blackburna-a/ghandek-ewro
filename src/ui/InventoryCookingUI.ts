@@ -456,15 +456,6 @@ export function renderInventoryTab(
     engine.sound.playMenuClick();
     selectPreRunDish(engine.saveData, null);
     engine.notifySaveMutated();
-    renderInventoryTab(
-      container,
-      engine,
-      activeFilter,
-      onFilterChange,
-      onScratchCard,
-      onGoToCooking,
-      onGoToCustomise
-    );
   });
 
   container.querySelector('#btn-inv-go-cook')?.addEventListener('click', () => {
@@ -517,15 +508,6 @@ export function renderInventoryTab(
       if (res.ok) {
         engine.sound.playMenuClick();
         engine.notifySaveMutated();
-        renderInventoryTab(
-          container,
-          engine,
-          activeFilter,
-          onFilterChange,
-          onScratchCard,
-          onGoToCooking,
-          onGoToCustomise
-        );
       }
     });
   });
@@ -762,7 +744,6 @@ export function renderCookingTab(
     engine.sound.playMenuClick();
     selectPreRunDish(engine.saveData, null);
     engine.notifySaveMutated();
-    onRerender();
   });
 
   container.querySelectorAll('[data-cook-quality]').forEach((btn) => {
@@ -783,7 +764,6 @@ export function renderCookingTab(
       if (res.ok) {
         engine.sound.playMenuClick();
         engine.notifySaveMutated();
-        onRerender();
       }
     });
   });
@@ -802,7 +782,6 @@ export function renderCookingTab(
       if (res.ok) {
         engine.sound.playMenuClick();
         engine.notifySaveMutated();
-        onRerender();
       }
     });
   });

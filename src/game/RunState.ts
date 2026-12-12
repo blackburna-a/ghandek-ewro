@@ -72,6 +72,7 @@ export class RunState implements RunSnapshotMutator {
 
   tempDamageBonus = 0;
   tempSpeedBonus = 0;
+  tempMaxHpBonus = 0;
   nextZoneSpawnMult = 1;
 
   cigSpeedTimer = 0;
@@ -228,6 +229,7 @@ export class RunState implements RunSnapshotMutator {
       (meta.max_hp ?? 0) * META_UPGRADES.max_hp.perRankValue +
       (eq.maxHp ?? 0) +
       (meal?.maxHp ?? 0) +
+      this.tempMaxHpBonus +
       (this.level - 1) * 3;
 
     const cigBoost = this.cigSpeedTimer > 0 ? 0.22 : 0;
@@ -280,7 +282,7 @@ export class RunState implements RunSnapshotMutator {
       (meta.xp_gain ?? 0) * META_UPGRADES.xp_gain.perRankValue +
       (meta.crowd_curse ?? 0) * 0.1;
     let enemyCountMult = 1 + (meta.crowd_curse ?? 0) * META_UPGRADES.crowd_curse.perRankValue;
-    let rarityMod = 1 + (meta.rarity_luck ?? 0) * META_UPGRADES.rarity_luck.perRankValue + luck * 0.85;
+    let rarityMod = 1 + (meta.rarity_luck ?? 0) * META_UPGRADES.rarity_luck.perRankValue;
     let critMult = 1.75 + (eq.critMult ?? 0) + (meal?.critMult ?? 0);
     let powerupFreqMult =
       1 +
@@ -319,6 +321,7 @@ export class RunState implements RunSnapshotMutator {
           break;
         case 'luzzu_eye':
           luck += 0.12 * scale;
+          critChance += 0.03 * scale;
           rarityMod += 0.1 * scale;
           break;
         case 'bus_schedule':
@@ -375,6 +378,8 @@ export class RunState implements RunSnapshotMutator {
           break;
       }
     }
+
+    rarityMod += luck * 0.85;
 
     // Build Synergy Calculations — reward intentional combinations!
     const activeSyns: string[] = [];
@@ -534,6 +539,11 @@ export class RunState implements RunSnapshotMutator {
 
   addTempSpeedBonus(amount: number): void {
     this.tempSpeedBonus += amount;
+    this.recalculateStats(false);
+  }
+
+  addTempMaxHpBonus(amount: number): void {
+    this.tempMaxHpBonus += Math.max(0, Math.round(amount));
     this.recalculateStats(false);
   }
 
@@ -748,7 +758,7 @@ export class RunState implements RunSnapshotMutator {
       }
     } else if (opt.kind === 'stat') {
       if (opt.statKey === 'heal_max') {
-        this.stats.maxHp += Math.round(10 * rMult);
+        this.addTempMaxHpBonus(Math.round(10 * rMult));
         this.healPercent(0.4);
       } else if (opt.statKey === 'damage_up') {
         this.addTempDamageBonus(0.1 * rMult);

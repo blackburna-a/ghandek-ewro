@@ -29,7 +29,7 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
     formula: '0.06 Base + ClassBonus + StipendLuck (+4%/rank) + Relics + Equipment + MealBuff',
     cap: 'Hard cap: 65% (0.65)',
     interactions:
-      'Critical hits trigger weapon synergies such as Coin Toss ricochet explosions. Focused primarily in Salib ta’ Malta, Focus Specs, and gambling shades.',
+      'Critical hits trigger Sharpshooter synergies (+45% Crit Damage with Slingshot/Coin Toss or +2 Pierce). Focused primarily in Salib ta’ Malta, Luzzu Eye Charm, Focus Specs, and gambling shades.',
     summary: 'Probability that any hit deals multiplied Critical Damage.',
   },
   {
@@ -48,7 +48,7 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
     malteseName: 'Ħeffa u Cooldown',
     category: 'Core Offense',
     formula: 'FinalCooldown = WeaponLevelCooldown × CooldownMult (reduced additively/multiplicatively by Haste items)',
-    cap: 'Minimum CooldownMult floor: 0.45× (max 55% cooldown reduction; weapon floor 0.14s)',
+    cap: 'Minimum CooldownMult floor: 0.45× (max 55% cooldown reduction; Overpressure Chem gives an extra 0.9× post-cap factor)',
     interactions:
       'Reduced by Stipend Ħeffa (-4%/rank), Kinnie Bottle, Bus Schedule, Bunsen Catalyst, Kinnie Cooler, and Wudy Roll.',
     summary: 'Shortens time between automatic weapon attacks and reduces skill recharge wait.',
@@ -69,10 +69,10 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
     name: 'Armor (Flat Reduction)',
     malteseName: 'Protezzjoni / Difiża',
     category: 'Defense & Sustain',
-    formula: 'DamageTaken = max(1, Math.round(RawEnemyDamage - Armor))',
+    formula: 'DamageTaken = max(2, Math.round(RawEnemyDamage - Armor))',
     cap: 'Hard cap: 18 Armor',
     interactions:
-      'Subtracted flatly from every incoming contact/projectile hit after difficulty & Night Mode (2×) multipliers. Cannot reduce an enemy hit below 1 HP.',
+      'Subtracted flatly from normal incoming contact/projectile hits after difficulty & Night Mode (2×) multipliers (floor 2 HP). Ground hazard ticks bypass Armor (floor 1 HP).',
     summary: 'Reduces every hit taken by a fixed integer amount before HP loss.',
   },
   {
@@ -115,7 +115,7 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
     cap: 'Softly bounded; feeds into Rarity Modifier and special drops',
     interactions:
       'Slightly lifts special pickup drops, Rare/Tad-Duluri card odds (+0.85× Luck contribution to RarityMod), and higher ingredient quality drop chances.',
-    summary: 'Improves level-up rarity odds, food quality drops, and gambling jackpot luck bonuses.',
+    summary: 'Improves level-up rarity odds, food quality drops, and pickup drop quality during runs.',
   },
   {
     id: 'powerup_freq',

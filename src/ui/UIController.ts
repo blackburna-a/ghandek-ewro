@@ -29,13 +29,14 @@ import {
 } from '../data/config';
 import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
 import { EVOLUTIONS, RELICS, SYNERGY_DEFS, WEAPONS } from '../data/upgrades';
-import { createBeggarMesh } from '../scene/CharacterMeshes';
+import { createBeggarMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import { getSelectedPreRunBuffPreview } from '../game/CookingSystem';
 import { getClassCustomisation } from '../game/EconomySystem';
 import { QUALITY_META } from '../data/items';
-import { attachHelpButton } from './HelpEncyclopaediaUI';
+import { attachHelpButton, closeHelpEncyclopaediaModal } from './HelpEncyclopaediaUI';
 import {
   renderCustomiseTab,
+  resetCustomiseUiState,
   type CustomiseViewerCleanup,
 } from './CustomiseUI';
 import {
@@ -44,9 +45,12 @@ import {
   type InventoryFilter,
 } from './InventoryCookingUI';
 import {
+  cleanupShopGambleTimers,
+  closeScratchCardModal,
   openScratchCardModal,
   renderGambleTab,
   renderShopTab,
+  resetShopGambleUiState,
   type GambleSubTab,
   type ShopSubTab,
 } from './ShopGambleUI';
@@ -75,6 +79,7 @@ export class UIController {
   private readonly engine: GameEngine;
 
   private menuTab: MenuTab = 'play';
+  private renderedMenuTab: MenuTab | null = null;
   private shopSubTab: ShopSubTab = 'lottery';
   private gambleSubTab: GambleSubTab = 'scratch';
   private inventoryFilter: InventoryFilter = 'all';
@@ -82,8 +87,11 @@ export class UIController {
   private toastTitle = '';
   private toastSub = '';
   private toastTimer = 0;
+  private globalToastEl: HTMLDivElement | null = null;
+  private globalToastClearTimer: number | null = null;
   private resetConfirmPending = false;
   private activeInspectorModal: HTMLDivElement | null = null;
+  private activeInspectorKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private activeCodexViewer: CodexViewerCleanup | null = null;
   private activeCustomiseViewer: CustomiseViewerCleanup | null = null;
   private pickupFxLayer: HTMLDivElement | null = null;
@@ -122,6 +130,12 @@ export class UIController {
   }
 
   private closeInspectorModal(): void {
+    closeHelpEncyclopaediaModal();
+    closeScratchCardModal();
+    if (this.activeInspectorKeyHandler) {
+      window.removeEventListener('keydown', this.activeInspectorKeyHandler, true);
+      this.activeInspectorKeyHandler = null;
+    }
     if (this.activeCodexViewer) {
       this.activeCodexViewer.dispose();
       this.activeCodexViewer = null;
@@ -136,11 +150,34 @@ export class UIController {
     }
   }
 
+  private clearGlobalToast(): void {
+    if (this.globalToastClearTimer !== null) {
+      window.clearTimeout(this.globalToastClearTimer);
+      this.globalToastClearTimer = null;
+    }
+    this.globalToastEl?.remove();
+    this.globalToastEl = null;
+  }
+
   showAnnouncement(title: string, subtitle: string): void {
-    this.toastTitle = title;
-    this.toastSub = subtitle;
-    this.toastTimer = 3.2;
-    this.refreshToastDom();
+    if (this.toastEl && this.toastEl.isConnected) {
+      this.toastTitle = title;
+      this.toastSub = subtitle;
+      this.toastTimer = 3.2;
+      this.refreshToastDom();
+      return;
+    }
+    this.clearGlobalToast();
+    const el = document.createElement('div');
+    el.className = 'toast-banner global-toast-banner';
+    el.innerHTML = `<div class="toast-title">${this.esc(title)}</div><div class="toast-sub">${this.esc(subtitle)}</div>`;
+    document.body.appendChild(el);
+    this.globalToastEl = el;
+    this.globalToastClearTimer = window.setTimeout(() => {
+      if (this.globalToastEl === el) {
+        this.clearGlobalToast();
+      }
+    }, 3200);
   }
 
   showPickupBanner(title: string, subtitle: string, theme: PickupBannerTheme): void {
@@ -181,17 +218,42 @@ export class UIController {
   }
 
   renderState(state: GameState): void {
-    // Capture scroll position before DOM replacement
+    // Capture scroll position before DOM replacement using the tab that was actually rendered
     const activeBody = this.uiRoot.querySelector('#menu-body') as HTMLDivElement | null;
-    if (state === 'MENU' && activeBody) {
-      this.menuScrollByTab[this.menuTab] = activeBody.scrollTop;
+    if (state === 'MENU' && activeBody && this.renderedMenuTab) {
+      this.menuScrollByTab[this.renderedMenuTab] = activeBody.scrollTop;
     }
     const prevMenuScroll =
       state === 'MENU' ? (this.menuScrollByTab[this.menuTab] ?? 0) : 0;
 
+    if (state !== 'MENU' || this.menuTab !== 'gamble') {
+      cleanupShopGambleTimers();
+    }
+    if (state !== 'MENU') {
+      this.renderedMenuTab = null;
+    }
+
     this.closeInspectorModal();
     this.uiRoot.innerHTML = '';
     this.minimapCanvas = null;
+    this.hudHpFill = null;
+    this.hudHpText = null;
+    this.hudXpFill = null;
+    this.hudLvlText = null;
+    this.hudEuroText = null;
+    this.hudDashText = null;
+    this.hudSkillText = null;
+    this.hudBuffsWrap = null;
+    this.hudTimerText = null;
+    this.hudWaveText = null;
+    this.hudBossWrap = null;
+    this.hudBossName = null;
+    this.hudBossFill = null;
+    this.hudLoadout = null;
+    this.hudMates = null;
+    this.toastEl = null;
+    this.touchDashBtn = null;
+    this.touchSkillBtn = null;
     this.lastLoadoutSignature = '';
     this.levelUpTimerText = null;
     this.levelUpTimerFill = null;
@@ -281,7 +343,6 @@ export class UIController {
     });
     wrap.querySelector('#btn-title-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
-      this.renderState('TITLE');
     });
   }
 
@@ -347,6 +408,10 @@ export class UIController {
     this.uiRoot.appendChild(backdrop);
 
     const body = panel.querySelector('#menu-body') as HTMLDivElement;
+    this.renderedMenuTab = this.menuTab;
+    const safeRerenderMenu = () => {
+      if (this.engine.state === 'MENU') this.renderState('MENU');
+    };
     if (this.menuTab === 'play') this.renderPlaySetupTab(body);
     else if (this.menuTab === 'coop') this.renderCoopTab(body);
     else if (this.menuTab === 'shop') {
@@ -356,15 +421,16 @@ export class UIController {
         this.shopSubTab,
         (sub) => {
           this.shopSubTab = sub;
-          this.renderState('MENU');
+          this.menuScrollByTab.shop = 0;
+          safeRerenderMenu();
         },
         (gambleTarget) => {
           if (gambleTarget) this.gambleSubTab = gambleTarget;
           this.menuTab = 'gamble';
           this.menuScrollByTab.gamble = 0;
-          this.renderState('MENU');
+          safeRerenderMenu();
         },
-        () => this.renderState('MENU')
+        safeRerenderMenu
       );
     } else if (this.menuTab === 'gamble') {
       renderGambleTab(
@@ -373,9 +439,10 @@ export class UIController {
         this.gambleSubTab,
         (sub) => {
           this.gambleSubTab = sub;
-          this.renderState('MENU');
+          this.menuScrollByTab.gamble = 0;
+          safeRerenderMenu();
         },
-        () => this.renderState('MENU')
+        safeRerenderMenu
       );
     } else if (this.menuTab === 'inventory') {
       renderInventoryTab(
@@ -384,26 +451,27 @@ export class UIController {
         this.inventoryFilter,
         (f) => {
           this.inventoryFilter = f;
-          this.renderState('MENU');
+          this.menuScrollByTab.inventory = 0;
+          safeRerenderMenu();
         },
         (cardInstanceId) => {
-          openScratchCardModal(cardInstanceId, this.engine, () => this.renderState('MENU'));
+          openScratchCardModal(cardInstanceId, this.engine, safeRerenderMenu);
         },
         () => {
           this.menuTab = 'cooking';
           this.menuScrollByTab.cooking = 0;
-          this.renderState('MENU');
+          safeRerenderMenu();
         },
         () => {
           this.menuTab = 'customise';
           this.menuScrollByTab.customise = 0;
-          this.renderState('MENU');
+          safeRerenderMenu();
         }
       );
     } else if (this.menuTab === 'cooking') {
-      renderCookingTab(body, this.engine, () => this.renderState('MENU'));
+      renderCookingTab(body, this.engine, safeRerenderMenu);
     } else if (this.menuTab === 'customise') {
-      this.activeCustomiseViewer = renderCustomiseTab(body, this.engine, () => this.renderState('MENU'));
+      this.activeCustomiseViewer = renderCustomiseTab(body, this.engine, safeRerenderMenu);
     } else if (this.menuTab === 'upgrades') this.renderMetaUpgradesTab(body);
     else if (this.menuTab === 'codex') this.renderCodexTab(body);
     else if (this.menuTab === 'unlocks') this.renderUnlocksTab(body);
@@ -431,7 +499,6 @@ export class UIController {
     panel.querySelector('#btn-menu-back')?.addEventListener('click', () => this.engine.returnToTitle());
     panel.querySelector('#btn-menu-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
-      this.renderState('MENU');
     });
     panel.querySelectorAll('.menu-header .tab-btn[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -449,13 +516,16 @@ export class UIController {
 
     const seedInputEl = panel.querySelector('#input-seed') as HTMLInputElement;
     seedInputEl.addEventListener('input', () => {
-      this.engine.setSeedInput(seedInputEl.value);
+      this.engine.setSeedInput(seedInputEl.value, false);
+    });
+    seedInputEl.addEventListener('change', () => {
+      this.engine.setSeedInput(seedInputEl.value, true);
     });
     panel.querySelector('#btn-rand-seed')?.addEventListener('click', () => {
       this.engine.sound.playMenuClick();
       const nextSeed = randomSeedCode();
-      this.engine.setSeedInput(nextSeed);
       seedInputEl.value = nextSeed;
+      this.engine.setSeedInput(nextSeed, true);
     });
     panel.querySelector('#btn-start-run')?.addEventListener('click', () => {
       if (this.engine.net.role === 'host') {
@@ -609,9 +679,7 @@ export class UIController {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const cid = (btn as HTMLElement).dataset.unlockClass as ClassId;
-        if (this.engine.unlockClass(cid)) {
-          this.renderState('MENU');
-        }
+        this.engine.unlockClass(cid);
       });
     });
   }
@@ -897,6 +965,8 @@ export class UIController {
     });
     container.querySelector('#btn-confirm-reset')?.addEventListener('click', () => {
       this.resetConfirmPending = false;
+      resetShopGambleUiState();
+      resetCustomiseUiState();
       this.engine.resetSaveFromScratch();
     });
   }
@@ -999,77 +1069,124 @@ export class UIController {
     document.body.appendChild(modal);
     this.activeInspectorModal = modal;
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!modal.isConnected) return;
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        this.closeInspectorModal();
+        return;
+      }
+      if (['Enter', 'NumpadEnter', 'Space', 'KeyP'].includes(e.code)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+      }
+    };
+    this.activeInspectorKeyHandler = onKeyDown;
+    window.addEventListener('keydown', onKeyDown, true);
+
     const stage = modal.querySelector('#codex-3d-stage') as HTMLDivElement;
     const rect = stage.getBoundingClientRect();
     const w = Math.max(120, Math.round(rect.width || 240));
     const h = Math.max(120, Math.round(rect.height || 240));
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(w, h);
-    stage.appendChild(renderer.domElement);
+    let renderer: THREE.WebGLRenderer | null = null;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      stage.innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:12px;text-align:center;color:#b6c7d9;font-size:11.5px;">3D Inspector unavailable</div>';
+    }
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 30);
-    camera.position.set(0, def.isBoss ? 2.4 : 1.9, def.isBoss ? 5.2 : 3.9);
-    camera.lookAt(0, def.isBoss ? 1.25 : 0.9, 0);
+    if (renderer) {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(w, h);
+      stage.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 1.0));
-    const key = new THREE.DirectionalLight(0xfff1cc, 1.45);
-    key.position.set(3, 5, 4);
-    scene.add(key);
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 30);
+      camera.position.set(0, def.isBoss ? 2.4 : 1.9, def.isBoss ? 5.2 : 3.9);
+      camera.lookAt(0, def.isBoss ? 1.25 : 0.9, 0);
 
-    const ped = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.15, 1.25, 0.2, 24),
-      new THREE.MeshStandardMaterial({ color: 0xdcc59b, roughness: 0.78 })
-    );
-    ped.position.y = -0.1;
-    scene.add(ped);
+      scene.add(new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 1.0));
+      const key = new THREE.DirectionalLight(0xfff1cc, 1.45);
+      key.position.set(3, 5, 4);
+      scene.add(key);
 
-    const actor = createBeggarMesh(type);
-    scene.add(actor.root);
+      const pedGeo = new THREE.CylinderGeometry(1.15, 1.25, 0.2, 24);
+      const pedMat = new THREE.MeshStandardMaterial({ color: 0xdcc59b, roughness: 0.78 });
+      const ped = new THREE.Mesh(pedGeo, pedMat);
+      ped.position.y = -0.1;
+      scene.add(ped);
 
-    let dragging = false;
-    let lastX = 0;
-    let yaw = 0.35;
-    let autoSpin = true;
+      const actor = createBeggarMesh(type);
+      scene.add(actor.root);
 
-    renderer.domElement.addEventListener('pointerdown', (e) => {
-      dragging = true;
-      autoSpin = false;
-      lastX = e.clientX;
-      renderer.domElement.setPointerCapture(e.pointerId);
-    });
-    renderer.domElement.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - lastX;
-      lastX = e.clientX;
-      yaw += dx * 0.014;
-    });
-    const stopDrag = () => {
-      dragging = false;
-    };
-    renderer.domElement.addEventListener('pointerup', stopDrag);
-    renderer.domElement.addEventListener('pointercancel', stopDrag);
+      let dragging = false;
+      let lastX = 0;
+      let yaw = 0.35;
+      let autoSpin = true;
+      let disposed = false;
 
-    let rafId = 0;
-    let lastT = performance.now();
-    const animate = (now: number) => {
-      const dt = Math.min(0.05, (now - lastT) / 1000);
-      lastT = now;
-      if (autoSpin) yaw += dt * 0.65;
-      actor.bodyGroup.rotation.y = yaw;
-      if (actor.bossRing) actor.bossRing.rotation.z += dt * 1.4;
-      renderer.render(scene, camera);
+      const onPointerDown = (e: PointerEvent) => {
+        dragging = true;
+        autoSpin = false;
+        lastX = e.clientX;
+        try {
+          renderer?.domElement.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      };
+      const onPointerMove = (e: PointerEvent) => {
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        lastX = e.clientX;
+        yaw += dx * 0.014;
+      };
+      const stopDrag = () => {
+        dragging = false;
+      };
+      const domEl = renderer.domElement;
+      domEl.addEventListener('pointerdown', onPointerDown);
+      domEl.addEventListener('pointermove', onPointerMove);
+      domEl.addEventListener('pointerup', stopDrag);
+      domEl.addEventListener('pointercancel', stopDrag);
+      domEl.addEventListener('lostpointercapture', stopDrag);
+
+      let rafId = 0;
+      let lastT = performance.now();
+      const animate = (now: number) => {
+        if (disposed) return;
+        const dt = Math.min(0.05, (now - lastT) / 1000);
+        lastT = now;
+        if (autoSpin) yaw += dt * 0.65;
+        actor.bodyGroup.rotation.y = yaw;
+        if (actor.bossRing) actor.bossRing.rotation.z += dt * 1.4;
+        renderer!.render(scene, camera);
+        rafId = requestAnimationFrame(animate);
+      };
       rafId = requestAnimationFrame(animate);
-    };
-    rafId = requestAnimationFrame(animate);
 
-    this.activeCodexViewer = {
-      dispose: () => {
-        cancelAnimationFrame(rafId);
-        renderer.dispose();
-      },
-    };
+      this.activeCodexViewer = {
+        dispose: () => {
+          disposed = true;
+          cancelAnimationFrame(rafId);
+          domEl.removeEventListener('pointerdown', onPointerDown);
+          domEl.removeEventListener('pointermove', onPointerMove);
+          domEl.removeEventListener('pointerup', stopDrag);
+          domEl.removeEventListener('pointercancel', stopDrag);
+          domEl.removeEventListener('lostpointercapture', stopDrag);
+          disposeCharacterVisual(actor);
+          pedGeo.dispose();
+          pedMat.dispose();
+          renderer!.dispose();
+          renderer!.forceContextLoss();
+          domEl.remove();
+        },
+      };
+    }
 
     modal.querySelector('#btn-close-codex-modal')?.addEventListener('click', () => this.closeInspectorModal());
     modal.addEventListener('click', (e) => {
@@ -1323,7 +1440,7 @@ export class UIController {
       sub = `Accessory • ${r.malteseTag}`;
       icon = r.icon;
       desc = r.description;
-      stats = 'Equips in Accessory slot • +48% scaling potency per level (Lv.1–5+, boosted by Livell Extra)';
+      stats = 'Equips in Accessory slot • +34% scaling potency per level (Lv.1–5+, boosted by Livell Extra)';
     }
 
     const modal = document.createElement('div');
@@ -1345,6 +1462,23 @@ export class UIController {
     `;
     document.body.appendChild(modal);
     this.activeInspectorModal = modal;
+    const onItemKeyDown = (e: KeyboardEvent) => {
+      if (!modal.isConnected) return;
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        this.closeInspectorModal();
+        return;
+      }
+      if (['Enter', 'NumpadEnter', 'Space', 'KeyP'].includes(e.code)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+      }
+    };
+    this.activeInspectorKeyHandler = onItemKeyDown;
+    window.addEventListener('keydown', onItemKeyDown, true);
     modal.querySelector('#btn-close-item-modal')?.addEventListener('click', () => this.closeInspectorModal());
     modal.addEventListener('click', (e) => {
       if (e.target === modal) this.closeInspectorModal();
@@ -1826,6 +1960,9 @@ export class UIController {
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
 
+    const isWaiting = this.engine.waitingForTeammates;
+    const isClient = this.engine.net.role === 'client';
+
     const cardsHtml = choices
       .map((c, idx) => {
         const tier = RARITY_TIERS[c.rarity] ?? RARITY_TIERS.common;
@@ -1844,7 +1981,7 @@ export class UIController {
             ${c.statPreview ? `<div class="card-stat-preview">${this.esc(c.statPreview)}</div>` : ''}
           </div>
           ${
-            c.kind !== 'stat' && c.kind !== 'evolution' && run.banishesLeft > 0
+            !isClient && c.kind !== 'stat' && c.kind !== 'evolution' && run.banishesLeft > 0
               ? `<button class="btn-secondary" data-banish-idx="${idx}" style="font-size:11px;padding:6px 12px;margin-top:6px">Banish (${run.banishesLeft}) <span class="key-badge">Shift+${idx + 1}</span></button>`
               : '<div style="height:8px"></div>'
           }
@@ -1852,9 +1989,6 @@ export class UIController {
       `;
       })
       .join('');
-
-    const isWaiting = this.engine.waitingForTeammates;
-    const isClient = this.engine.net.role === 'client';
 
     modal.innerHTML = `
       <div class="modal-box">
@@ -2144,7 +2278,6 @@ export class UIController {
         if (isCoop) return;
         const spd = Number((btn as HTMLElement).dataset.setSpeed) as 1 | 2 | 3 | 4 | 5;
         this.engine.setGameSpeed(spd);
-        this.renderState('PAUSED');
       });
     });
 
@@ -2153,29 +2286,24 @@ export class UIController {
     opSlider?.addEventListener('input', () => {
       const pct = Number(opSlider.value);
       if (opLabel) opLabel.textContent = `${pct}%`;
-      this.engine.setEffectOpacity(pct / 100);
+      this.engine.setEffectOpacity(pct / 100, true);
     });
 
     modal.querySelector('#btn-pause-autopick')?.addEventListener('click', () => {
       this.engine.toggleAutoPickUpgrades();
-      this.renderState('PAUSED');
     });
     modal.querySelector('#btn-pause-bg')?.addEventListener('click', () => {
       if (isCoop) return;
       this.engine.toggleRunInBackground();
-      this.renderState('PAUSED');
     });
     modal.querySelector('#btn-pause-autofire')?.addEventListener('click', () => {
       this.engine.toggleAutoFire();
-      this.renderState('PAUSED');
     });
     modal.querySelector('#btn-pause-autoaim')?.addEventListener('click', () => {
       this.engine.toggleAutoAim();
-      this.renderState('PAUSED');
     });
     modal.querySelector('#btn-pause-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
-      this.renderState('PAUSED');
     });
     modal.querySelector('#btn-pause-quit')?.addEventListener('click', () => this.engine.abandonRunToMenu());
   }
@@ -2374,7 +2502,11 @@ export class UIController {
         e.preventDefault();
         e.stopPropagation();
         activePointerId = e.pointerId;
-        joyZone.setPointerCapture(e.pointerId);
+        try {
+          joyZone.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore if capture unsupported
+        }
 
         maxRadius = Math.max(24, Math.round((base.clientWidth || 88) * 0.42));
 
@@ -2396,13 +2528,18 @@ export class UIController {
 
       const endPointer = (e: PointerEvent) => {
         if (e.pointerId !== activePointerId) return;
-        if (joyZone.hasPointerCapture(e.pointerId)) {
-          joyZone.releasePointerCapture(e.pointerId);
+        try {
+          if (joyZone.hasPointerCapture(e.pointerId)) {
+            joyZone.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // ignore
         }
         resetStick();
       };
       joyZone.addEventListener('pointerup', endPointer);
       joyZone.addEventListener('pointercancel', endPointer);
+      joyZone.addEventListener('lostpointercapture', endPointer);
     }
 
     this.touchDashBtn?.addEventListener('pointerdown', (e) => {
