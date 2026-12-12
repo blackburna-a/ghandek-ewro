@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import type { ArenaObstacle, MapId } from '../types';
+import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
   createKioskWithCashier,
+  createMalteseBuilding,
+  createParkedCarMesh,
   createPoliceBarrier,
+  createRoadSign,
   createSimpleNpcMesh,
   createStreetLampMesh,
   createTallinjaBusMesh,
+  createTreeMesh,
+  updateHazardBlinkers,
 } from './ArenaProps';
 import {
   getAwningTexture,
@@ -62,6 +68,13 @@ export class VallettaArena implements GameArena {
   private readonly waterRipples: WaterRipple[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
   private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
+  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
+  private readonly nightVehicleGroups: THREE.Group[] = [];
+  private readonly hazardMeshes: THREE.Mesh[] = [];
+  private readonly nightMoonFill = new THREE.AmbientLight(0x5274a8, 0);
+  private nightMode = false;
+  private ditchLampMat: THREE.MeshStandardMaterial | null = null;
   private flagMeshes: THREE.Mesh[] = [];
   private fountainWaterMat!: THREE.MeshStandardMaterial;
 
@@ -83,6 +96,7 @@ export class VallettaArena implements GameArena {
   readonly playerSpawnPos = new THREE.Vector3(0, 0, -5);
 
   constructor() {
+    this.root.add(this.nightMoonFill);
     this.buildSurroundingGroundAndSea();
     this.buildCircularTritonPlaza();
     this.buildPoliceBarriersAroundPlaza();
@@ -180,11 +194,51 @@ export class VallettaArena implements GameArena {
     pbGlass.position.y = 1.8;
     phoneBox.add(pbBody, pbGlass);
     this.root.add(phoneBox);
-    this.staticObstacles.push({ kind: 'box', minX: -22.7, maxX: -21.3, minZ: -34.7, maxZ: -33.3, label: 'Phone Box' });
+    this.staticObstacles.push({
+      kind: 'box',
+      minX: -22.7,
+      maxX: -21.3,
+      minZ: -34.7,
+      maxZ: -33.3,
+      label: 'Phone Box',
+      height: 3.0,
+      blocksProjectiles: true,
+    });
 
     // Pastizzerija & Tallinja Kiosks on the spacious circular plaza flanks
     this.addKiosk(-26, 4, 5.8, 3.4, '#b6352d', '#f7edd4', 'Pastizzerija Il-Kjosk');
     this.addKiosk(26, 4, 5.6, 3.3, '#118a62', '#f7edd4', 'Tallinja Ticket Booth');
+
+    // Triton Plaza street lamps
+    for (const [lx, lz] of [
+      [-15, -28],
+      [15, -28],
+      [-28, -14],
+      [28, -14],
+      [-15, 10],
+      [15, 10],
+    ] as [number, number][]) {
+      const lamp = createStreetLampMesh();
+      lamp.group.position.set(lx, 0, lz);
+      this.root.add(lamp.group);
+      this.lampBulbs.push(lamp.bulbMat);
+      this.lampPools.push(lamp.lightPool);
+    }
+
+    // Humorous Maltese signage at City Gate entrance and Terminus approach
+    const gateSign = createRoadSign('TRITON SQUARE\nNO PARKERS ALLOWED', PALETTE.DANGER_RED);
+    gateSign.position.set(8.8, 0, -52.2);
+    gateSign.rotation.y = -0.25;
+    this.root.add(gateSign);
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: 8.8,
+      z: -52.2,
+      radius: 0.45,
+      label: 'Road Sign',
+      height: 2.8,
+      blocksProjectiles: false,
+    });
   }
 
   private buildPoliceBarriersAroundPlaza(): void {
@@ -334,7 +388,26 @@ export class VallettaArena implements GameArena {
     }
 
     this.root.add(fountain);
-    this.staticObstacles.push({ kind: 'circle', x: fx, z: fz, radius: 5.75, label: 'Triton Fountain' });
+    this.staticObstacles.push(
+      {
+        kind: 'circle',
+        x: fx,
+        z: fz,
+        radius: 5.75,
+        label: 'Triton Fountain Rim',
+        height: 0.95,
+        blocksProjectiles: false,
+      },
+      {
+        kind: 'circle',
+        x: fx,
+        z: fz,
+        radius: 2.55,
+        label: 'Triton Fountain Core',
+        height: 4.3,
+        blocksProjectiles: true,
+      }
+    );
   }
 
   /**
@@ -354,7 +427,6 @@ export class VallettaArena implements GameArena {
     const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x2b343e, metalness: 0.55, roughness: 0.45 });
     const greenFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#21614c'), roughness: 0.82 });
     const maroonFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#6e2c26'), roughness: 0.82 });
-    const blueFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#274c73'), roughness: 0.82 });
     const parliamentMat = new THREE.MeshStandardMaterial({ map: getParliamentFacadeTexture(), roughness: 0.78 });
 
     // Deep Valletta Ditch (Il-Foss) canyon beneath the bridge (floor at y = -8.2)
@@ -420,7 +492,12 @@ export class VallettaArena implements GameArena {
 
     // Colorful oleander/bougainvillea flower beds & miniature warm ditch lamps under the bridge
     const shrubGeo = new THREE.IcosahedronGeometry(0.65, 1);
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe48d });
+    this.ditchLampMat = new THREE.MeshStandardMaterial({
+      color: 0xffe48d,
+      emissive: PALETTE.NIGHT_LAMP,
+      emissiveIntensity: 0.25,
+      roughness: 0.3,
+    });
     for (let gx = -56; gx <= 56; gx += 6.5) {
       if (Math.abs(Math.abs(gx) - 14.5) < 3.6) continue;
       for (const gz of [-68.8, -59.2]) {
@@ -436,7 +513,7 @@ export class VallettaArena implements GameArena {
       if (Math.abs(gx) > 8 && Math.abs(Math.round(gx)) % 2 === 0) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.2, 8), darkSteelMat);
         post.position.set(gx, -6.7, -61.8);
-        const globe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), lampMat);
+        const globe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), this.ditchLampMat);
         globe.position.set(gx, -5.55, -61.8);
         this.root.add(post, globe);
       }
@@ -584,7 +661,16 @@ export class VallettaArena implements GameArena {
     );
     kioskPoster.position.set(-14.2, 1.2, -77.6);
     this.root.add(kioskBox, kioskPoster);
-    this.staticObstacles.push({ kind: 'box', minX: -15.0, maxX: -13.4, minZ: -78.4, maxZ: -76.8, label: 'Poster Kiosk' });
+    this.staticObstacles.push({
+      kind: 'box',
+      minX: -15.0,
+      maxX: -13.4,
+      minZ: -78.4,
+      maxZ: -76.8,
+      label: 'Poster Kiosk',
+      height: 2.3,
+      blocksProjectiles: true,
+    });
 
     // Vertical dark-grey steel slot pillars along East Staircase south bastion face (photo 2)
     for (let sx = 18; sx <= 30; sx += 4.2) {
@@ -602,10 +688,14 @@ export class VallettaArena implements GameArena {
       this.root.add(upperBlock);
 
       // Recessed ground glass lobby under the cantilevered overhang
-      const lobby = new THREE.Mesh(
-        new THREE.BoxGeometry(10, 4.2, 9.8),
-        new THREE.MeshStandardMaterial({ color: 0x1a2630, roughness: 0.35 })
-      );
+      const lobbyMat = new THREE.MeshStandardMaterial({
+        color: 0x1a2630,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+        roughness: 0.35,
+      });
+      this.nightWindowMats.push(lobbyMat);
+      const lobby = new THREE.Mesh(new THREE.BoxGeometry(10, 4.2, 9.8), lobbyMat);
       lobby.position.set(26.5, 2.1, pz);
       this.root.add(lobby);
 
@@ -723,18 +813,46 @@ export class VallettaArena implements GameArena {
     this.addMediterraneanTree(-14.6, -95.0, true, 1.12, true);
 
     // Visual continuation of Republic Street north past the barriers (z = -125..-172)
-    for (let sz = -130; sz >= -170; sz -= 13) {
-      const houseL = new THREE.Mesh(
-        new THREE.BoxGeometry(13, 13 + (Math.abs(sz) % 3) * 2, 12),
-        Math.abs(sz) % 2 === 0 ? blueFacade : maroonFacade
-      );
-      houseL.position.set(-23.5, 6.5, sz);
-      const houseR = new THREE.Mesh(
-        new THREE.BoxGeometry(13, 13 + (Math.abs(sz + 5) % 3) * 2, 12),
-        Math.abs(sz) % 2 === 0 ? greenFacade : blueFacade
-      );
-      houseR.position.set(23.5, 6.5, sz);
-      this.root.add(houseL, houseR);
+    const balconyPalette = [PALETTE.BALCONY_GREEN, PALETTE.TERRACOTTA, PALETTE.HARBOUR_BLUE];
+    for (let idx = 0, sz = -130; sz >= -170; sz -= 13, idx++) {
+      const bLeft = createMalteseBuilding({
+        width: 12,
+        height: 12 + (idx % 3) * 2,
+        depth: 12,
+        balconyColor: balconyPalette[idx % 3],
+        hasSign: idx === 0,
+        signTitle: 'PASTIZZI & KAFE',
+        signColor: '#32665A',
+      });
+      bLeft.group.position.set(-23.5, 0, sz);
+      bLeft.group.rotation.y = Math.PI / 2;
+      this.root.add(bLeft.group);
+      this.nightWindowMats.push(...bLeft.windowMats);
+
+      const bRight = createMalteseBuilding({
+        width: 12,
+        height: 12 + ((idx + 1) % 3) * 2,
+        depth: 12,
+        balconyColor: balconyPalette[(idx + 1) % 3],
+      });
+      bRight.group.position.set(23.5, 0, sz);
+      bRight.group.rotation.y = -Math.PI / 2;
+      this.root.add(bRight.group);
+      this.nightWindowMats.push(...bRight.windowMats);
+    }
+
+    // Freedom Square street lamps
+    for (const [lx, lz] of [
+      [-14.5, -88],
+      [14.5, -88],
+      [-14.5, -108],
+      [14.5, -108],
+    ] as [number, number][]) {
+      const lamp = createStreetLampMesh();
+      lamp.group.position.set(lx, 0, lz);
+      this.root.add(lamp.group);
+      this.lampBulbs.push(lamp.bulbMat);
+      this.lampPools.push(lamp.lightPool);
     }
     // Red Maltese festa/street banner overhead in distance along Republic St (photo 6)
     const banner = new THREE.Mesh(
@@ -822,6 +940,8 @@ export class VallettaArena implements GameArena {
         minZ: ks.z - 2.9,
         maxZ: ks.z + 2.9,
         label: ks.title,
+        height: 3.6,
+        blocksProjectiles: true,
       });
 
       // Ordering customer standing right outside the service window + nearby chilling NPCs
@@ -843,7 +963,13 @@ export class VallettaArena implements GameArena {
       lamp.group.position.set(ks.x + dir * 2.1, 0, ks.z - 4.2);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
+      this.lampPools.push(lamp.lightPool);
     }
+
+    const terminusSign = createRoadSign('ROUTE 82 • BAY A4\nLAST BUS: FORSI', PALETTE.BALCONY_GREEN);
+    terminusSign.position.set(-13.5, 0, 102);
+    terminusSign.rotation.y = Math.PI / 2;
+    this.root.add(terminusSign);
 
     // Extra NPCs chilling near Triton benches & Turnaround loop
     for (const [nx, nz, shirt, ry] of [
@@ -864,23 +990,59 @@ export class VallettaArena implements GameArena {
     loopBusLeft.position.set(-10.2, 0, 42);
     loopBusLeft.rotation.y = 0.22;
     this.root.add(loopBusLeft);
-    this.staticObstacles.push({ kind: 'box', minX: -12.0, maxX: -8.3, minZ: 37.7, maxZ: 46.3, label: 'Tallinja Bus' });
+    this.staticObstacles.push({
+      kind: 'box',
+      minX: -12.0,
+      maxX: -8.3,
+      minZ: 37.7,
+      maxZ: 46.3,
+      label: 'Tallinja Bus',
+      height: 3.3,
+      blocksProjectiles: true,
+    });
 
     const loopBusRight = this.createTallinjaBusMesh(false);
     loopBusRight.position.set(10.2, 0, 43);
     loopBusRight.rotation.y = -0.32;
     this.root.add(loopBusRight);
-    this.staticObstacles.push({ kind: 'box', minX: 8.3, maxX: 12.0, minZ: 38.5, maxZ: 47.3, label: 'Tallinja Bus' });
+    this.staticObstacles.push({
+      kind: 'box',
+      minX: 8.3,
+      maxX: 12.0,
+      minZ: 38.5,
+      maxZ: 47.3,
+      label: 'Tallinja Bus',
+      height: 3.3,
+      blocksProjectiles: true,
+    });
 
     const bayBusL = this.createTallinjaBusMesh(false);
     bayBusL.position.set(-9.4, 0, 74);
     this.root.add(bayBusL);
-    this.staticObstacles.push({ kind: 'box', minX: -11.0, maxX: -7.8, minZ: 69.2, maxZ: 78.6, label: 'Tallinja Bay Bus' });
+    this.staticObstacles.push({
+      kind: 'box',
+      minX: -11.0,
+      maxX: -7.8,
+      minZ: 69.2,
+      maxZ: 78.6,
+      label: 'Tallinja Bay Bus',
+      height: 3.3,
+      blocksProjectiles: true,
+    });
 
     const bayBusR = this.createTallinjaBusMesh(false);
     bayBusR.position.set(9.4, 0, 82);
     this.root.add(bayBusR);
-    this.staticObstacles.push({ kind: 'box', minX: 7.8, maxX: 11.0, minZ: 77.2, maxZ: 86.6, label: 'Tallinja Bay Bus' });
+    this.staticObstacles.push({
+      kind: 'box',
+      minX: 7.8,
+      maxX: 11.0,
+      minZ: 77.2,
+      maxZ: 86.6,
+      label: 'Tallinja Bay Bus',
+      height: 3.3,
+      blocksProjectiles: true,
+    });
 
     // Southern exit blocker Tallinja buses + police barriers at z = 126
     const endBlockL = this.createTallinjaBusMesh(false);
@@ -890,7 +1052,16 @@ export class VallettaArena implements GameArena {
     endBlockR.position.set(7.5, 0, 128);
     endBlockR.rotation.y = -Math.PI / 2 + 0.1;
     this.root.add(endBlockL, endBlockR);
-    this.staticObstacles.push({ kind: 'box', minX: -14.5, maxX: 14.5, minZ: 125.6, maxZ: 130.5, label: 'Terminus Buses' });
+    this.staticObstacles.push({
+      kind: 'box',
+      minX: -14.5,
+      maxX: 14.5,
+      minZ: 125.6,
+      maxZ: 130.5,
+      label: 'Terminus Buses',
+      height: 3.3,
+      blocksProjectiles: true,
+    });
 
     for (let bx = -13; bx <= 13; bx += 4.3) {
       const bar = createPoliceBarrier(4.0);
@@ -958,7 +1129,16 @@ export class VallettaArena implements GameArena {
         openProgress: 0,
         baseBusX: spec.busX,
         colliders: [
-          { kind: 'box', minX: -28, maxX: 28, minZ: spec.z - 1.6, maxZ: spec.z + 1.6, label: 'Zone Gate' },
+          {
+            kind: 'box',
+            minX: -28,
+            maxX: 28,
+            minZ: spec.z - 1.6,
+            maxZ: spec.z + 1.6,
+            label: 'Zone Gate',
+            height: 3.3,
+            blocksProjectiles: true,
+          },
         ],
       });
     }
@@ -1200,6 +1380,54 @@ export class VallettaArena implements GameArena {
       boat.position.set(bx, -1.25, bz);
       this.root.add(boat);
     }
+
+    // Parked Maltese taxis & patrol cars outside the Triton Square perimeter with night headlights/hazards
+    for (const [cx, cz, ry, col, variant, hl, haz] of [
+      [-48, 22, 0.35, 0xf4f6f8, 'car_taxi', true, true],
+      [48, 24, -0.35, 0xf4f6f8, 'car_taxi', true, false],
+      [-20, 48, 0.1, PALETTE.HARBOUR_BLUE, 'car_sedan', false, true],
+      [20, 50, -0.12, PALETTE.TERRACOTTA, 'car_van', true, false],
+    ] as [number, number, number, number, 'car_taxi' | 'car_sedan' | 'car_van', boolean, boolean][]) {
+      const car = createParkedCarMesh(col, {
+        variant,
+        hasHeadlights: hl,
+        hasHazards: haz,
+        nightMode: this.nightMode,
+      });
+      car.position.set(cx, 0, cz);
+      car.rotation.y = ry;
+      this.root.add(car);
+      this.nightVehicleGroups.push(car);
+      if (Array.isArray(car.userData.hazardMeshes)) {
+        this.hazardMeshes.push(...(car.userData.hazardMeshes as THREE.Mesh[]));
+      }
+    }
+
+    // Distant Three Cities (East across Grand Harbour) & Sliema/Gzira (West across Marsamxett) horizon silhouettes
+    for (let z = -160; z <= 160; z += 28) {
+      const hEast = 16 + (Math.abs(z) % 5) * 3;
+      const eastRidge = new THREE.Mesh(
+        new THREE.BoxGeometry(26, hEast, 22),
+        z % 56 === 0 ? bastionMat : facades[Math.abs(z) % 3]
+      );
+      eastRidge.position.set(365, hEast * 0.5 - 2, z);
+      const hWest = 18 + (Math.abs(z + 14) % 4) * 3.5;
+      const westRidge = new THREE.Mesh(
+        new THREE.BoxGeometry(28, hWest, 22),
+        facades[Math.abs(z + 7) % 3]
+      );
+      westRidge.position.set(-365, hWest * 0.5 - 2, z);
+      this.root.add(eastRidge, westRidge);
+    }
+
+    // Distant North & South horizon hills/skyline caps so wide camera angles never hit void
+    for (let x = -180; x <= 180; x += 28) {
+      const farN = new THREE.Mesh(new THREE.BoxGeometry(24, 18 + (Math.abs(x) % 4) * 3, 20), bastionMat);
+      farN.position.set(x, 7, -238);
+      const farS = new THREE.Mesh(new THREE.BoxGeometry(24, 16 + (Math.abs(x) % 3) * 3, 20), stoneMat);
+      farS.position.set(x, 6, 232);
+      this.root.add(farN, farS);
+    }
   }
 
   private addSmoothBench(x: number, z: number, rotY: number): void {
@@ -1226,48 +1454,25 @@ export class VallettaArena implements GameArena {
       minZ: z - halfD,
       maxZ: z + halfD,
       label: 'Bench',
+      height: 0.65,
+      blocksProjectiles: false,
     });
   }
 
   private addMediterraneanTree(x: number, z: number, withPlanter = true, scale = 1.0, collider = true, y = 0): void {
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd9c297, roughness: 0.84 });
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6e5136, roughness: 0.9 });
-    const leafMatA = new THREE.MeshStandardMaterial({ color: 0x567d39, roughness: 0.85 });
-    const leafMatB = new THREE.MeshStandardMaterial({ color: 0x6f9448, roughness: 0.85 });
-
-    const g = new THREE.Group();
+    const g = createTreeMesh(withPlanter, scale);
     g.position.set(x, y, z);
-    g.scale.setScalar(scale);
-
-    if (withPlanter) {
-      const planter = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.4, 0.72, 16), stoneMat);
-      planter.position.y = 0.36;
-      planter.castShadow = true;
-      planter.receiveShadow = true;
-      g.add(planter);
-    }
-
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 2.2, 10), trunkMat);
-    trunk.position.y = withPlanter ? 1.45 : 1.1;
-    trunk.castShadow = true;
-    g.add(trunk);
-
-    const baseY = withPlanter ? 2.8 : 2.5;
-    for (const [px, py, pz, r, useA] of [
-      [0, baseY, 0, 1.55, true],
-      [-0.85, baseY - 0.15, 0.45, 1.05, false],
-      [0.85, baseY - 0.1, -0.35, 1.1, false],
-      [0.15, baseY + 0.7, 0.2, 1.0, true],
-    ] as [number, number, number, number, boolean][]) {
-      const canopy = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), useA ? leafMatA : leafMatB);
-      canopy.position.set(px, py, pz);
-      canopy.castShadow = true;
-      g.add(canopy);
-    }
-
     this.root.add(g);
     if (collider) {
-      this.staticObstacles.push({ kind: 'circle', x, z, radius: 1.35 * scale, label: 'Tree' });
+      this.staticObstacles.push({
+        kind: 'circle',
+        x,
+        z,
+        radius: 1.35 * scale,
+        label: 'Tree',
+        height: withPlanter ? 0.72 : 3.2,
+        blocksProjectiles: false,
+      });
     }
   }
 
@@ -1305,6 +1510,8 @@ export class VallettaArena implements GameArena {
       minZ: z - d * 0.5 - 0.1,
       maxZ: z + d * 0.5 + 0.2,
       label,
+      height: 3.1,
+      blocksProjectiles: true,
     });
   }
 
@@ -1466,8 +1673,28 @@ export class VallettaArena implements GameArena {
   }
 
   setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    this.nightMoonFill.intensity = enabled ? 0.48 : 0;
+
     for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.4 : 0.15;
+      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
+    }
+    for (const pool of this.lampPools) {
+      pool.visible = enabled;
+    }
+    if (this.ditchLampMat) {
+      this.ditchLampMat.emissiveIntensity = enabled ? 2.2 : 0.25;
+    }
+    for (const winMat of this.nightWindowMats) {
+      winMat.emissive.setHex(enabled ? PALETTE.NIGHT_LAMP : 0x000000);
+      winMat.emissiveIntensity = enabled ? 1.15 : 0;
+    }
+    for (const car of this.nightVehicleGroups) {
+      const fn = car.userData.setNightMode as ((on: boolean) => void) | undefined;
+      if (fn) fn(enabled);
+    }
+    if (!enabled) {
+      updateHazardBlinkers(this.hazardMeshes, 0, false);
     }
   }
 
@@ -1554,6 +1781,7 @@ export class VallettaArena implements GameArena {
 
   update(dt: number): void {
     this.elapsed += dt;
+    updateHazardBlinkers(this.hazardMeshes, this.elapsed, this.nightMode);
 
     for (const npc of this.animatedNpcs) {
       npc.rightArm.rotation.x = Math.sin(this.elapsed * 2.5 + npc.phase) * 0.18 - 0.15;

@@ -1,11 +1,62 @@
-import type { BeggarType, ClassId, EvolutionId, LifetimeStats, MetaUpgradeId, RelicId, SaveData, WeaponId } from '../types';
+import type {
+  BeggarType,
+  ClassCustomisation,
+  ClassId,
+  EvolutionId,
+  IngredientQuality,
+  LifetimeStats,
+  MapId,
+  MetaUpgradeId,
+  RelicId,
+  RunCheckpoint,
+  SaveData,
+  ScratchCardInstance,
+  ScratchTileOutcome,
+  Super5Entry,
+  Super5State,
+  WeaponId,
+} from '../types';
 import { META_UPGRADES } from '../data/config';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
+import {
+  GEAR_CATALOG,
+  INGREDIENTS,
+  SCRATCH_TICKETS,
+  createDefaultClassCustomisation,
+  makeInventoryKey,
+} from '../data/items';
 
 const STORAGE_KEY = 'ghandek_ewro_save_v1';
 const NICK_STORAGE_KEY = 'ghandek_ewro_nick';
 const STARTER_CLASSES: ClassId[] = ['sports', 'engineering', 'ict'];
+const VALID_MAPS: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta', 'aldo_moro', 'rahal_gdid'];
+const ALL_CLASS_IDS: ClassId[] = [
+  'sports',
+  'engineering',
+  'ict',
+  'agriculture',
+  'science',
+  'art',
+  'maritime',
+  'business',
+  'health',
+];
+
+function getMetaMaxRank(id: MetaUpgradeId): number {
+  return (META_UPGRADES as Record<string, { maxRank: number }>)[id]?.maxRank ?? 5;
+}
+
+export function createDefaultSuper5State(): Super5State {
+  return {
+    entries: [],
+    history: [],
+    drawsCompleted: 0,
+    skipAnimation: false,
+    consecutiveLosses: 0,
+    streakSpent: 0,
+  };
+}
 
 export function createDefaultLifetimeStats(): LifetimeStats {
   return {
@@ -54,6 +105,7 @@ export function createDefaultSave(): SaveData {
       luck: 0,
       extra_max_level: 0,
       rarity_luck: 0,
+      powerup_freq: 0,
     },
     discoveredBeggars: [],
     discoveredWeapons: [],
@@ -73,6 +125,230 @@ export function createDefaultSave(): SaveData {
     effectOpacity: 1,
     nightMode: false,
     selectedMap: 'valletta',
+    inventory: {},
+    ownedGear: [],
+    scratchCards: [],
+    super5: createDefaultSuper5State(),
+    classCustomisation: {},
+    selectedPreRunDish: null,
+    defeatedBosses: [],
+    activeCheckpoint: null,
+  };
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function sanitizeInventory(raw: unknown): Record<string, number> {
+  if (!isPlainRecord(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof k === 'string' && k.length > 0 && typeof v === 'number' && Number.isFinite(v)) {
+      const qty = Math.floor(v);
+      if (qty > 0) result[k] = qty;
+    }
+  }
+  return result;
+}
+
+function sanitizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === 'string' && item.length > 0) {
+      seen.add(item);
+    }
+  }
+  return Array.from(seen);
+}
+
+function sanitizeQuality(raw: unknown): IngredientQuality {
+  return raw === 'fresh' || raw === 'artisan' ? raw : 'standard';
+}
+
+function sanitizeScratchCards(raw: unknown): ScratchCardInstance[] {
+  if (!Array.isArray(raw)) return [];
+  const cards: ScratchCardInstance[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item)) continue;
+    if (
+      typeof item.instanceId !== 'string' ||
+      typeof item.ticketId !== 'string' ||
+      (item.outcomeKind !== 'loss' &&
+        item.outcomeKind !== 'breakeven' &&
+        item.outcomeKind !== 'profit' &&
+        item.outcomeKind !== 'jackpot') ||
+      !Array.isArray(item.tiles)
+    ) {
+      continue;
+    }
+    const tiles: ScratchTileOutcome[] = item.tiles
+      .filter(isPlainRecord)
+      .map((t) => ({
+        label: typeof t.label === 'string' ? t.label : 'Symbol',
+        icon: typeof t.icon === 'string' ? t.icon : '',
+        value: typeof t.value === 'number' && Number.isFinite(t.value) ? t.value : 0,
+        matched: Boolean(t.matched),
+      }));
+    cards.push({
+      instanceId: item.instanceId,
+      ticketId: item.ticketId,
+      purchasedAt: typeof item.purchasedAt === 'number' && Number.isFinite(item.purchasedAt) ? item.purchasedAt : Date.now(),
+      pricePaid: typeof item.pricePaid === 'number' && Number.isFinite(item.pricePaid) ? Math.max(0, item.pricePaid) : 0,
+      outcomeKind: item.outcomeKind,
+      prizeStipendju:
+        typeof item.prizeStipendju === 'number' && Number.isFinite(item.prizeStipendju)
+          ? Math.max(0, Math.floor(item.prizeStipendju))
+          : 0,
+      prizeItemId: typeof item.prizeItemId === 'string' ? item.prizeItemId : undefined,
+      tiles,
+      scratched: Boolean(item.scratched),
+      claimed: Boolean(item.claimed),
+    });
+  }
+  return cards.slice(-60);
+}
+
+function sanitizeSuper5Entry(raw: unknown): Super5Entry | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.entryId !== 'string' || !Array.isArray(raw.numbers)) return null;
+  const numbers = raw.numbers.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 99);
+  if (numbers.length !== 5) return null;
+  return {
+    entryId: raw.entryId,
+    numbers,
+    cost: typeof raw.cost === 'number' && Number.isFinite(raw.cost) ? Math.max(0, raw.cost) : 45,
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
+    eligibleAfterRunCount:
+      typeof raw.eligibleAfterRunCount === 'number' && Number.isFinite(raw.eligibleAfterRunCount)
+        ? Math.max(0, Math.floor(raw.eligibleAfterRunCount))
+        : 0,
+    drawn: Boolean(raw.drawn),
+    drawnNumbers: Array.isArray(raw.drawnNumbers)
+      ? raw.drawnNumbers.filter((n): n is number => typeof n === 'number' && Number.isInteger(n))
+      : undefined,
+    matches: typeof raw.matches === 'number' && Number.isFinite(raw.matches) ? raw.matches : undefined,
+    payoutStipendju:
+      typeof raw.payoutStipendju === 'number' && Number.isFinite(raw.payoutStipendju) ? raw.payoutStipendju : undefined,
+    prizeItemId: typeof raw.prizeItemId === 'string' ? raw.prizeItemId : undefined,
+    claimed: Boolean(raw.claimed),
+  };
+}
+
+function sanitizeSuper5State(raw: unknown): Super5State {
+  const defaults = createDefaultSuper5State();
+  if (!isPlainRecord(raw)) return defaults;
+  const entries = Array.isArray(raw.entries)
+    ? raw.entries.map(sanitizeSuper5Entry).filter((e): e is Super5Entry => e !== null)
+    : [];
+  const history = Array.isArray(raw.history)
+    ? raw.history.map(sanitizeSuper5Entry).filter((e): e is Super5Entry => e !== null).slice(0, 20)
+    : [];
+  return {
+    entries,
+    history,
+    drawsCompleted:
+      typeof raw.drawsCompleted === 'number' && Number.isFinite(raw.drawsCompleted)
+        ? Math.max(0, Math.floor(raw.drawsCompleted))
+        : 0,
+    skipAnimation: typeof raw.skipAnimation === 'boolean' ? raw.skipAnimation : false,
+    consecutiveLosses:
+      typeof raw.consecutiveLosses === 'number' && Number.isFinite(raw.consecutiveLosses)
+        ? Math.max(0, Math.floor(raw.consecutiveLosses))
+        : 0,
+    streakSpent:
+      typeof raw.streakSpent === 'number' && Number.isFinite(raw.streakSpent) ? Math.max(0, raw.streakSpent) : 0,
+  };
+}
+
+function sanitizeClassCustomisation(raw: unknown): Partial<Record<ClassId, ClassCustomisation>> {
+  if (!isPlainRecord(raw)) return {};
+  const result: Partial<Record<ClassId, ClassCustomisation>> = {};
+  for (const classId of ALL_CLASS_IDS) {
+    const entry = raw[classId];
+    if (!isPlainRecord(entry)) continue;
+    const base = createDefaultClassCustomisation(classId);
+    const statEq: ClassCustomisation['statEquipment'] = {};
+    if (isPlainRecord(entry.statEquipment)) {
+      for (const [slot, gearId] of Object.entries(entry.statEquipment)) {
+        if (typeof gearId === 'string' && gearId.length > 0) {
+          statEq[slot as keyof ClassCustomisation['statEquipment']] = gearId;
+        }
+      }
+    }
+    const cosEq: ClassCustomisation['cosmeticEquipment'] = {};
+    if (isPlainRecord(entry.cosmeticEquipment)) {
+      for (const [slot, gearId] of Object.entries(entry.cosmeticEquipment)) {
+        if (typeof gearId === 'string' && gearId.length > 0) {
+          cosEq[slot as keyof ClassCustomisation['cosmeticEquipment']] = gearId;
+        }
+      }
+    }
+    result[classId] = {
+      hairStyle: typeof entry.hairStyle === 'string' ? (entry.hairStyle as ClassCustomisation['hairStyle']) : base.hairStyle,
+      hairColor: typeof entry.hairColor === 'number' && Number.isFinite(entry.hairColor) ? entry.hairColor : base.hairColor,
+      skinTone: typeof entry.skinTone === 'number' && Number.isFinite(entry.skinTone) ? entry.skinTone : base.skinTone,
+      faceStyle: typeof entry.faceStyle === 'string' ? (entry.faceStyle as ClassCustomisation['faceStyle']) : base.faceStyle,
+      facialHair: typeof entry.facialHair === 'string' ? (entry.facialHair as ClassCustomisation['facialHair']) : base.facialHair,
+      statEquipment: statEq,
+      cosmeticEquipment: cosEq,
+    };
+  }
+  return result;
+}
+
+function sanitizeSelectedPreRunDish(raw: unknown): SaveData['selectedPreRunDish'] {
+  if (!isPlainRecord(raw) || typeof raw.dishId !== 'string' || raw.dishId.length === 0) return null;
+  return {
+    dishId: raw.dishId,
+    quality: sanitizeQuality(raw.quality),
+  };
+}
+
+function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
+  if (!isPlainRecord(raw)) return null;
+  if (
+    typeof raw.checkpointId !== 'string' ||
+    typeof raw.mapId !== 'string' ||
+    !VALID_MAPS.includes(raw.mapId as MapId) ||
+    typeof raw.difficulty !== 'string' ||
+    typeof raw.classId !== 'string' ||
+    !Array.isArray(raw.weapons) ||
+    !Array.isArray(raw.relics)
+  ) {
+    return null;
+  }
+  return {
+    checkpointId: raw.checkpointId,
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
+    mapId: raw.mapId as MapId,
+    difficulty: raw.difficulty as RunCheckpoint['difficulty'],
+    classId: raw.classId as ClassId,
+    nightMode: Boolean(raw.nightMode),
+    elapsedSec: typeof raw.elapsedSec === 'number' && Number.isFinite(raw.elapsedSec) ? Math.max(0, raw.elapsedSec) : 0,
+    level: typeof raw.level === 'number' && Number.isFinite(raw.level) ? Math.max(1, Math.floor(raw.level)) : 1,
+    xp: typeof raw.xp === 'number' && Number.isFinite(raw.xp) ? Math.max(0, raw.xp) : 0,
+    euros: typeof raw.euros === 'number' && Number.isFinite(raw.euros) ? Math.max(0, raw.euros) : 0,
+    kills: typeof raw.kills === 'number' && Number.isFinite(raw.kills) ? Math.max(0, Math.floor(raw.kills)) : 0,
+    score: typeof raw.score === 'number' && Number.isFinite(raw.score) ? Math.max(0, Math.floor(raw.score)) : 0,
+    hp: typeof raw.hp === 'number' && Number.isFinite(raw.hp) ? Math.max(1, raw.hp) : 100,
+    weapons: raw.weapons.filter(isPlainRecord).map((w) => ({
+      id: w.id as WeaponId,
+      level: typeof w.level === 'number' ? w.level : 1,
+      rarityMult: typeof w.rarityMult === 'number' ? w.rarityMult : 1,
+    })),
+    relics: raw.relics.filter(isPlainRecord).map((r) => ({
+      id: r.id as RelicId,
+      level: typeof r.level === 'number' ? r.level : 1,
+      rarityMult: typeof r.rarityMult === 'number' ? r.rarityMult : 1,
+    })),
+    evolutions: Array.isArray(raw.evolutions)
+      ? (raw.evolutions.filter((e): e is EvolutionId => typeof e === 'string') as EvolutionId[])
+      : [],
+    activeDishId: typeof raw.activeDishId === 'string' ? raw.activeDishId : undefined,
+    activeDishQuality: raw.activeDishQuality ? sanitizeQuality(raw.activeDishQuality) : undefined,
+    consumed: Boolean(raw.consumed),
   };
 }
 
@@ -87,7 +363,7 @@ export function loadSave(): SaveData {
       for (const k of Object.keys(metaUpgrades) as MetaUpgradeId[]) {
         const val = parsed.metaUpgrades[k];
         if (typeof val === 'number' && Number.isFinite(val)) {
-          metaUpgrades[k] = Math.max(0, Math.min(META_UPGRADES[k].maxRank, Math.floor(val)));
+          metaUpgrades[k] = Math.max(0, Math.min(getMetaMaxRank(k), Math.floor(val)));
         }
       }
     }
@@ -104,9 +380,8 @@ export function loadSave(): SaveData {
       typeof parsed.effectOpacity === 'number' && Number.isFinite(parsed.effectOpacity)
         ? Math.max(0, Math.min(1, parsed.effectOpacity))
         : 1;
-    const validMaps = ['valletta', 'rabat', 'uom', 'mcast_mosta'];
     const selectedMap =
-      typeof parsed.selectedMap === 'string' && validMaps.includes(parsed.selectedMap)
+      typeof parsed.selectedMap === 'string' && VALID_MAPS.includes(parsed.selectedMap as MapId)
         ? (parsed.selectedMap as SaveData['selectedMap'])
         : 'valletta';
     const baseStats = createDefaultLifetimeStats();
@@ -140,6 +415,10 @@ export function loadSave(): SaveData {
     return {
       ...defaults,
       ...parsed,
+      stipendju:
+        typeof parsed.stipendju === 'number' && Number.isFinite(parsed.stipendju)
+          ? Math.max(0, Math.floor(parsed.stipendju))
+          : defaults.stipendju,
       gameSpeed,
       effectOpacity,
       nightMode: typeof parsed.nightMode === 'boolean' ? parsed.nightMode : false,
@@ -161,6 +440,14 @@ export function loadSave(): SaveData {
         ? parsed.discoveredEvolutions
         : defaults.discoveredEvolutions,
       runHistory: history,
+      inventory: sanitizeInventory(parsed.inventory),
+      ownedGear: sanitizeStringList(parsed.ownedGear),
+      scratchCards: sanitizeScratchCards(parsed.scratchCards),
+      super5: sanitizeSuper5State(parsed.super5),
+      classCustomisation: sanitizeClassCustomisation(parsed.classCustomisation),
+      selectedPreRunDish: sanitizeSelectedPreRunDish(parsed.selectedPreRunDish),
+      defeatedBosses: sanitizeStringList(parsed.defeatedBosses) as BeggarType[],
+      activeCheckpoint: sanitizeCheckpoint(parsed.activeCheckpoint),
     };
   } catch {
     return defaults;
@@ -187,31 +474,90 @@ export function resetAllSaveData(): SaveData {
   return fresh;
 }
 
-export function unlockEverythingSave(current: SaveData): SaveData {
-  const allClasses: ClassId[] = [
-    'sports',
-    'engineering',
-    'ict',
-    'agriculture',
-    'science',
-    'art',
-    'maritime',
-    'business',
-    'health',
-  ];
-  const nextMeta = { ...current.metaUpgrades };
-  for (const k of Object.keys(META_UPGRADES) as MetaUpgradeId[]) {
-    nextMeta[k] = META_UPGRADES[k].maxRank;
+export function saveCheckpoint(save: SaveData, cp: RunCheckpoint): SaveData {
+  save.activeCheckpoint = {
+    ...cp,
+    weapons: cp.weapons.map((w) => ({ ...w })),
+    relics: cp.relics.map((r) => ({ ...r })),
+    evolutions: [...cp.evolutions],
+  };
+  saveProgress(save);
+  return save;
+}
+
+export function clearCheckpoint(save: SaveData, markConsumed = false): SaveData {
+  if (markConsumed && save.activeCheckpoint) {
+    save.activeCheckpoint = { ...save.activeCheckpoint, consumed: true };
+  } else {
+    save.activeCheckpoint = null;
   }
+  saveProgress(save);
+  return save;
+}
+
+function createSampleTicketInstance(ticketId: string, index: number): ScratchCardInstance {
+  const def = SCRATCH_TICKETS[ticketId];
+  const payout = def?.breakevenPayout ?? 30;
+  return {
+    instanceId: `unlock_${ticketId}_${Date.now()}_${index}`,
+    ticketId,
+    purchasedAt: Date.now(),
+    pricePaid: 0,
+    outcomeKind: 'breakeven',
+    prizeStipendju: payout,
+    tiles: [
+      { label: 'Pastizz', icon: './icons/pastizz.jpg', value: payout, matched: true },
+      { label: 'Pastizz', icon: './icons/pastizz.jpg', value: payout, matched: true },
+      { label: 'Pastizz', icon: './icons/pastizz.jpg', value: payout, matched: true },
+      { label: 'Kinnie', icon: './icons/kinnie.jpg', value: payout * 2, matched: false },
+      { label: 'Luzzu Eye', icon: './icons/luzzu_eye.jpg', value: payout * 3, matched: false },
+      { label: 'Cisk', icon: './icons/cisk.jpg', value: payout, matched: false },
+    ],
+    scratched: false,
+    claimed: false,
+  };
+}
+
+export function unlockEverythingSave(current: SaveData): SaveData {
+  const defaults = createDefaultSave();
+  const nextMeta = { ...defaults.metaUpgrades, ...current.metaUpgrades };
+  for (const k of Object.keys(nextMeta) as MetaUpgradeId[]) {
+    nextMeta[k] = getMetaMaxRank(k);
+  }
+
+  const nextInventory: Record<string, number> = { ...(current.inventory ?? {}) };
+  for (const ingId of Object.keys(INGREDIENTS)) {
+    const stdKey = makeInventoryKey(ingId, 'standard');
+    const freshKey = makeInventoryKey(ingId, 'fresh');
+    const artKey = makeInventoryKey(ingId, 'artisan');
+    nextInventory[stdKey] = Math.max(nextInventory[stdKey] ?? 0, 5);
+    nextInventory[freshKey] = Math.max(nextInventory[freshKey] ?? 0, 3);
+    nextInventory[artKey] = Math.max(nextInventory[artKey] ?? 0, 2);
+  }
+
+  const existingTickets = [...(current.scratchCards ?? [])];
+  const unscratchedByTier = new Set(
+    existingTickets.filter((c) => !c.claimed && !c.scratched).map((c) => c.ticketId)
+  );
+  let sampleIdx = 0;
+  for (const ticketId of Object.keys(SCRATCH_TICKETS)) {
+    if (!unscratchedByTier.has(ticketId) && existingTickets.filter((c) => !c.claimed).length < 50) {
+      existingTickets.push(createSampleTicketInstance(ticketId, sampleIdx++));
+    }
+  }
+
   const next: SaveData = {
     ...current,
     stipendju: Math.max(current.stipendju, 99999),
-    unlockedClasses: allClasses,
+    unlockedClasses: [...ALL_CLASS_IDS],
     metaUpgrades: nextMeta,
     discoveredBeggars: Object.keys(BEGGARS) as BeggarType[],
     discoveredWeapons: Object.keys(WEAPONS) as WeaponId[],
     discoveredRelics: Object.keys(RELICS) as RelicId[],
     discoveredEvolutions: Object.keys(EVOLUTIONS) as EvolutionId[],
+    ownedGear: Object.keys(GEAR_CATALOG),
+    inventory: nextInventory,
+    scratchCards: existingTickets,
   };
   saveProgress(next);
   return next;

@@ -77,6 +77,44 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryTitle: '🎨 Ħrabt mill-Proġetti!',
     victoryDesc: 'You dodged every questionnaire and film crew across the MCAST Mosta car park!',
   },
+  aldo_moro: {
+    id: 'aldo_moro',
+    name: 'Aldo Moro Road (Marsa)',
+    malteseName: 'Triq Aldo Moro, Il-Marsa',
+    subtitle: 'Marsa Junction • Flyovers & Street Hustlers',
+    description:
+      'Survive 20 minutes along Marsa’s 4-lane arterial highway beneath the 59m white steel arch bridge, Marsa Junction flyovers, and Addolorata ridge while dodging relentless street hustlers.',
+    difficultyLabel: 'Hard • Heavy Hustler Traffic',
+    durationSec: 1200,
+    endlessOnly: false,
+    hasZones: false,
+    coinDropMult: 0.9,
+    dioramaPos: { x: 2.1, z: 1.55 },
+    spawnHighlight: '59m Arch Bridge & Park & Ride',
+    enemyTypes: ['classic', 'hustler', 'hustler_street', 'hustler_dealer', 'blocker', 'swarmer'],
+    bossPool: ['boss_aldo_kingpin', 'boss_flyover_warden', 'boss_smoker', 'boss_two_euro'],
+    victoryTitle: '🚌 Qsamt il-Marsa!',
+    victoryDesc: 'You survived Triq Aldo Moro’s traffic and hustlers and boarded the bus under the 59m bridge!',
+  },
+  rahal_gdid: {
+    id: 'rahal_gdid',
+    name: 'Raħal Ġdid MCAST (Paola)',
+    malteseName: 'Pjazza Raħal Ġdid & MCAST',
+    subtitle: 'Christ the King Basilica • Il-Maħmuġa Truck',
+    description:
+      'Hold out for 20 minutes from Christ the King Basilica across Pjazza Raħal Ġdid to the MCAST Paola gate — fighting past parish regulars and the notorious Il-Maħmuġa food truck.',
+    difficultyLabel: 'Hard • Basilica & Campus Brawl',
+    durationSec: 1200,
+    endlessOnly: false,
+    hasZones: false,
+    coinDropMult: 0.95,
+    dioramaPos: { x: 2.55, z: 2.05 },
+    spawnHighlight: 'Basilica Square & Il-Maħmuġa',
+    enemyTypes: ['classic', 'paola_local', 'mahmuga_regular', 'nanna', 'blocker', 'art_student'],
+    bossPool: ['boss_bouncer_knisja', 'boss_sindku', 'boss_kiosk', 'boss_mosta_dean'],
+    victoryTitle: '🍔 Ħrabt mill-Maħmuġa!',
+    victoryDesc: 'You outlasted Pjazza Raħal Ġdid and boarded the bus right outside MCAST Paola!',
+  },
 };
 
-export const MAP_ORDER: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta'];
+export const MAP_ORDER: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta', 'aldo_moro', 'rahal_gdid'];

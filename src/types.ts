@@ -13,7 +13,7 @@ export type GameState =
   | 'VICTORY'
   | 'GAME_OVER';
 
-export type MapId = 'valletta' | 'rabat' | 'uom' | 'mcast_mosta';
+export type MapId = 'valletta' | 'rabat' | 'uom' | 'mcast_mosta' | 'aldo_moro' | 'rahal_gdid';
 
 export type DifficultyId = 'festa' | 'rush_hour' | 'xirokk' | 'stipendju_day';
 
@@ -78,7 +78,8 @@ export type RelicId =
   | 'valletta_megaphone'
   | 'maltese_cross'
   | 'hobz_zejt'
-  | 'twistees_pack';
+  | 'twistees_pack'
+  | 'festa_dropper';
 
 export type BeggarType =
   | 'classic'
@@ -90,6 +91,10 @@ export type BeggarType =
   | 'tea_beggar'
   | 'bus_driver'
   | 'art_student'
+  | 'hustler_street'
+  | 'hustler_dealer'
+  | 'paola_local'
+  | 'mahmuga_regular'
   | 'boss_stinky'
   | 'boss_smoker'
   | 'boss_two_euro'
@@ -98,7 +103,11 @@ export type BeggarType =
   | 'boss_terminus'
   | 'boss_serkin'
   | 'boss_uom_driver'
-  | 'boss_mosta_dean';
+  | 'boss_mosta_dean'
+  | 'boss_aldo_kingpin'
+  | 'boss_flyover_warden'
+  | 'boss_bouncer_knisja'
+  | 'boss_sindku';
 
 export type MetaUpgradeId =
   | 'max_hp'
@@ -120,7 +129,8 @@ export type MetaUpgradeId =
   | 'stipendju_bonus'
   | 'luck'
   | 'extra_max_level'
-  | 'rarity_luck';
+  | 'rarity_luck'
+  | 'powerup_freq';
 
 export type UpgradeRarity = 'common' | 'uncommon' | 'rare' | 'legendary' | 'evolution';
 
@@ -340,7 +350,9 @@ export type PickupBannerTheme =
   | 'magnet'
   | 'carrot'
   | 'brick'
-  | 'fireworks';
+  | 'fireworks'
+  | 'gamble'
+  | 'ingredient';
 
 export interface PlayerCombatStats {
   id: string;
@@ -372,6 +384,138 @@ export interface LifetimeStats {
   mapPlayCounts: Record<string, number>;
 }
 
+export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+export type InventoryCategory = 'ticket' | 'ingredient' | 'dish' | 'cosmetic' | 'equipment';
+export type EquipSlot = 'hat' | 'glasses' | 'outfit' | 'backpack' | 'footwear' | 'jewelry';
+export type IngredientQuality = 'standard' | 'fresh' | 'artisan';
+
+export type HairStyleId = 'short' | 'curly' | 'ponytail' | 'buzz' | 'mohawk' | 'afro' | 'wavy';
+export type FaceStyleId = 'determined' | 'happy' | 'cheeky' | 'cool';
+export type FacialHairId = 'none' | 'stubble' | 'moustache' | 'full_beard';
+
+export interface EquipmentStatBonus {
+  maxHp?: number;
+  speed?: number;
+  damageMult?: number;
+  critChance?: number;
+  critMult?: number;
+  luck?: number;
+  armor?: number;
+  hpRegen?: number;
+  cooldownMult?: number;
+  pickupRadius?: number;
+  powerupFreq?: number;
+}
+
+export interface CosmeticVisualSpec {
+  slot: EquipSlot;
+  style: string;
+  primaryColor: number;
+  accentColor?: number;
+}
+
+export interface ScratchTicketTierDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  cost: number;
+  rarity: ItemRarity;
+  icon: string;
+  themeColor: string;
+  accentColor: string;
+  lossProb: number;
+  breakevenProb: number;
+  profitProb: number;
+  jackpotProb: number;
+  breakevenPayout: number;
+  profitRange: [number, number];
+  jackpotPayout: number;
+  exclusiveJackpotItems: string[];
+  description: string;
+}
+
+export interface ScratchTileOutcome {
+  label: string;
+  icon: string;
+  value: number;
+  matched: boolean;
+}
+
+export interface ScratchCardInstance {
+  instanceId: string;
+  ticketId: string;
+  purchasedAt: number;
+  pricePaid: number;
+  outcomeKind: 'loss' | 'breakeven' | 'profit' | 'jackpot';
+  prizeStipendju: number;
+  prizeItemId?: string;
+  tiles: ScratchTileOutcome[];
+  scratched: boolean;
+  claimed: boolean;
+}
+
+export interface Super5Entry {
+  entryId: string;
+  numbers: number[];
+  cost: number;
+  createdAt: number;
+  eligibleAfterRunCount: number;
+  drawn: boolean;
+  drawnNumbers?: number[];
+  matches?: number;
+  payoutStipendju?: number;
+  prizeItemId?: string;
+  claimed: boolean;
+}
+
+export interface Super5State {
+  entries: Super5Entry[];
+  history: Super5Entry[];
+  drawsCompleted: number;
+  skipAnimation: boolean;
+  consecutiveLosses: number;
+  streakSpent: number;
+}
+
+export interface ClassCustomisation {
+  hairStyle: HairStyleId;
+  hairColor: number;
+  skinTone: number;
+  faceStyle: FaceStyleId;
+  facialHair: FacialHairId;
+  statEquipment: Partial<Record<EquipSlot, string>>;
+  cosmeticEquipment: Partial<Record<EquipSlot, string>>;
+}
+
+export interface ActiveMealBuff {
+  dishId: string;
+  dishName: string;
+  quality: IngredientQuality;
+  bonuses: EquipmentStatBonus;
+}
+
+export interface RunCheckpoint {
+  checkpointId: string;
+  createdAt: number;
+  mapId: MapId;
+  difficulty: DifficultyId;
+  classId: ClassId;
+  nightMode: boolean;
+  elapsedSec: number;
+  level: number;
+  xp: number;
+  euros: number;
+  kills: number;
+  score: number;
+  hp: number;
+  weapons: Array<{ id: WeaponId; level: number; rarityMult: number }>;
+  relics: Array<{ id: RelicId; level: number; rarityMult: number }>;
+  evolutions: EvolutionId[];
+  activeDishId?: string;
+  activeDishQuality?: IngredientQuality;
+  consumed: boolean;
+}
+
 export interface SaveData {
   stipendju: number;
   unlockedClasses: ClassId[];
@@ -394,6 +538,14 @@ export interface SaveData {
   effectOpacity: number;
   nightMode: boolean;
   selectedMap: MapId;
+  inventory: Record<string, number>;
+  ownedGear: string[];
+  scratchCards: ScratchCardInstance[];
+  super5: Super5State;
+  classCustomisation: Partial<Record<ClassId, ClassCustomisation>>;
+  selectedPreRunDish: { dishId: string; quality: IngredientQuality } | null;
+  defeatedBosses: BeggarType[];
+  activeCheckpoint: RunCheckpoint | null;
 }
 
 export interface CircleCollider {
@@ -402,6 +554,8 @@ export interface CircleCollider {
   z: number;
   radius: number;
   label?: string;
+  height?: number;
+  blocksProjectiles?: boolean;
 }
 
 export interface BoxCollider {
@@ -411,6 +565,8 @@ export interface BoxCollider {
   minZ: number;
   maxZ: number;
   label?: string;
+  height?: number;
+  blocksProjectiles?: boolean;
 }
 
 export type ArenaObstacle = CircleCollider | BoxCollider;
@@ -477,6 +633,7 @@ export interface PlayerStats {
   enemyCountMult: number;
   rarityMod: number;
   critMult: number;
+  powerupFreqMult: number;
 }
 
 export type NetRole = 'solo' | 'host' | 'client';
@@ -486,6 +643,7 @@ export interface LobbyMember {
   name: string;
   classId: ClassId;
   isHost: boolean;
+  customisation?: ClassCustomisation;
 }
 
 export interface ClientInputPacket {
@@ -552,6 +710,8 @@ export interface SnapshotPlayer {
   orbitRadius?: number;
   orbitAngle?: number;
   orbitSpeed?: number;
+  flashlightOn?: boolean;
+  customisation?: ClassCustomisation;
 }
 
 export interface SnapshotBeggar {
@@ -592,7 +752,19 @@ export interface SnapshotProjectile {
 
 export interface SnapshotPickup {
   id: number;
-  kind: 'xp' | 'euro' | 'pastizzi' | 'imqaret' | 'bcrs_ticket' | 'cigarette' | 'skateboard' | 'carrot' | 'brick' | 'fireworks_box';
+  kind:
+    | 'xp'
+    | 'euro'
+    | 'pastizzi'
+    | 'imqaret'
+    | 'bcrs_ticket'
+    | 'cigarette'
+    | 'skateboard'
+    | 'carrot'
+    | 'brick'
+    | 'fireworks_box'
+    | 'lottery_ticket'
+    | 'ingredient';
   x: number;
   z: number;
   tier?: number;
@@ -647,8 +819,8 @@ export interface NetRouteChoiceSummary {
 }
 
 export type NetMessage =
-  | { type: 'hello'; name: string; classId: ClassId }
-  | { type: 'update_profile'; name: string; classId: ClassId }
+  | { type: 'hello'; name: string; classId: ClassId; customisation?: ClassCustomisation }
+  | { type: 'update_profile'; name: string; classId: ClassId; customisation?: ClassCustomisation }
   | {
       type: 'lobby_state';
       roomCode: string;

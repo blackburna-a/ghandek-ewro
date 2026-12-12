@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 import type { ArenaObstacle, MapId } from '../types';
+import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  createMalteseBuilding,
   createParkedCarMesh,
   createPastryStallMesh,
   createPoliceBarrier,
+  createRoadSign,
   createSimpleNpcMesh,
   createStreetLampMesh,
   createTallinjaBusMesh,
   createTreeMesh,
+  updateHazardBlinkers,
 } from './ArenaProps';
 import {
   getAwningTexture,
@@ -81,9 +85,17 @@ export class RabatSerkinArena implements GameArena {
   private readonly carSpots: CarSpot[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
   private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
+  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
+  private readonly nightVehicleGroups: THREE.Group[] = [];
+  private readonly hazardMeshes: THREE.Mesh[] = [];
+  private readonly nightMoonFill = new THREE.AmbientLight(0x5274a8, 0);
+  private nightMode = false;
+  private serkinCounterMat: THREE.MeshStandardMaterial | null = null;
   private elapsed = 0;
 
   constructor() {
+    this.root.add(this.nightMoonFill);
     this.buildTerrainAndStreets();
     this.buildSerkinStorefront();
     this.buildParkingBaysAndCars();
@@ -92,7 +104,7 @@ export class RabatSerkinArena implements GameArena {
 
   private buildTerrainAndStreets(): void {
     const earthMat = new THREE.MeshStandardMaterial({ color: 0xc2ab82, roughness: 0.94 });
-    const outerEarth = new THREE.Mesh(new THREE.PlaneGeometry(440, 440), earthMat);
+    const outerEarth = new THREE.Mesh(new THREE.PlaneGeometry(680, 680), earthMat);
     outerEarth.rotation.x = -Math.PI / 2;
     outerEarth.position.y = -0.36;
     outerEarth.receiveShadow = true;
@@ -164,14 +176,22 @@ export class RabatSerkinArena implements GameArena {
     );
     bust.position.set(-8, 2.05, -27);
     this.root.add(plinth, bust);
-    this.staticObstacles.push({ kind: 'circle', x: -8, z: -27, radius: 1.15, label: 'Anton Agius Bust' });
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: -8,
+      z: -27,
+      radius: 1.15,
+      label: 'Anton Agius Bust',
+      height: 2.5,
+      blocksProjectiles: true,
+    });
   }
 
   private buildSerkinStorefront(): void {
     // Is-Serkin (Crystal Palace Bar) sits directly on the West side of Triq San Pawl facing ESE into the car park
-    const creamFacade = new THREE.MeshStandardMaterial({ color: 0xefe2c4, roughness: 0.8 });
-    const darkGreen = new THREE.MeshStandardMaterial({ color: 0x164a2d, roughness: 0.6 });
-    const counterWarm = new THREE.MeshStandardMaterial({
+    const creamFacade = new THREE.MeshStandardMaterial({ color: PALETTE.WARM_CREAM, roughness: 0.8 });
+    const darkGreen = new THREE.MeshStandardMaterial({ color: PALETTE.BALCONY_GREEN, roughness: 0.6 });
+    this.serkinCounterMat = new THREE.MeshStandardMaterial({
       color: 0xffdf94,
       emissive: 0xe69728,
       emissiveIntensity: 0.5,
@@ -197,7 +217,7 @@ export class RabatSerkinArena implements GameArena {
     const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.9, 0.32), darkGreen);
     rightDoor.position.set(6.0, 1.45, 4.3);
 
-    const pastizziWindow = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.9, 0.32), counterWarm);
+    const pastizziWindow = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.9, 0.32), this.serkinCounterMat);
     pastizziWindow.position.set(0, 1.9, 4.3);
     const windowTrim = new THREE.Mesh(new THREE.BoxGeometry(7.4, 1.0, 0.6), darkGreen);
     windowTrim.position.set(0, 0.5, 4.45);
@@ -236,24 +256,55 @@ export class RabatSerkinArena implements GameArena {
     this.root.add(g);
 
     // Adjacent Rabat buildings along West side (Roman Villa Centre to the NW, BNF / houses SW)
-    const marFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#21614c'), roughness: 0.84 });
-    const ochFacade = new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#6e2c26'), roughness: 0.85 });
+    const villaShop = createMalteseBuilding({
+      width: 14,
+      height: 8.2,
+      depth: 9,
+      balconyColor: PALETTE.BALCONY_GREEN,
+      hasSign: true,
+      signTitle: 'ROMAN VILLA KAFE',
+      signColor: '#32665A',
+    });
+    villaShop.group.position.set(-41, 0, -31);
+    villaShop.group.rotation.y = Math.atan2(35, 19);
+    const southCorner = createMalteseBuilding({
+      width: 18,
+      height: 9.2,
+      depth: 10,
+      balconyColor: PALETTE.TERRACOTTA,
+    });
+    southCorner.group.position.set(-53, 0, 1);
+    southCorner.group.rotation.y = Math.atan2(35, 19);
+    this.root.add(villaShop.group, southCorner.group);
+    this.nightWindowMats.push(...villaShop.windowMats, ...southCorner.windowMats);
 
-    const villaShop = new THREE.Mesh(new THREE.BoxGeometry(14, 7.5, 9), marFacade);
-    villaShop.position.set(-41, 3.75, -31);
-    villaShop.rotation.y = Math.atan2(35, 19);
-    const southCorner = new THREE.Mesh(new THREE.BoxGeometry(18, 8.8, 10), ochFacade);
-    southCorner.position.set(-53, 4.4, 1);
-    southCorner.rotation.y = Math.atan2(35, 19);
-    this.root.add(villaShop, southCorner);
+    // Humorous Rabat parking sign near entrance
+    const parkerSign = createRoadSign('PARKING "FREE"\n(TIP TA\' €2 MANDATORY)', PALETTE.EURO_GOLD);
+    parkerSign.position.set(-34, 0, -14);
+    parkerSign.rotation.y = Math.atan2(35, 19);
+    this.root.add(parkerSign);
   }
 
-  private addParkedCar(x: number, z: number, rot: number, colorIdx: number): void {
+  private addParkedCar(
+    x: number,
+    z: number,
+    rot: number,
+    colorIdx: number,
+    opts?: { hasHeadlights?: boolean; hasHazards?: boolean }
+  ): void {
     const col = CAR_PALETTE[colorIdx % CAR_PALETTE.length];
-    const mesh = createParkedCarMesh(col);
+    const mesh = createParkedCarMesh(col, {
+      nightMode: this.nightMode,
+      hasHeadlights: opts?.hasHeadlights,
+      hasHazards: opts?.hasHazards,
+    });
     mesh.position.set(x, 0, z);
     mesh.rotation.y = rot;
     this.root.add(mesh);
+    this.nightVehicleGroups.push(mesh);
+    if (Array.isArray(mesh.userData.hazardMeshes)) {
+      this.hazardMeshes.push(...(mesh.userData.hazardMeshes as THREE.Mesh[]));
+    }
 
     this.carSpots.push({ x, z, rot, col });
 
@@ -261,8 +312,8 @@ export class RabatSerkinArena implements GameArena {
     const fx = Math.sin(rot) * 1.05;
     const fz = Math.cos(rot) * 1.05;
     this.staticObstacles.push(
-      { kind: 'circle', x: x + fx, z: z + fz, radius: 1.04, label: 'Parked Car' },
-      { kind: 'circle', x: x - fx, z: z - fz, radius: 1.04, label: 'Parked Car' }
+      { kind: 'circle', x: x + fx, z: z + fz, radius: 1.04, label: 'Parked Car', height: 1.55, blocksProjectiles: true },
+      { kind: 'circle', x: x - fx, z: z - fz, radius: 1.04, label: 'Parked Car', height: 1.55, blocksProjectiles: true }
     );
   }
 
@@ -294,7 +345,10 @@ export class RabatSerkinArena implements GameArena {
     drawStallStrip(-5, -17.5, 23.5, -8.2, 4.8, noseSouthRot);
     const row1Offsets = [0, 3.2, 9.6, 15.8, 22.2];
     row1Offsets.forEach((d, idx) => {
-      this.addParkedCar(-3.5 + uX * d, -17.0 + uZ * d, noseSouthRot + (idx % 2 === 0 ? 0.03 : -0.02), idx);
+      this.addParkedCar(-3.5 + uX * d, -17.0 + uZ * d, noseSouthRot + (idx % 2 === 0 ? 0.03 : -0.02), idx, {
+        hasHeadlights: idx === 1,
+        hasHazards: idx === 4,
+      });
     });
 
     // 2. Central Double-Back Spine (OSM WAY 1354858553): (-26, -6.5) -> (34, 13.1)
@@ -306,14 +360,18 @@ export class RabatSerkinArena implements GameArena {
     centralNorthOffsets.forEach((d, idx) => {
       const cx = -24 + uX * d - nX * 2.45;
       const cz = -6.2 + uZ * d - nZ * 2.45;
-      this.addParkedCar(cx, cz, noseNorthRot + (idx % 3 === 0 ? -0.03 : 0.02), idx + 2);
+      this.addParkedCar(cx, cz, noseNorthRot + (idx % 3 === 0 ? -0.03 : 0.02), idx + 2, {
+        hasHazards: idx === 2,
+      });
     });
 
     const centralSouthOffsets = [1.5, 8.0, 14.5, 28.5, 38.5, 51.0];
     centralSouthOffsets.forEach((d, idx) => {
       const cx = -24 + uX * d + nX * 2.45;
       const cz = -6.2 + uZ * d + nZ * 2.45;
-      this.addParkedCar(cx, cz, noseSouthRot + (idx % 2 === 0 ? 0.02 : -0.03), idx + 5);
+      this.addParkedCar(cx, cz, noseSouthRot + (idx % 2 === 0 ? 0.02 : -0.03), idx + 5, {
+        hasHeadlights: idx === 3,
+      });
     });
 
     // 3. South & East L-Shaped Perimeter Bays (OSM WAY 1354858555)
@@ -322,7 +380,9 @@ export class RabatSerkinArena implements GameArena {
     southOffsets.forEach((d, idx) => {
       const cx = -28 + uX * d - nX * 0.2;
       const cz = 3.8 + uZ * d - nZ * 0.2;
-      this.addParkedCar(cx, cz, noseNorthRot + (idx % 2 === 0 ? 0.02 : -0.02), idx + 1);
+      this.addParkedCar(cx, cz, noseNorthRot + (idx % 2 === 0 ? 0.02 : -0.02), idx + 1, {
+        hasHazards: idx === 6,
+      });
     });
 
     // East perimeter hook: (42, 22) -> (44.8, 10)
@@ -347,7 +407,15 @@ export class RabatSerkinArena implements GameArena {
       const tree = createTreeMesh(true, 1.0);
       tree.position.set(tx, 0, tz);
       this.root.add(tree);
-      this.staticObstacles.push({ kind: 'circle', x: tx, z: tz, radius: 1.35, label: 'Tree' });
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: tx,
+        z: tz,
+        radius: 1.35,
+        label: 'Tree',
+        height: 0.72,
+        blocksProjectiles: false,
+      });
     }
 
     for (const [lx, lz] of [
@@ -362,6 +430,7 @@ export class RabatSerkinArena implements GameArena {
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
+      this.lampPools.push(lamp.lightPool);
     }
 
     // Purely cosmetic Pastizzi & Imqaret street stalls scattered around Pjazza Anton Agius curbs (no colliders)
@@ -427,22 +496,57 @@ export class RabatSerkinArena implements GameArena {
       new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#6e2c26'), roughness: 0.85 }),
       new THREE.MeshStandardMaterial({ map: getMalteseBuildingTexture('#274c73'), roughness: 0.85 }),
     ];
+    const balconyPalette = [PALETTE.BALCONY_GREEN, PALETTE.TERRACOTTA, PALETTE.HARBOUR_BLUE];
     for (let i = 0; i < 8; i++) {
       const hx = -36 + i * 11;
       const hz = 24 + (hx + 36) * 0.31 + 14;
       const bh = 9 + (i % 3) * 2.5;
-      const bldg = new THREE.Mesh(new THREE.BoxGeometry(10.2, bh, 12), facades[i % 3]);
-      bldg.position.set(hx, bh * 0.5, hz);
-      bldg.rotation.y = -0.31;
-      this.root.add(bldg);
+      if (i % 2 === 0) {
+        const b = createMalteseBuilding({
+          width: 10.2,
+          height: bh,
+          depth: 12,
+          balconyColor: balconyPalette[i % 3],
+        });
+        b.group.position.set(hx, 0, hz);
+        b.group.rotation.y = Math.PI - 0.31;
+        this.root.add(b.group);
+        this.nightWindowMats.push(...b.windowMats);
+      } else {
+        const bldg = new THREE.Mesh(new THREE.BoxGeometry(10.2, bh, 12), facades[i % 3]);
+        bldg.position.set(hx, bh * 0.5, hz);
+        bldg.rotation.y = -0.31;
+        this.root.add(bldg);
+      }
     }
 
-    // Mdina fortified bastion skyline far to the North-East
-    const bastionMat = new THREE.MeshStandardMaterial({ color: 0xdec798, roughness: 0.9 });
-    const bastion = new THREE.Mesh(new THREE.BoxGeometry(120, 16, 18), bastionMat);
+    // Mdina fortified bastion skyline far to the North-East + St. Paul's Cathedral dome
+    const bastionMat = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.9 });
+    const bastion = new THREE.Mesh(new THREE.BoxGeometry(140, 16, 18), bastionMat);
     bastion.position.set(45, 7.5, -108);
     bastion.rotation.y = -0.38;
-    this.root.add(bastion);
+    const mdinaDome = new THREE.Mesh(
+      new THREE.SphereGeometry(8.5, 18, 12),
+      new THREE.MeshStandardMaterial({ color: PALETTE.TERRACOTTA, roughness: 0.65 })
+    );
+    mdinaDome.position.set(54, 18, -120);
+    this.root.add(bastion, mdinaDome);
+
+    // Outer distant Rabat townhouses & terraced limestone hills on West, North-West, East, and South edges
+    for (let i = 0; i < 10; i++) {
+      const angle = (i / 10) * Math.PI * 2;
+      const dist = 148 + (i % 3) * 22;
+      const ox = Math.cos(angle) * dist;
+      const oz = Math.sin(angle) * dist;
+      const bh = 12 + (i % 4) * 3.5;
+      const block = new THREE.Mesh(
+        new THREE.BoxGeometry(24, bh, 18),
+        i % 3 === 0 ? bastionMat : facades[i % 3]
+      );
+      block.position.set(ox, bh * 0.5 - 0.4, oz);
+      block.rotation.y = -angle + Math.PI / 2;
+      this.root.add(block);
+    }
   }
 
   constrainPoint(x: number, z: number, radius: number, _zoneIndex: number): { x: number; z: number } {
@@ -493,8 +597,28 @@ export class RabatSerkinArena implements GameArena {
   }
 
   setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    this.nightMoonFill.intensity = enabled ? 0.48 : 0;
+
     for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.4 : 0.15;
+      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
+    }
+    for (const pool of this.lampPools) {
+      pool.visible = enabled;
+    }
+    if (this.serkinCounterMat) {
+      this.serkinCounterMat.emissiveIntensity = enabled ? 1.25 : 0.5;
+    }
+    for (const winMat of this.nightWindowMats) {
+      winMat.emissive.setHex(enabled ? PALETTE.NIGHT_LAMP : 0x000000);
+      winMat.emissiveIntensity = enabled ? 1.15 : 0;
+    }
+    for (const car of this.nightVehicleGroups) {
+      const fn = car.userData.setNightMode as ((on: boolean) => void) | undefined;
+      if (fn) fn(enabled);
+    }
+    if (!enabled) {
+      updateHazardBlinkers(this.hazardMeshes, 0, false);
     }
   }
 
@@ -556,6 +680,7 @@ export class RabatSerkinArena implements GameArena {
 
   update(dt: number): void {
     this.elapsed += dt;
+    updateHazardBlinkers(this.hazardMeshes, this.elapsed, this.nightMode);
     for (const npc of this.animatedNpcs) {
       npc.rightArm.rotation.x = Math.sin(this.elapsed * 2.4 + npc.phase) * 0.2 - 0.15;
       npc.head.rotation.y = Math.sin(this.elapsed * 1.3 + npc.phase) * 0.24;

@@ -30,10 +30,41 @@ import {
 import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
 import { EVOLUTIONS, RELICS, SYNERGY_DEFS, WEAPONS } from '../data/upgrades';
 import { createBeggarMesh } from '../scene/CharacterMeshes';
+import { getSelectedPreRunBuffPreview } from '../game/CookingSystem';
+import { getClassCustomisation } from '../game/EconomySystem';
+import { QUALITY_META } from '../data/items';
+import { attachHelpButton } from './HelpEncyclopaediaUI';
+import {
+  renderCustomiseTab,
+  type CustomiseViewerCleanup,
+} from './CustomiseUI';
+import {
+  renderCookingTab,
+  renderInventoryTab,
+  type InventoryFilter,
+} from './InventoryCookingUI';
+import {
+  openScratchCardModal,
+  renderGambleTab,
+  renderShopTab,
+  type GambleSubTab,
+  type ShopSubTab,
+} from './ShopGambleUI';
 import { randomSeedCode } from '../utils/rng';
 import { GameEngine } from '../game/GameEngine';
 
-type MenuTab = 'play' | 'coop' | 'upgrades' | 'codex' | 'unlocks' | 'stats';
+type MenuTab =
+  | 'play'
+  | 'coop'
+  | 'shop'
+  | 'gamble'
+  | 'inventory'
+  | 'cooking'
+  | 'customise'
+  | 'upgrades'
+  | 'codex'
+  | 'unlocks'
+  | 'stats';
 
 interface CodexViewerCleanup {
   dispose: () => void;
@@ -44,12 +75,17 @@ export class UIController {
   private readonly engine: GameEngine;
 
   private menuTab: MenuTab = 'play';
+  private shopSubTab: ShopSubTab = 'lottery';
+  private gambleSubTab: GambleSubTab = 'scratch';
+  private inventoryFilter: InventoryFilter = 'all';
+  private menuScrollByTab: Partial<Record<MenuTab, number>> = {};
   private toastTitle = '';
   private toastSub = '';
   private toastTimer = 0;
   private resetConfirmPending = false;
   private activeInspectorModal: HTMLDivElement | null = null;
   private activeCodexViewer: CodexViewerCleanup | null = null;
+  private activeCustomiseViewer: CustomiseViewerCleanup | null = null;
   private pickupFxLayer: HTMLDivElement | null = null;
   private pickupFxClearTimer: number | null = null;
   private summarySelectedActorId: string | null = null;
@@ -89,6 +125,10 @@ export class UIController {
     if (this.activeCodexViewer) {
       this.activeCodexViewer.dispose();
       this.activeCodexViewer = null;
+    }
+    if (this.activeCustomiseViewer) {
+      this.activeCustomiseViewer.dispose();
+      this.activeCustomiseViewer = null;
     }
     if (this.activeInspectorModal) {
       this.activeInspectorModal.remove();
@@ -141,9 +181,13 @@ export class UIController {
   }
 
   renderState(state: GameState): void {
-    // Preserve scroll position inside .menu-body when re-rendering the MENU on same tab
+    // Capture scroll position before DOM replacement
+    const activeBody = this.uiRoot.querySelector('#menu-body') as HTMLDivElement | null;
+    if (state === 'MENU' && activeBody) {
+      this.menuScrollByTab[this.menuTab] = activeBody.scrollTop;
+    }
     const prevMenuScroll =
-      state === 'MENU' ? (this.uiRoot.querySelector('#menu-body')?.scrollTop ?? 0) : 0;
+      state === 'MENU' ? (this.menuScrollByTab[this.menuTab] ?? 0) : 0;
 
     this.closeInspectorModal();
     this.uiRoot.innerHTML = '';
@@ -154,10 +198,13 @@ export class UIController {
 
     if (state === 'TITLE') {
       this.renderTitleScreen();
+      attachHelpButton(this.uiRoot);
     } else if (state === 'MENU') {
       this.renderMenuScreen(prevMenuScroll);
+      attachHelpButton(this.uiRoot);
     } else if (state === 'MAP_SELECT') {
       this.renderMapSelectScreen();
+      attachHelpButton(this.uiRoot);
     } else if (state === 'ZOOMING') {
       this.renderZoomOverlay();
     } else if (state === 'PLAYING') {
@@ -179,6 +226,7 @@ export class UIController {
       this.renderHud(false);
       this.updateHud();
       this.renderPauseModal();
+      attachHelpButton(this.uiRoot);
     } else if (state === 'VICTORY') {
       this.renderSummaryModal(true);
     } else if (state === 'GAME_OVER') {
@@ -224,7 +272,12 @@ export class UIController {
     wrap.querySelector('#btn-title-join-room')?.addEventListener('click', () => {
       this.menuTab = 'coop';
       this.engine.openPlayMenu();
-      this.engine.net.joinRoom(this.engine.joinRoomInput, this.engine.playerName, this.engine.selectedClass);
+      this.engine.net.joinRoom(
+        this.engine.joinRoomInput,
+        this.engine.playerName,
+        this.engine.selectedClass,
+        getClassCustomisation(this.engine.saveData, this.engine.selectedClass)
+      );
     });
     wrap.querySelector('#btn-title-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
@@ -241,10 +294,15 @@ export class UIController {
     const isClient = this.engine.net.role === 'client';
     const activeDiff = isClient ? this.engine.net.hostDifficulty : this.engine.selectedDifficulty;
     const activeNight = isClient ? this.engine.net.hostNightMode : this.engine.nightMode;
-    const roomBadge =
+    const coopLabel =
       this.engine.net.role === 'solo'
-        ? 'Solo'
-        : `${this.engine.net.roomCode} (${this.engine.net.members.length}/8)`;
+        ? 'Co-op'
+        : `Co-op (${this.engine.net.members.length}/8)`;
+    const unscratchedCount = this.engine.saveData.scratchCards.filter((c) => !c.claimed).length;
+    const pendingDrawsCount = this.engine.saveData.super5.entries.filter(
+      (e) => !e.drawn && this.engine.saveData.totalRuns >= e.eligibleAfterRunCount
+    ).length;
+    const gambleCount = unscratchedCount + pendingDrawsCount;
 
     panel.innerHTML = `
       <div class="menu-header">
@@ -254,7 +312,12 @@ export class UIController {
         </div>
         <div class="tab-bar">
           <button class="tab-btn ${this.menuTab === 'play' ? 'active' : ''}" data-tab="play">Play</button>
-          <button class="tab-btn ${this.menuTab === 'coop' ? 'active' : ''}" data-tab="coop">Co-op (${this.esc(roomBadge)})</button>
+          <button class="tab-btn ${this.menuTab === 'coop' ? 'active' : ''}" data-tab="coop">${this.esc(coopLabel)}</button>
+          <button class="tab-btn ${this.menuTab === 'shop' ? 'active' : ''}" data-tab="shop">Shop</button>
+          <button class="tab-btn ${this.menuTab === 'gamble' ? 'active' : ''}" data-tab="gamble">Gamble${gambleCount > 0 ? ` (${gambleCount})` : ''}</button>
+          <button class="tab-btn ${this.menuTab === 'inventory' ? 'active' : ''}" data-tab="inventory">Inventory</button>
+          <button class="tab-btn ${this.menuTab === 'cooking' ? 'active' : ''}" data-tab="cooking">Cooking</button>
+          <button class="tab-btn ${this.menuTab === 'customise' ? 'active' : ''}" data-tab="customise">Customise</button>
           <button class="tab-btn ${this.menuTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">Stipendju (${this.engine.saveData.stipendju})</button>
           <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Codex</button>
           <button class="tab-btn ${this.menuTab === 'unlocks' ? 'active' : ''}" data-tab="unlocks">Unlocks</button>
@@ -286,16 +349,80 @@ export class UIController {
     const body = panel.querySelector('#menu-body') as HTMLDivElement;
     if (this.menuTab === 'play') this.renderPlaySetupTab(body);
     else if (this.menuTab === 'coop') this.renderCoopTab(body);
-    else if (this.menuTab === 'upgrades') this.renderMetaUpgradesTab(body);
+    else if (this.menuTab === 'shop') {
+      renderShopTab(
+        body,
+        this.engine,
+        this.shopSubTab,
+        (sub) => {
+          this.shopSubTab = sub;
+          this.renderState('MENU');
+        },
+        (gambleTarget) => {
+          if (gambleTarget) this.gambleSubTab = gambleTarget;
+          this.menuTab = 'gamble';
+          this.menuScrollByTab.gamble = 0;
+          this.renderState('MENU');
+        },
+        () => this.renderState('MENU')
+      );
+    } else if (this.menuTab === 'gamble') {
+      renderGambleTab(
+        body,
+        this.engine,
+        this.gambleSubTab,
+        (sub) => {
+          this.gambleSubTab = sub;
+          this.renderState('MENU');
+        },
+        () => this.renderState('MENU')
+      );
+    } else if (this.menuTab === 'inventory') {
+      renderInventoryTab(
+        body,
+        this.engine,
+        this.inventoryFilter,
+        (f) => {
+          this.inventoryFilter = f;
+          this.renderState('MENU');
+        },
+        (cardInstanceId) => {
+          openScratchCardModal(cardInstanceId, this.engine, () => this.renderState('MENU'));
+        },
+        () => {
+          this.menuTab = 'cooking';
+          this.menuScrollByTab.cooking = 0;
+          this.renderState('MENU');
+        },
+        () => {
+          this.menuTab = 'customise';
+          this.menuScrollByTab.customise = 0;
+          this.renderState('MENU');
+        }
+      );
+    } else if (this.menuTab === 'cooking') {
+      renderCookingTab(body, this.engine, () => this.renderState('MENU'));
+    } else if (this.menuTab === 'customise') {
+      this.activeCustomiseViewer = renderCustomiseTab(body, this.engine, () => this.renderState('MENU'));
+    } else if (this.menuTab === 'upgrades') this.renderMetaUpgradesTab(body);
     else if (this.menuTab === 'codex') this.renderCodexTab(body);
     else if (this.menuTab === 'unlocks') this.renderUnlocksTab(body);
     else this.renderStatsTab(body);
 
-    if (restoreScrollTop > 0) {
+    const targetScroll = restoreScrollTop > 0 ? restoreScrollTop : (this.menuScrollByTab[this.menuTab] ?? 0);
+    if (targetScroll > 0) {
+      body.scrollTop = targetScroll;
       requestAnimationFrame(() => {
-        body.scrollTop = restoreScrollTop;
+        body.scrollTop = targetScroll;
       });
     }
+    body.addEventListener(
+      'scroll',
+      () => {
+        this.menuScrollByTab[this.menuTab] = body.scrollTop;
+      },
+      { passive: true }
+    );
 
     panel.querySelector('#btn-menu-back')?.addEventListener('click', () => this.engine.returnToTitle());
     panel.querySelector('#btn-menu-mute')?.addEventListener('click', () => {
@@ -306,7 +433,11 @@ export class UIController {
       btn.addEventListener('click', () => {
         this.engine.sound.playMenuClick();
         this.resetConfirmPending = false;
-        this.menuTab = (btn as HTMLElement).dataset.tab as MenuTab;
+        const nextTab = (btn as HTMLElement).dataset.tab as MenuTab;
+        if (nextTab !== this.menuTab) {
+          this.menuScrollByTab[nextTab] = 0;
+        }
+        this.menuTab = nextTab;
         this.renderState('MENU');
       });
     });
@@ -390,19 +521,61 @@ export class UIController {
       })
       .join('');
 
+    const cp = this.engine.saveData.activeCheckpoint;
+    const checkpointBanner =
+      cp && !cp.consumed && !isClient && this.engine.net.role === 'solo'
+        ? `
+          <div class="select-card mm-checkpoint-banner" style="margin-bottom:12px;border-color:#DFAF39;background:rgba(164,71,53,0.22);flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;cursor:default">
+            <div>
+              <div class="card-title">🔄 Interrupted Commute Found (Lv.${cp.level} • ${this.esc(MAP_CONFIGS[cp.mapId].name)})</div>
+              <div class="card-desc">Recover your interrupted solo run safely without re-rolling rewards.</div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn-gold" id="btn-resume-checkpoint" style="padding:7px 14px;font-size:12.5px">Resume Run</button>
+              <button class="btn-secondary" id="btn-discard-checkpoint" style="padding:7px 12px;font-size:12px">Discard</button>
+            </div>
+          </div>
+        `
+        : '';
+
+    const mealPreview = getSelectedPreRunBuffPreview(this.engine.saveData);
+    const mealBanner = `
+      <div class="select-card mm-meal-banner" style="margin-bottom:12px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;cursor:default">
+        <div>
+          <span class="card-title" style="font-size:13.5px">🍽️ Pre-Run Meal: ${mealPreview ? `${this.esc(mealPreview.dishName)} (${QUALITY_META[mealPreview.quality].label})` : 'None Equipped'}</span>
+          <div class="card-desc">${mealPreview ? 'Consumed automatically on commute launch for a temporary boost.' : 'Visit Cooking Kitchen to prepare Maltese dishes before starting.'}</div>
+        </div>
+        <button class="btn-secondary" id="btn-open-cooking-from-play" style="padding:6px 12px;font-size:12px">Cooking Kitchen →</button>
+      </div>
+    `;
+
     container.innerHTML = `
+      ${checkpointBanner}
+      ${mealBanner}
       <div class="section-label">Difficulty ${isClient ? '(Host)' : ''}</div>
       <div class="grid-4">${diffCards}</div>
       <div class="select-card night-toggle-card ${activeNight ? 'selected' : ''}" id="card-night-toggle" style="margin-bottom:14px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;${isClient ? 'opacity:0.75;cursor:default' : ''}">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <span class="card-title">🌙 Night Mode</span>
-          <span class="card-desc">Low Vision • 2× DMG • 2× Spawns • +50% 🎓</span>
+          <span class="card-desc">Moonlit Streets • Flashlight 1.25× Cone DMG • 2× Enemy DMG & Spawns • +50% 🎓</span>
         </div>
         <span class="card-tag" style="color:${activeNight ? '#ffd94a' : '#b6c7d9'}">${activeNight ? 'ON' : 'OFF'}</span>
       </div>
       <div class="section-label">MCAST Course</div>
       <div class="grid-3">${classCards}</div>
     `;
+
+    container.querySelector('#btn-resume-checkpoint')?.addEventListener('click', () => {
+      this.engine.resumeFromCheckpoint();
+    });
+    container.querySelector('#btn-discard-checkpoint')?.addEventListener('click', () => {
+      this.engine.discardActiveCheckpoint();
+    });
+    container.querySelector('#btn-open-cooking-from-play')?.addEventListener('click', () => {
+      this.menuTab = 'cooking';
+      this.menuScrollByTab.cooking = 0;
+      this.renderState('MENU');
+    });
 
     if (!isClient) {
       container.querySelectorAll('[data-diff]').forEach((el) => {
@@ -583,14 +756,20 @@ export class UIController {
         this.engine.selectedDifficulty,
         this.engine.seedInput,
         this.engine.selectedMap,
-        this.engine.nightMode
+        this.engine.nightMode,
+        getClassCustomisation(this.engine.saveData, this.engine.selectedClass)
       );
     });
 
     container.querySelector('#btn-join-room')?.addEventListener('click', () => {
       this.engine.sound.playMenuClick();
       this.engine.setPlayerName(nickEl.value);
-      net.joinRoom(joinCodeEl.value, this.engine.playerName, this.engine.selectedClass);
+      net.joinRoom(
+        joinCodeEl.value,
+        this.engine.playerName,
+        this.engine.selectedClass,
+        getClassCustomisation(this.engine.saveData, this.engine.selectedClass)
+      );
     });
 
     container.querySelectorAll('[data-room-map]').forEach((btn) => {
@@ -698,9 +877,8 @@ export class UIController {
     container.querySelectorAll('[data-buy-meta]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = (btn as HTMLElement).dataset.buyMeta as MetaUpgradeId;
-        if (this.engine.buyMetaUpgrade(id)) {
-          this.renderState('MENU');
-        }
+        this.menuScrollByTab.upgrades = container.scrollTop;
+        this.engine.buyMetaUpgrade(id);
       });
     });
 
@@ -1688,7 +1866,7 @@ export class UIController {
             !isWaiting
               ? `<div class="levelup-timer-wrap">
                   <div class="levelup-timer-label" id="levelup-timer-text">Auto-pick in ${Math.ceil(this.engine.levelUpTimeLeft)}s</div>
-                  <div class="progress-track"><div class="levelup-timer-fill" id="levelup-timer-fill" style="width:${((this.engine.levelUpTimeLeft / 20) * 100).toFixed(1)}%"></div></div>
+                  <div class="progress-track"><div class="levelup-timer-fill" id="levelup-timer-fill" style="width:${((this.engine.levelUpTimeLeft / Math.max(1, this.engine.getLevelUpDuration())) * 100).toFixed(1)}%"></div></div>
                 </div>`
               : ''
           }
@@ -1731,7 +1909,8 @@ export class UIController {
       this.levelUpTimerText.textContent = `Auto-pick in ${Math.max(0, Math.ceil(secondsLeft))}s`;
     }
     if (this.levelUpTimerFill) {
-      const pct = Math.max(0, Math.min(100, (secondsLeft / 20) * 100));
+      const maxDur = Math.max(1, this.engine.getLevelUpDuration());
+      const pct = Math.max(0, Math.min(100, (secondsLeft / maxDur) * 100));
       this.levelUpTimerFill.style.width = `${pct.toFixed(1)}%`;
       this.levelUpTimerFill.classList.toggle('urgent', secondsLeft <= 5);
     }

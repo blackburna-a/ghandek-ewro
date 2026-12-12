@@ -465,6 +465,16 @@ export const META_UPGRADES: Record<MetaUpgradeId, MetaUpgradeConfig> = {
     costStep: 26,
     perRankValue: 0.2,
   },
+  powerup_freq: {
+    id: 'powerup_freq',
+    name: 'Festa tad-Drops',
+    subtitle: 'Power-Up Drop Frequency',
+    description: '+10% street Power-Up spawn chance (Horses, Bricks, Fireworks, Imqaret) per rank.',
+    maxRank: 5,
+    baseCost: 24,
+    costStep: 24,
+    perRankValue: 0.1,
+  },
 };
 
 export function getTotalMetaRanks(save: SaveData): number {

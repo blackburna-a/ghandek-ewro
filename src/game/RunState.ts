@@ -1,4 +1,5 @@
 import type {
+  ActiveMealBuff,
   BeggarType,
   ClassId,
   DifficultyId,
@@ -25,6 +26,7 @@ import {
 import { MAP_CONFIGS } from '../data/maps';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import { SeededRNG } from '../utils/rng';
+import { computeEquipmentBonuses } from './EconomySystem';
 
 export class RunState implements RunSnapshotMutator {
   readonly seed: string;
@@ -88,6 +90,7 @@ export class RunState implements RunSnapshotMutator {
   encounteredBeggars = new Set<BeggarType>();
 
   readonly saveData: SaveData;
+  readonly activeMealBuff: ActiveMealBuff | null;
 
   constructor(
     seed: string,
@@ -95,7 +98,8 @@ export class RunState implements RunSnapshotMutator {
     classId: ClassId,
     saveData: SaveData,
     mapId: MapId = 'valletta',
-    nightMode = false
+    nightMode = false,
+    mealBuff: ActiveMealBuff | null = null
   ) {
     this.seed = seed;
     this.rng = new SeededRNG(seed);
@@ -104,6 +108,7 @@ export class RunState implements RunSnapshotMutator {
     this.mapId = mapId;
     this.nightMode = nightMode;
     this.saveData = saveData;
+    this.activeMealBuff = mealBuff;
 
     const mapCfg = MAP_CONFIGS[mapId];
     if (mapCfg.endlessOnly) {
@@ -149,6 +154,7 @@ export class RunState implements RunSnapshotMutator {
       enemyCountMult: 1,
       rarityMod: 1,
       critMult: 1.75,
+      powerupFreqMult: 1,
     };
 
     this.recalculateStats(true);
@@ -212,136 +218,160 @@ export class RunState implements RunSnapshotMutator {
   recalculateStats(fillHp = false): void {
     const cls = STUDENT_CLASSES[this.classId];
     const meta = this.saveData.metaUpgrades;
+    const eq = computeEquipmentBonuses(this.saveData, this.classId);
+    const meal = this.activeMealBuff?.bonuses;
     const prevMax = this.stats.maxHp;
 
     let maxHp =
       BASE_PLAYER_STATS.maxHp +
       cls.hpBonus +
       (meta.max_hp ?? 0) * META_UPGRADES.max_hp.perRankValue +
+      (eq.maxHp ?? 0) +
+      (meal?.maxHp ?? 0) +
       (this.level - 1) * 3;
 
     const cigBoost = this.cigSpeedTimer > 0 ? 0.22 : 0;
     const skateBoost = this.skateSpeedTimer > 0 ? 0.55 : 0;
     let speedMult =
-      1 + (meta.move_speed ?? 0) * META_UPGRADES.move_speed.perRankValue + this.tempSpeedBonus + cigBoost + skateBoost;
+      1 +
+      (meta.move_speed ?? 0) * META_UPGRADES.move_speed.perRankValue +
+      (eq.speed ?? 0) +
+      (meal?.speed ?? 0) +
+      this.tempSpeedBonus +
+      cigBoost +
+      skateBoost;
 
     let damageMult =
       1 +
       this.tempDamageBonus +
       (meta.damage ?? 0) * META_UPGRADES.damage.perRankValue +
-      (this.level - 1) * 0.02;
-    let cooldownMult = 1 - (meta.attack_speed ?? 0) * META_UPGRADES.attack_speed.perRankValue;
-    let critChance = 0.06 + cls.critBonus + (meta.luck ?? 0) * META_UPGRADES.luck.perRankValue;
+      (eq.damageMult ?? 0) +
+      (meal?.damageMult ?? 0) +
+      (this.level - 1) * 0.015;
+    let cooldownMult =
+      1 -
+      (meta.attack_speed ?? 0) * META_UPGRADES.attack_speed.perRankValue +
+      (eq.cooldownMult ?? 0) +
+      (meal?.cooldownMult ?? 0);
+    let critChance =
+      0.06 +
+      cls.critBonus +
+      (meta.luck ?? 0) * META_UPGRADES.luck.perRankValue +
+      (eq.critChance ?? 0) +
+      (meal?.critChance ?? 0);
     let pickupRadius =
       BASE_PLAYER_STATS.pickupRadius *
-      (1 + (meta.pickup_radius ?? 0) * META_UPGRADES.pickup_radius.perRankValue);
-    let luck = (meta.luck ?? 0) * META_UPGRADES.luck.perRankValue;
-    let armor = (meta.armor ?? 0) * META_UPGRADES.armor.perRankValue;
+      (1 +
+        (meta.pickup_radius ?? 0) * META_UPGRADES.pickup_radius.perRankValue +
+        (eq.pickupRadius ?? 0) +
+        (meal?.pickupRadius ?? 0));
+    let luck = (meta.luck ?? 0) * META_UPGRADES.luck.perRankValue + (eq.luck ?? 0) + (meal?.luck ?? 0);
+    let armor = (meta.armor ?? 0) * META_UPGRADES.armor.perRankValue + (eq.armor ?? 0) + (meal?.armor ?? 0);
     let dashCd = BASE_PLAYER_STATS.dashCooldown * (1 - cls.dashCdrBonus);
     let areaMult = 1 + (meta.area_size ?? 0) * META_UPGRADES.area_size.perRankValue;
     let projSpeedMult = 1;
     let bonusPierce = 0;
-    let hpRegen = (meta.hp_regen ?? 0) * META_UPGRADES.hp_regen.perRankValue;
+    let hpRegen =
+      (meta.hp_regen ?? 0) * META_UPGRADES.hp_regen.perRankValue +
+      (eq.hpRegen ?? 0) +
+      (meal?.hpRegen ?? 0);
     let xpMult =
       1 +
       (meta.xp_gain ?? 0) * META_UPGRADES.xp_gain.perRankValue +
       (meta.crowd_curse ?? 0) * 0.1;
     let enemyCountMult = 1 + (meta.crowd_curse ?? 0) * META_UPGRADES.crowd_curse.perRankValue;
-    let rarityMod = 1 + (meta.rarity_luck ?? 0) * META_UPGRADES.rarity_luck.perRankValue + luck * 1.2;
-    let critMult = 1.75;
+    let rarityMod = 1 + (meta.rarity_luck ?? 0) * META_UPGRADES.rarity_luck.perRankValue + luck * 0.85;
+    let critMult = 1.75 + (eq.critMult ?? 0) + (meal?.critMult ?? 0);
+    let powerupFreqMult =
+      1 +
+      (meta.powerup_freq ?? 0) * META_UPGRADES.powerup_freq.perRankValue +
+      (eq.powerupFreq ?? 0) +
+      (meal?.powerupFreq ?? 0);
 
     for (const r of this.relics) {
       const lv = this.relicLevels.get(r) ?? 1;
       const rBoost = this.relicRarityMult.get(r) ?? 1.0;
-      const scale = (1 + (lv - 1) * 0.48) * rBoost;
+      const scale = (1 + (lv - 1) * 0.34) * rBoost;
       switch (r) {
         case 'tallinja_card':
-          speedMult += 0.12 * scale;
-          dashCd *= Math.pow(0.86, scale);
+          speedMult += 0.09 * scale;
+          dashCd *= Math.pow(0.88, scale);
           break;
         case 'pastizzi_pouch':
-          maxHp += Math.round(24 * scale);
-          hpRegen += 1.2 * scale;
+          maxHp += Math.round(16 * scale);
+          hpRegen += 0.45 * scale;
           break;
         case 'kinnie_bottle':
-          cooldownMult *= Math.pow(0.89, scale);
+          cooldownMult *= Math.pow(0.91, scale);
           break;
         case 'cisk_can':
-          damageMult += 0.16 * scale;
+          damageMult += 0.12 * scale;
           break;
         case 'ftira':
-          maxHp += Math.round(28 * scale);
-          armor += Math.round(2 * lv);
+          maxHp += Math.round(18 * scale);
+          armor += 1.2 * scale;
           break;
         case 'earphones':
-          damageMult += 0.14 * scale;
-          break;
-        case 'mcast_id':
-          pickupRadius *= 1 + 0.2 * scale;
-          break;
-        case 'luzzu_eye':
-          critChance += 0.11 * scale;
-          luck += 0.1 * scale;
-          rarityMod += 0.18 * scale;
-          break;
-        case 'bus_schedule':
-          cooldownMult *= Math.pow(0.91, scale);
-          break;
-        case 'xemxija':
-          speedMult += 0.12 * scale;
-          critChance += 0.1 * scale;
-          break;
-        case 'grip_tape':
-          areaMult += 0.2 * scale;
           damageMult += 0.11 * scale;
           break;
+        case 'mcast_id':
+          pickupRadius *= 1 + 0.14 * scale;
+          break;
+        case 'luzzu_eye':
+          luck += 0.12 * scale;
+          rarityMod += 0.1 * scale;
+          break;
+        case 'bus_schedule':
+          cooldownMult *= Math.pow(0.925, scale);
+          break;
+        case 'xemxija':
+          speedMult += 0.07 * scale;
+          break;
+        case 'grip_tape':
+          areaMult += 0.09 * scale;
+          break;
         case 'steel_bearings':
-          projSpeedMult += 0.24 * scale;
-          bonusPierce += 1 + lv;
+          projSpeedMult += 0.18 * scale;
+          bonusPierce += Math.min(4, Math.ceil(lv * 0.7));
           break;
         case 'bunsen_catalyst':
-          areaMult += 0.22 * scale;
-          cooldownMult *= Math.pow(0.91, scale);
+          cooldownMult *= Math.pow(0.945, scale);
           break;
         case 'harbour_rope':
-          maxHp += Math.round(18 * scale);
-          armor += 1 + lv;
-          areaMult += 0.16 * scale;
+          armor += 1.5 * scale;
+          areaMult += 0.04 * scale;
           break;
         case 'fertile_soil':
-          areaMult += 0.16 * scale;
-          damageMult += 0.13 * scale;
+          damageMult += 0.1 * scale;
           break;
         case 'qaghaq_ghasel':
-          xpMult += 0.22 * scale;
-          rarityMod += 0.12 * scale;
+          xpMult += 0.1 * scale;
           break;
         case 'bcrs_pass':
-          pickupRadius *= 1 + 0.38 * scale;
-          speedMult += 0.08 * scale;
+          pickupRadius *= 1 + 0.24 * scale;
+          speedMult += 0.05 * scale;
           break;
         case 'festa_murtali':
-          enemyCountMult += 0.28 * scale;
-          xpMult += 0.18 * scale;
+          enemyCountMult += 0.1 * scale;
           break;
         case 'valletta_megaphone':
-          enemyCountMult += 0.32 * scale;
-          areaMult += 0.14 * scale;
+          enemyCountMult += 0.15 * scale;
+          areaMult += 0.07 * scale;
           break;
         case 'maltese_cross':
-          critChance += 0.13 * scale;
-          damageMult += 0.14 * scale;
-          rarityMod += 0.2 * scale;
+          critMult += 0.18 * scale;
+          critChance += 0.035 * scale;
           break;
         case 'hobz_zejt':
-          maxHp += Math.round(24 * scale);
-          hpRegen += 1.4 * scale;
-          armor += Math.round(2 * lv);
+          maxHp += Math.round(16 * scale);
+          hpRegen += 0.35 * scale;
           break;
         case 'twistees_pack':
-          pickupRadius *= 1 + 0.22 * scale;
-          xpMult += 0.12 * scale;
-          cooldownMult *= Math.pow(0.93, scale);
+          pickupRadius *= 1 + 0.16 * scale;
+          xpMult += 0.07 * scale;
+          break;
+        case 'festa_dropper':
+          powerupFreqMult += 0.25 * scale;
           break;
       }
     }
@@ -355,39 +385,39 @@ export class RunState implements RunSnapshotMutator {
       this.weapons.has('backpack_swing');
     if (hasMelee && speedMult >= 1.25) {
       activeSyns.push('kinetic_cleave');
-      damageMult += 0.28;
-      areaMult += 0.15;
+      damageMult += 0.22;
+      areaMult += 0.12;
     }
 
     const hasChemWeapon =
       this.weapons.has('kinnie_spray') || this.weapons.has('lab_flask') || this.weapons.has('festa_petard');
     if (hasChemWeapon && (this.hasRelic('bunsen_catalyst') || this.hasRelic('kinnie_bottle'))) {
       activeSyns.push('overpressure_chem');
-      areaMult += 0.25;
-      cooldownMult *= 0.88;
+      areaMult += 0.2;
+      cooldownMult *= 0.9;
     }
 
     const hasPierceWeapon = this.weapons.has('slingshot') || this.weapons.has('coin_toss') || bonusPierce >= 2;
     if (hasPierceWeapon && critChance >= 0.25) {
       activeSyns.push('sharpshooter');
-      critMult = 2.35;
+      critMult += 0.45;
     }
 
-    if (armor >= 5 && hpRegen >= 2.5) {
+    if (armor >= 5 && hpRegen >= 2.2) {
       activeSyns.push('iron_commuter');
-      maxHp += 25;
+      maxHp += 22;
       armor += 2;
     }
 
     if (enemyCountMult >= 1.3 && xpMult >= 1.2) {
       activeSyns.push('festa_greed');
-      rarityMod += 0.35;
-      cooldownMult *= 0.9;
+      rarityMod += 0.28;
+      cooldownMult *= 0.92;
     }
 
     this.activeSynergies = activeSyns;
 
-    const speed = (BASE_PLAYER_STATS.speed + cls.speedBonus) * speedMult;
+    const speed = Math.min(16.5, (BASE_PLAYER_STATS.speed + cls.speedBonus) * speedMult);
 
     this.stats.maxHp = Math.round(maxHp);
     if (fillHp) {
@@ -400,13 +430,13 @@ export class RunState implements RunSnapshotMutator {
 
     this.stats.speed = speed;
     this.stats.damageMult = damageMult;
-    this.stats.cooldownMult = Math.max(0.38, cooldownMult);
-    this.stats.critChance = Math.min(0.88, critChance);
+    this.stats.cooldownMult = Math.max(0.45, cooldownMult);
+    this.stats.critChance = Math.min(0.65, critChance);
     this.stats.pickupRadius = pickupRadius;
     this.stats.luck = luck;
-    this.stats.armor = armor;
+    this.stats.armor = Math.min(18, Math.round(armor));
     this.stats.dashCooldown = Math.max(0.75, dashCd);
-    this.stats.areaMult = areaMult;
+    this.stats.areaMult = Math.min(2.4, areaMult);
     this.stats.projSpeedMult = projSpeedMult;
     this.stats.bonusPierce = bonusPierce;
     this.stats.hpRegen = hpRegen;
@@ -414,6 +444,7 @@ export class RunState implements RunSnapshotMutator {
     this.stats.enemyCountMult = enemyCountMult;
     this.stats.rarityMod = rarityMod;
     this.stats.critMult = critMult;
+    this.stats.powerupFreqMult = Math.min(3.0, Math.max(0.5, powerupFreqMult));
   }
 
   hasRelic(id: RelicId): boolean {
@@ -483,8 +514,8 @@ export class RunState implements RunSnapshotMutator {
     const festaLv = this.getRelicLevel('festa_murtali');
     const relicMult =
       1 +
-      (idLv > 0 ? 0.25 * (1 + (idLv - 1) * 0.48) : 0) +
-      (festaLv > 0 ? 0.18 * (1 + (festaLv - 1) * 0.48) : 0);
+      (idLv > 0 ? 0.18 * (1 + (idLv - 1) * 0.34) : 0) +
+      (festaLv > 0 ? 0.12 * (1 + (festaLv - 1) * 0.34) : 0);
     const mapMult = MAP_CONFIGS[this.mapId].coinDropMult;
     this.euroFracAccum += amount * relicMult * mapMult;
     const whole = Math.floor(this.euroFracAccum);
@@ -627,7 +658,7 @@ export class RunState implements RunSnapshotMutator {
         title: rel.name,
         subtitle: lv === 0 ? `New Accessory • ${rel.malteseTag}` : `Accessory Lv.${lv} → Lv.${nextLv}`,
         description: rel.description,
-        statPreview: lv === 0 ? `Equip Slot${bonusNote}` : `+48% Scaling${bonusNote}`,
+        statPreview: lv === 0 ? `Equip Slot${bonusNote}` : `+34% Scaling${bonusNote}`,
         icon: rel.icon,
         rarity,
         rarityLabel: tier.label,

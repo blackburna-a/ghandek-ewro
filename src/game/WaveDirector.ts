@@ -41,6 +41,20 @@ const MAP_BOSS_SCHEDULES: Record<MapId, BossScheduleEntry[]> = {
     { timeSec: 450, type: 'boss_smoker', opensNextZone: false },
     { timeSec: 600, type: 'boss_mosta_dean', opensNextZone: false },
   ],
+  aldo_moro: [
+    { timeSec: 240, type: 'boss_smoker', opensNextZone: false },
+    { timeSec: 480, type: 'boss_flyover_warden', opensNextZone: false },
+    { timeSec: 720, type: 'boss_two_euro', opensNextZone: false },
+    { timeSec: 960, type: 'boss_flyover_warden', opensNextZone: false },
+    { timeSec: 1200, type: 'boss_aldo_kingpin', opensNextZone: false },
+  ],
+  rahal_gdid: [
+    { timeSec: 240, type: 'boss_kiosk', opensNextZone: false },
+    { timeSec: 480, type: 'boss_bouncer_knisja', opensNextZone: false },
+    { timeSec: 720, type: 'boss_mosta_dean', opensNextZone: false },
+    { timeSec: 960, type: 'boss_bouncer_knisja', opensNextZone: false },
+    { timeSec: 1200, type: 'boss_sindku', opensNextZone: false },
+  ],
 };
 
 export class WaveDirector {
@@ -56,11 +70,16 @@ export class WaveDirector {
   private arena: GameArena;
   private readonly combat: CombatSystem;
   private readonly callbacks: WaveCallbacks;
+  private readonly isMobile: boolean;
 
-  constructor(arena: GameArena, combat: CombatSystem, callbacks: WaveCallbacks) {
+  constructor(arena: GameArena, combat: CombatSystem, callbacks: WaveCallbacks, isMobile?: boolean) {
     this.arena = arena;
     this.combat = combat;
     this.callbacks = callbacks;
+    this.isMobile =
+      isMobile ??
+      (typeof window !== 'undefined' &&
+        ('ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth <= 900));
   }
 
   setArena(arena: GameArena): void {
@@ -182,7 +201,7 @@ export class WaveDirector {
     }
 
     const mapCfg = MAP_CONFIGS[run.mapId];
-    const maxNormalWaves = run.mapId === 'uom' ? 20 : 10;
+    const maxNormalWaves = mapCfg.durationSec >= 1200 ? 20 : 10;
     run.waveNumber = Math.min(maxNormalWaves, Math.floor(run.elapsedSec / 60) + 1);
 
     const schedule = MAP_BOSS_SCHEDULES[run.mapId];
@@ -222,28 +241,35 @@ export class WaveDirector {
     const nightSpawnMult = run.nightMode ? 2.0 * (1 + Math.min(0.85, run.elapsedSec / 900)) : 1.0;
     const enemyMult = Math.max(1, run.stats.enemyCountMult) * nightSpawnMult;
     const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - mapCfg.durationSec) / 60) : 0;
+    const maxLiveCap = this.isMobile
+      ? (run.nightMode ? 125 : 95)
+      : (run.nightMode ? 195 : 145);
+    const mobileDensityMult = this.isMobile ? 0.72 : 1.0;
     const cap = Math.min(
-      run.nightMode ? 210 : 155,
-      Math.round((46 + run.waveNumber * 4.5 + run.endlessWave * 8 + endlessMins * 3) * enemyMult)
+      maxLiveCap,
+      Math.round((46 + run.waveNumber * 4.5 + run.endlessWave * 8 + endlessMins * 3) * enemyMult * mobileDensityMult)
     );
 
     if (this.spawnTimer <= 0 && this.combat.beggars.length < cap) {
       const interval = Math.max(
-        0.13,
+        this.isMobile ? 0.16 : 0.13,
         (0.92 - Math.min(0.45, run.waveNumber * 0.045)) / (diff.spawnRateMult * run.nextZoneSpawnMult * enemyMult)
       );
       this.spawnTimer = interval;
 
       const baseBatch = run.waveNumber >= 5 ? 3 : run.waveNumber >= 2 ? 2 : 1;
-      const batch = Math.max(1, Math.min(10, Math.round(baseBatch * enemyMult)));
+      const maxBatch = this.isMobile ? 6 : 10;
+      const batch = Math.max(1, Math.min(maxBatch, Math.round(baseBatch * enemyMult * mobileDensityMult)));
       for (let i = 0; i < batch; i++) {
         this.spawnWaveBeggar(run);
       }
     }
 
-    if (this.surgeTimer <= 0 && this.combat.beggars.length < cap + 20) {
+    const surgeHeadroom = this.isMobile ? 8 : 20;
+    if (this.surgeTimer <= 0 && this.combat.beggars.length < cap + surgeHeadroom) {
       this.surgeTimer = run.endlessMode ? 35 : 46;
-      const ringCount = Math.min(34, Math.round((10 + Math.min(6, run.waveNumber)) * enemyMult));
+      const maxRing = this.isMobile ? 22 : 34;
+      const ringCount = Math.min(maxRing, Math.round((10 + Math.min(6, run.waveNumber)) * enemyMult * mobileDensityMult));
       const pool = mapCfg.enemyTypes;
       for (let i = 0; i < ringCount; i++) {
         const ang = (i / ringCount) * Math.PI * 2;
@@ -256,14 +282,20 @@ export class WaveDirector {
         if (run.mapId === 'valletta' && Math.hypot(pos.x, pos.z + 14) <= 7.2) continue;
         this.combat.spawnBeggar(pool[i % pool.length], pos.x, pos.z, run);
       }
-      this.callbacks.onAnnouncement(
+      const surgeTitle =
         run.mapId === 'rabat'
           ? 'Is-Serkin Rush!'
           : run.mapId === 'uom'
             ? 'Lecture Just Finished!'
             : run.mapId === 'mcast_mosta'
               ? 'ICA Film Crew Swarm!'
-              : 'Rush Hour Surge!',
+              : run.mapId === 'aldo_moro'
+                ? 'Marsa Flyover Rush!'
+                : run.mapId === 'rahal_gdid'
+                  ? 'Il-Maħmuġa & Parish Surge!'
+                  : 'Rush Hour Surge!';
+      this.callbacks.onAnnouncement(
+        surgeTitle,
         run.nightMode ? 'Night Horde converging in the dark!' : 'A fresh crowd just arrived — hold your ground!'
       );
     }

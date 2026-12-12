@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MapId } from '../types';
+import { PALETTE } from '../data/artDirection';
 import { MAP_CONFIGS } from '../data/maps';
 import {
   getMediterraneanSkyTexture,
@@ -103,10 +104,26 @@ export class MaltaDiorama {
   private readonly islandsData: BuiltIslandData[] = [];
 
   private seaMesh!: THREE.Mesh;
+  private seaMat!: THREE.MeshStandardMaterial;
   private seaTex!: THREE.CanvasTexture;
   private seaBaseY!: Float32Array;
   private seaWaveWeights!: Float32Array;
+  private skyDomeMat!: THREE.MeshBasicMaterial;
+  private sunHalo!: THREE.Sprite;
+  private sunCore!: THREE.Sprite;
+  private moonHalo!: THREE.Sprite;
+  private moonCore!: THREE.Sprite;
+  private starsPoints!: THREE.Points;
+  private starBaseColors!: Float32Array;
+  private starPhases!: Float32Array;
   private sunGlintMesh!: THREE.Mesh;
+  private sicilyMat!: THREE.MeshStandardMaterial;
+  private etnaSnowMat!: THREE.MeshStandardMaterial;
+  private africaMat!: THREE.MeshStandardMaterial;
+  private readonly cloudMats: { mat: THREE.MeshStandardMaterial; warmTint: boolean; baseOpacity: number }[] = [];
+  private readonly cityLightsGroup = new THREE.Group();
+  private readonly cityLightHalos: { mesh: THREE.Mesh; baseScale: number; phase: number }[] = [];
+  private nightMode = false;
   private elapsed = 0;
 
   constructor() {
@@ -115,6 +132,7 @@ export class MaltaDiorama {
     this.buildDistantCountries();
     this.buildIslands();
     this.buildLandmarks();
+    this.buildCityLights();
     this.buildMapBeacons();
     this.buildFoliage();
     this.buildBoatsAndBirds();
@@ -124,18 +142,19 @@ export class MaltaDiorama {
 
   private buildSkyAndSun(): void {
     const skyGeo = new THREE.SphereGeometry(950, 48, 32);
-    const skyMat = new THREE.MeshBasicMaterial({
+    this.skyDomeMat = new THREE.MeshBasicMaterial({
       map: getMediterraneanSkyTexture(),
+      color: 0xffffff,
       side: THREE.BackSide,
       fog: false,
       depthWrite: false,
     });
-    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    const skyDome = new THREE.Mesh(skyGeo, this.skyDomeMat);
     skyDome.rotation.y = Math.PI * 0.25;
     this.root.add(skyDome);
 
     const sunTex = getSunGlowTexture();
-    const sunHalo = new THREE.Sprite(
+    this.sunHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: sunTex,
         color: 0xffdf9a,
@@ -146,11 +165,11 @@ export class MaltaDiorama {
         depthWrite: false,
       })
     );
-    sunHalo.position.set(240, 145, -520);
-    sunHalo.scale.set(210, 210, 1);
-    this.root.add(sunHalo);
+    this.sunHalo.position.set(240, 145, -520);
+    this.sunHalo.scale.set(210, 210, 1);
+    this.root.add(this.sunHalo);
 
-    const sunCore = new THREE.Sprite(
+    this.sunCore = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: sunTex,
         color: 0xfff8de,
@@ -161,9 +180,92 @@ export class MaltaDiorama {
         depthWrite: false,
       })
     );
-    sunCore.position.set(240, 145, -520);
-    sunCore.scale.set(46, 46, 1);
-    this.root.add(sunCore);
+    this.sunCore.position.set(240, 145, -520);
+    this.sunCore.scale.set(46, 46, 1);
+    this.root.add(this.sunCore);
+
+    // Moon sprites for starry Mediterranean night mode
+    this.moonHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: sunTex,
+        color: 0x92b8f5,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        depthWrite: false,
+      })
+    );
+    this.moonHalo.position.set(240, 165, -520);
+    this.moonHalo.scale.set(140, 140, 1);
+    this.moonHalo.visible = false;
+    this.root.add(this.moonHalo);
+
+    this.moonCore = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: sunTex,
+        color: 0xe6f0ff,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        depthWrite: false,
+      })
+    );
+    this.moonCore.position.set(240, 165, -520);
+    this.moonCore.scale.set(32, 32, 1);
+    this.moonCore.visible = false;
+    this.root.add(this.moonCore);
+
+    // Subtle twinkling star field across the upper hemisphere (visible only in night mode)
+    const starCount = 360;
+    const starPos = new Float32Array(starCount * 3);
+    this.starBaseColors = new Float32Array(starCount * 3);
+    const starColors = new Float32Array(starCount * 3);
+    this.starPhases = new Float32Array(starCount);
+    let starSeed = 91;
+    const starRand = (): number => {
+      starSeed = (starSeed * 1664525 + 1013904223) % 4294967296;
+      return starSeed / 4294967296;
+    };
+    const tmpStarCol = new THREE.Color();
+    for (let i = 0; i < starCount; i++) {
+      const theta = starRand() * Math.PI * 2;
+      const phi = Math.acos(0.06 + starRand() * 0.92); // upper sky dome
+      const r = 790 + starRand() * 70;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+      const tintPick = starRand();
+      if (tintPick < 0.22) tmpStarCol.setHex(0xffe6b3);
+      else if (tintPick < 0.45) tmpStarCol.setHex(0xcbe0ff);
+      else tmpStarCol.setHex(0xffffff);
+
+      const brightness = 0.55 + starRand() * 0.45;
+      this.starBaseColors[i * 3] = tmpStarCol.r * brightness;
+      this.starBaseColors[i * 3 + 1] = tmpStarCol.g * brightness;
+      this.starBaseColors[i * 3 + 2] = tmpStarCol.b * brightness;
+      starColors[i * 3] = this.starBaseColors[i * 3];
+      starColors[i * 3 + 1] = this.starBaseColors[i * 3 + 1];
+      starColors[i * 3 + 2] = this.starBaseColors[i * 3 + 2];
+      this.starPhases[i] = starRand() * Math.PI * 2;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+    const starMat = new THREE.PointsMaterial({
+      size: 4.2,
+      sizeAttenuation: true,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      fog: false,
+      depthWrite: false,
+    });
+    this.starsPoints = new THREE.Points(starGeo, starMat);
+    this.starsPoints.visible = false;
+    this.root.add(this.starsPoints);
 
     // Shimmering sun-glint reflection band extending from the archipelago toward the horizon sun
     const glintGeo = new THREE.PlaneGeometry(46, 420);
@@ -193,9 +295,9 @@ export class MaltaDiorama {
     const uvs: number[] = [];
     const indices: number[] = [];
 
-    const nearCol = new THREE.Color(0x1a94bc);
-    const midCol = new THREE.Color(0x1171a1);
-    const farCol = new THREE.Color(0x328cbd);
+    const nearCol = new THREE.Color(PALETTE.SEA_FOAM).lerp(new THREE.Color(0x1a94bc), 0.7);
+    const midCol = new THREE.Color(PALETTE.HARBOUR_BLUE).lerp(new THREE.Color(0x1171a1), 0.65);
+    const farCol = new THREE.Color(PALETTE.HARBOUR_BLUE);
     const tmpCol = new THREE.Color();
 
     for (let rIdx = 0; rIdx < radii.length; rIdx++) {
@@ -249,14 +351,14 @@ export class MaltaDiorama {
     this.seaTex = getSeaSparkleTexture().clone();
     this.seaTex.needsUpdate = true;
 
-    const seaMat = new THREE.MeshStandardMaterial({
+    this.seaMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: this.seaTex,
       roughness: 0.24,
       metalness: 0.2,
       flatShading: false,
     });
-    this.seaMesh = new THREE.Mesh(seaGeo, seaMat);
+    this.seaMesh = new THREE.Mesh(seaGeo, this.seaMat);
     this.seaMesh.position.y = SEA_LEVEL;
     this.seaMesh.receiveShadow = true;
     this.root.add(this.seaMesh);
@@ -267,16 +369,16 @@ export class MaltaDiorama {
    * framing Malta smoothly in the central Mediterranean sea.
    */
   private buildDistantCountries(): void {
-    const sicilyMat = new THREE.MeshStandardMaterial({
+    this.sicilyMat = new THREE.MeshStandardMaterial({
       color: 0x7b98aa,
       roughness: 0.92,
       flatShading: false,
     });
-    const etnaSnowMat = new THREE.MeshStandardMaterial({
+    this.etnaSnowMat = new THREE.MeshStandardMaterial({
       color: 0xdbe9f2,
       roughness: 0.78,
     });
-    const africaMat = new THREE.MeshStandardMaterial({
+    this.africaMat = new THREE.MeshStandardMaterial({
       color: 0x9aa4a0,
       roughness: 0.95,
     });
@@ -291,16 +393,16 @@ export class MaltaDiorama {
       [118, -318, 46, 8.0, 20],
     ];
     for (const [rx, rz, rw, rh, rd] of ridgeSpecs) {
-      const m = new THREE.Mesh(new THREE.ConeGeometry(rw, rh * 1.4, 7), sicilyMat);
+      const m = new THREE.Mesh(new THREE.ConeGeometry(rw, rh * 1.4, 7), this.sicilyMat);
       m.scale.set(1.0, 1.0, rd / rw);
       m.position.set(rx, SEA_LEVEL + rh * 0.38, rz);
       sicilyGroup.add(m);
     }
 
     // Iconic Mount Etna silhouette rising faintly on the distant Sicilian horizon
-    const etnaBody = new THREE.Mesh(new THREE.ConeGeometry(34, 24, 9), sicilyMat);
+    const etnaBody = new THREE.Mesh(new THREE.ConeGeometry(34, 24, 9), this.sicilyMat);
     etnaBody.position.set(34, SEA_LEVEL + 11.5, -315);
-    const etnaCap = new THREE.Mesh(new THREE.ConeGeometry(10.5, 7.5, 9), etnaSnowMat);
+    const etnaCap = new THREE.Mesh(new THREE.ConeGeometry(10.5, 7.5, 9), this.etnaSnowMat);
     etnaCap.position.set(34, SEA_LEVEL + 20.2, -315);
     sicilyGroup.add(etnaBody, etnaCap);
     this.islandGroup.add(sicilyGroup);
@@ -313,7 +415,7 @@ export class MaltaDiorama {
       [-125, 295, 54, 6.8],
       [-270, 150, 48, 6.0],
     ] as [number, number, number, number][]) {
-      const dune = new THREE.Mesh(new THREE.ConeGeometry(tr, th * 1.3, 8), africaMat);
+      const dune = new THREE.Mesh(new THREE.ConeGeometry(tr, th * 1.3, 8), this.africaMat);
       dune.scale.set(1.1, 1.0, 0.45);
       dune.position.set(tx, SEA_LEVEL + th * 0.34, tz);
       tunisiaGroup.add(dune);
@@ -716,11 +818,12 @@ export class MaltaDiorama {
   }
 
   private buildLandmarks(): void {
-    const bastionMat = new THREE.MeshStandardMaterial({ color: 0xe6cb8f, roughness: 0.78 });
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xedd6a4, roughness: 0.78 });
-    const facadeMat = new THREE.MeshStandardMaterial({ color: 0xf4e2bb, roughness: 0.8 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0xc97b52, roughness: 0.68 });
-    const domeMat = new THREE.MeshStandardMaterial({ color: 0xb94f3a, roughness: 0.58 });
+    const bastionMat = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.78 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE_WARM, roughness: 0.78 });
+    const facadeMat = new THREE.MeshStandardMaterial({ color: PALETTE.WARM_CREAM, roughness: 0.8 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: PALETTE.TERRACOTTA, roughness: 0.68 });
+    const domeMat = new THREE.MeshStandardMaterial({ color: PALETTE.TERRACOTTA, roughness: 0.58 });
+    const balconyAccentMat = new THREE.MeshStandardMaterial({ color: PALETTE.BALCONY_GREEN, roughness: 0.65 });
     const bronzeDomeMat = new THREE.MeshStandardMaterial({ color: 0x9c8266, roughness: 0.52 });
     const lighthouseMat = new THREE.MeshStandardMaterial({ color: 0xf7f5ee, roughness: 0.5 });
 
@@ -767,7 +870,7 @@ export class MaltaDiorama {
 
       const cap = new THREE.Mesh(
         new THREE.BoxGeometry(bw * 0.88, 0.035, bd * 0.88),
-        warmRoof ? roofMat : bastionMat
+        warmRoof ? roofMat : balconyAccentMat
       );
       cap.position.set(bx, 0.27 + bh, bz);
       vallettaBase.add(cap);
@@ -901,18 +1004,103 @@ export class MaltaDiorama {
     this.islandGroup.add(mostaDrum, mostaDome);
   }
 
+  private buildCityLights(): void {
+    this.cityLightsGroup.visible = false;
+    this.islandGroup.add(this.cityLightsGroup);
+
+    const bulbGeo = new THREE.SphereGeometry(0.055, 6, 5);
+    const haloGeo = new THREE.CircleGeometry(0.24, 14);
+    haloGeo.rotateX(-Math.PI / 2);
+
+    const warmAmberMat = new THREE.MeshBasicMaterial({ color: PALETTE.NIGHT_LAMP });
+    const warmGoldMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+    const softOrangeMat = new THREE.MeshBasicMaterial({ color: 0xffa64d });
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.NIGHT_LAMP,
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mats = [warmAmberMat, warmGoldMat, softOrangeMat];
+
+    const addTownCluster = (
+      cx: number,
+      cz: number,
+      spreadX: number,
+      spreadZ: number,
+      count: number,
+      seedOffset: number,
+      hasHalo = true
+    ) => {
+      if (hasHalo) {
+        const hy = Math.max(0.08, this.sampleIslandHeight(cx, cz));
+        const halo = new THREE.Mesh(haloGeo, haloMat.clone());
+        halo.position.set(cx, hy + 0.08, cz);
+        const baseScale = 0.9 + Math.min(1.6, count * 0.11);
+        halo.scale.setScalar(baseScale);
+        this.cityLightsGroup.add(halo);
+        this.cityLightHalos.push({ mesh: halo, baseScale, phase: seedOffset * 0.7 });
+      }
+
+      let s = 131 + seedOffset * 37;
+      const rand = (): number => {
+        s = (s * 1664525 + 1013904223) % 4294967296;
+        return s / 4294967296;
+      };
+
+      for (let i = 0; i < count; i++) {
+        const lx = cx + (rand() - 0.5) * spreadX;
+        const lz = cz + (rand() - 0.5) * spreadZ;
+        const ly = Math.max(0.06, this.sampleIslandHeight(lx, lz));
+        const bulb = new THREE.Mesh(bulbGeo, mats[i % mats.length]);
+        const sc = 0.65 + rand() * 0.75;
+        bulb.scale.setScalar(sc);
+        bulb.position.set(lx, ly + 0.09 + (i % 3) * 0.03, lz);
+        this.cityLightsGroup.add(bulb);
+      }
+    };
+
+    // Malta towns
+    addTownCluster(2.55, -1.45, 1.35, 0.75, 14, 1, true); // Valletta
+    addTownCluster(1.85, -2.15, 1.25, 0.55, 9, 2, true); // Sliema / St. Julian's
+    addTownCluster(0.85, -1.45, 0.9, 0.7, 7, 3, true); // Msida / UoM
+    addTownCluster(1.85, -0.25, 0.85, 0.65, 7, 4, true); // Marsa / Aldo Moro
+    addTownCluster(2.65, 0.95, 1.0, 0.85, 8, 5, true); // Paola / Raħal Ġdid
+    addTownCluster(3.35, -0.38, 0.75, 0.6, 6, 6, true); // Three Cities
+    addTownCluster(-2.15, -0.92, 1.05, 0.8, 8, 7, true); // Mosta
+    addTownCluster(-3.35, 1.32, 1.15, 0.9, 9, 8, true); // Rabat / Mdina
+
+    // Gozo & Comino
+    addTownCluster(-15.3, -5.6, 1.4, 1.0, 9, 9, true); // Victoria / Cittadella
+    addTownCluster(-12.9, -4.4, 0.65, 0.45, 4, 10, false); // Mġarr Harbour
+    addTownCluster(-11.45, -2.92, 0.2, 0.2, 2, 11, true); // Comino St. Mary's Lantern
+  }
+
   private buildMapBeacons(): void {
+    const ALL_MAP_IDS: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta', 'aldo_moro', 'rahal_gdid'];
+    const DEFAULT_DIORAMA_POS: Record<MapId, { x: number; z: number }> = {
+      valletta: { x: 2.38, z: -1.62 },
+      rabat: { x: -3.25, z: 1.38 },
+      uom: { x: 0.85, z: -1.45 },
+      mcast_mosta: { x: -2.15, z: -0.92 },
+      aldo_moro: { x: 1.85, z: -0.25 },
+      rahal_gdid: { x: 2.65, z: 0.95 },
+    };
     const colors: Record<MapId, number> = {
-      valletta: 0xffd147,
+      valletta: PALETTE.EURO_GOLD,
       rabat: 0x3ef29b,
       uom: 0xff6b57,
       mcast_mosta: 0x57d4ff,
+      aldo_moro: 0xff9f43,
+      rahal_gdid: 0xd47cff,
     };
 
-    (Object.keys(MAP_CONFIGS) as MapId[]).forEach((mapId) => {
-      const cfg = MAP_CONFIGS[mapId];
-      const bx = cfg.dioramaPos.x;
-      const bz = cfg.dioramaPos.z;
+    const configs = MAP_CONFIGS as Partial<Record<MapId, { dioramaPos?: { x: number; z: number } }>>;
+    ALL_MAP_IDS.forEach((mapId) => {
+      const pos = configs[mapId]?.dioramaPos ?? DEFAULT_DIORAMA_POS[mapId];
+      const bx = pos.x;
+      const bz = pos.z;
       const by = Math.max(0.25, this.sampleIslandHeight(bx, bz));
 
       const anchor = new THREE.Group();
@@ -1043,9 +1231,9 @@ export class MaltaDiorama {
       { cx: -13.2, cz: -2.5, rx: 0.7, rz: 0.55, yacht: true, speed: -0.32 }, // Blue Lagoon yacht
     ];
 
-    const blueMat = new THREE.MeshStandardMaterial({ color: 0x165aa6, roughness: 0.5 });
-    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf4c842, roughness: 0.5 });
-    const redMat = new THREE.MeshStandardMaterial({ color: 0xd93b3b, roughness: 0.5 });
+    const blueMat = new THREE.MeshStandardMaterial({ color: PALETTE.HARBOUR_BLUE, roughness: 0.5 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.5 });
+    const redMat = new THREE.MeshStandardMaterial({ color: PALETTE.TERRACOTTA, roughness: 0.5 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf9fafb, roughness: 0.45 });
     const wakeMat = new THREE.MeshBasicMaterial({
       color: 0xeaf9ff,
@@ -1146,6 +1334,7 @@ export class MaltaDiorama {
       opacity,
       depthWrite: false,
     });
+    this.cloudMats.push({ mat: cloudMat, warmTint, baseOpacity: opacity });
     const g = new THREE.Group();
     const puffs: [number, number, number, number, number, number][] = [
       [0, 0, 0, 1.65, 0.62, 1.0],
@@ -1211,6 +1400,40 @@ export class MaltaDiorama {
     }
   }
 
+  setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    if (enabled) {
+      this.skyDomeMat.map = null;
+      this.skyDomeMat.color.setHex(PALETTE.NIGHT_SKY);
+      this.seaMat.color.setHex(0x284366);
+      this.sicilyMat.color.setHex(0x1f2d42);
+      this.etnaSnowMat.color.setHex(0x3f5370);
+      this.africaMat.color.setHex(0x202a3b);
+      (this.sunGlintMesh.material as THREE.MeshBasicMaterial).color.setHex(0x9ec0f2);
+    } else {
+      this.skyDomeMat.map = getMediterraneanSkyTexture();
+      this.skyDomeMat.color.setHex(0xffffff);
+      this.seaMat.color.setHex(0xffffff);
+      this.sicilyMat.color.setHex(0x7b98aa);
+      this.etnaSnowMat.color.setHex(0xdbe9f2);
+      this.africaMat.color.setHex(0x9aa4a0);
+      (this.sunGlintMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffeeb8);
+    }
+    this.skyDomeMat.needsUpdate = true;
+
+    this.sunHalo.visible = !enabled;
+    this.sunCore.visible = !enabled;
+    this.moonHalo.visible = enabled;
+    this.moonCore.visible = enabled;
+    this.starsPoints.visible = enabled;
+    this.cityLightsGroup.visible = enabled;
+
+    for (const c of this.cloudMats) {
+      c.mat.color.setHex(enabled ? 0x1a2840 : c.warmTint ? 0xfff5e4 : 0xffffff);
+      c.mat.opacity = enabled ? c.baseOpacity * 0.42 : c.baseOpacity;
+    }
+  }
+
   getTritonWorldPosition(target = new THREE.Vector3()): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
     return this.tritonAnchor.getWorldPosition(target);
@@ -1238,7 +1461,28 @@ export class MaltaDiorama {
     this.seaTex.offset.x = (this.elapsed * 0.012) % 1;
     this.seaTex.offset.y = (this.elapsed * 0.008) % 1;
     (this.sunGlintMesh.material as THREE.MeshBasicMaterial).opacity =
-      0.3 + Math.sin(this.elapsed * 1.6) * 0.05;
+      (this.nightMode ? 0.14 : 0.3) + Math.sin(this.elapsed * 1.6) * 0.04;
+
+    if (this.nightMode && this.starsPoints.visible) {
+      const colorAttr = this.starsPoints.geometry.getAttribute('color') as THREE.BufferAttribute;
+      for (let i = 0; i < this.starPhases.length; i++) {
+        const twinkle = 0.72 + 0.28 * Math.sin(this.elapsed * 2.1 + this.starPhases[i]);
+        colorAttr.setXYZ(
+          i,
+          this.starBaseColors[i * 3] * twinkle,
+          this.starBaseColors[i * 3 + 1] * twinkle,
+          this.starBaseColors[i * 3 + 2] * twinkle
+        );
+      }
+      colorAttr.needsUpdate = true;
+    }
+
+    if (this.nightMode) {
+      for (const h of this.cityLightHalos) {
+        const s = h.baseScale * (0.94 + Math.sin(this.elapsed * 2.4 + h.phase) * 0.08);
+        h.mesh.scale.setScalar(s);
+      }
+    }
 
     for (let i = 0; i < this.foamMeshes.length; i++) {
       const foam = this.foamMeshes[i];
@@ -1264,11 +1508,30 @@ export class MaltaDiorama {
       ref.diamond.scale.setScalar(targetScale * pulse);
       ref.diamond.rotation.y += dt * (isSelected ? 3.2 : 1.6);
       ref.diamond.position.y = (this.showAllBeacons ? 1.4 : 1.1) + Math.sin(this.elapsed * 3.0 + ref.anchor.position.x) * 0.1;
+      const diamondMat = ref.diamond.material as THREE.MeshStandardMaterial;
+      diamondMat.emissiveIntensity = this.nightMode
+        ? isSelected
+          ? 2.1
+          : isHovered
+            ? 1.75
+            : 1.35
+        : isSelected
+          ? 0.9
+          : 0.65;
       const rScale = (isSelected ? 1.6 : isHovered ? 1.35 : 1.0) * (1 + ((this.elapsed * 0.9) % 1) * 0.9);
       ref.ring.scale.set(rScale, rScale, 1);
-      (ref.ring.material as THREE.MeshBasicMaterial).opacity = (1 - ((this.elapsed * 0.9) % 1)) * (isSelected ? 0.95 : 0.68);
-      ref.beam.visible = this.showAllBeacons;
-      (ref.beam.material as THREE.MeshBasicMaterial).opacity = isSelected ? 0.78 : isHovered ? 0.6 : 0.32;
+      (ref.ring.material as THREE.MeshBasicMaterial).opacity =
+        (1 - ((this.elapsed * 0.9) % 1)) * (isSelected ? 0.95 : this.nightMode ? 0.85 : 0.68);
+      ref.beam.visible = this.showAllBeacons || this.nightMode;
+      (ref.beam.material as THREE.MeshBasicMaterial).opacity = isSelected
+        ? this.nightMode
+          ? 0.92
+          : 0.78
+        : isHovered
+          ? 0.65
+          : this.nightMode
+            ? 0.45
+            : 0.32;
     }
 
     for (const b of this.boats) {

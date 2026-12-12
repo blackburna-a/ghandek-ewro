@@ -1,5 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
-import type { ClassId, DifficultyId, LobbyMember, MapId, NetMessage, NetRole } from '../types';
+import type { ClassCustomisation, ClassId, DifficultyId, LobbyMember, MapId, NetMessage, NetRole } from '../types';
 
 const ROOM_PREFIX = 'ghandek-ewro-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -41,6 +41,7 @@ export class MultiplayerManager {
 
   private localName = 'Student';
   private localClassId: ClassId = 'ict';
+  private localCustomisation?: ClassCustomisation;
   private readonly callbacks: MultiplayerCallbacks;
 
   constructor(callbacks: MultiplayerCallbacks) {
@@ -72,12 +73,14 @@ export class MultiplayerManager {
     difficulty: DifficultyId,
     seed: string,
     mapId: MapId = 'valletta',
-    nightMode = false
+    nightMode = false,
+    customisation?: ClassCustomisation
   ): void {
     this.leaveRoom(false);
 
     this.localName = playerName.trim() || 'MCAST Host';
     this.localClassId = classId;
+    this.localCustomisation = customisation;
     this.hostDifficulty = difficulty;
     this.hostSeed = seed;
     this.hostMapId = mapId;
@@ -96,7 +99,7 @@ export class MultiplayerManager {
       if (this.peer !== peer) return;
       this.isConnecting = false;
       this.localPeerId = id;
-      this.members = [{ id, name: this.localName, classId: this.localClassId, isHost: true }];
+      this.members = [{ id, name: this.localName, classId: this.localClassId, isHost: true, customisation: this.localCustomisation }];
       this.statusText = `Room ${this.roomCode} ready — Share code with friends!`;
       this.callbacks.onLobbyUpdated();
     });
@@ -141,12 +144,14 @@ export class MultiplayerManager {
           if (existing) {
             existing.name = cleanName;
             existing.classId = msg.classId;
+            if (msg.customisation) existing.customisation = msg.customisation;
           } else {
             this.members.push({
               id: conn.peer,
               name: cleanName,
               classId: msg.classId,
               isHost: false,
+              customisation: msg.customisation,
             });
           }
           this.broadcastLobbyState();
@@ -178,7 +183,7 @@ export class MultiplayerManager {
     });
   }
 
-  joinRoom(code: string, playerName: string, classId: ClassId): void {
+  joinRoom(code: string, playerName: string, classId: ClassId, customisation?: ClassCustomisation): void {
     const cleanCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (cleanCode.length < 4) {
       this.statusText = 'Enter a valid 5-character room code.';
@@ -189,6 +194,7 @@ export class MultiplayerManager {
     this.leaveRoom(false);
     this.localName = playerName.trim() || 'MCAST Friend';
     this.localClassId = classId;
+    this.localCustomisation = customisation;
     this.role = 'client';
     this.roomCode = cleanCode;
     this.isConnecting = true;
@@ -231,6 +237,7 @@ export class MultiplayerManager {
           type: 'hello',
           name: this.localName,
           classId: this.localClassId,
+          customisation: this.localCustomisation,
         });
         this.callbacks.onLobbyUpdated();
       });
@@ -284,14 +291,16 @@ export class MultiplayerManager {
     this.callbacks.onLobbyUpdated();
   }
 
-  updateLocalProfile(name: string, classId: ClassId): void {
+  updateLocalProfile(name: string, classId: ClassId, customisation?: ClassCustomisation): void {
     this.localName = name.trim() || 'Student';
     this.localClassId = classId;
+    if (customisation !== undefined) this.localCustomisation = customisation;
     if (this.role === 'host') {
       const me = this.members.find((m) => m.id === this.localPeerId);
       if (me) {
         me.name = this.localName;
         me.classId = classId;
+        if (customisation !== undefined) me.customisation = customisation;
       }
       this.broadcastLobbyState();
       this.callbacks.onLobbyUpdated();
@@ -300,6 +309,7 @@ export class MultiplayerManager {
         type: 'update_profile',
         name: this.localName,
         classId,
+        customisation: this.localCustomisation,
       });
     }
   }

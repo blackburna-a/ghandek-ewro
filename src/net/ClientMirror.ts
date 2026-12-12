@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import type {
   BeggarType,
   CharacterVisualHandle,
+  ClassCustomisation,
   ClassId,
+  LobbyMember,
   PickupBannerTheme,
   SnapshotPlayer,
   WorldSnapshot,
 } from '../types';
-import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
+import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import {
   EffectsManager,
   applyObjectOpacity,
@@ -24,6 +26,8 @@ interface MirrorPlayer {
   classId: ClassId;
   visual: CharacterVisualHandle;
   reviveRing: THREE.Mesh;
+  flashlightGroup: THREE.Group;
+  flashlightOn: boolean;
   targetX: number;
   targetZ: number;
   vx: number;
@@ -81,6 +85,7 @@ export class ClientMirror {
   private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; bob: number; special: boolean }>();
   private hazards = new Map<number, THREE.Mesh>();
   private vendorMesh: THREE.Group | null = null;
+  private memberCustomisations = new Map<string, ClassCustomisation>();
   private animElapsed = 0;
 
   latestSnapshot: WorldSnapshot | null = null;
@@ -93,9 +98,51 @@ export class ClientMirror {
     this.sound = sound;
   }
 
+  setLobbyMembers(members: LobbyMember[]): void {
+    this.memberCustomisations.clear();
+    for (const m of members) {
+      if (m.customisation) {
+        this.memberCustomisations.set(m.id, m.customisation);
+      }
+    }
+  }
+
+  private buildFlashlightGroup(): THREE.Group {
+    const g = new THREE.Group();
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(5.8, 15.2, 22, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe49e,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    cone.rotation.x = -Math.PI / 2;
+    cone.position.set(0, 1.05, 7.6);
+    const groundBeam = new THREE.Mesh(
+      new THREE.CircleGeometry(14.5, 22, Math.PI * 0.5 - 0.44, 0.88),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe6a3,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    groundBeam.rotation.x = -Math.PI / 2;
+    groundBeam.position.set(0, 0.05, 0);
+    g.add(cone, groundBeam);
+    g.visible = false;
+    return g;
+  }
+
   clear(): void {
     for (const p of this.players.values()) {
       this.root.remove(p.visual.root);
+      disposeCharacterVisual(p.visual);
       disposeObject3D(p.visual.root);
       for (const c of p.orbitCards) {
         this.root.remove(c);
@@ -105,7 +152,7 @@ export class ClientMirror {
     this.players.clear();
     for (const b of this.beggars.values()) {
       this.root.remove(b.visual.root);
-      disposeObject3D(b.visual.root);
+      disposeCharacterVisual(b.visual);
     }
     this.beggars.clear();
     for (const pr of this.projectiles.values()) {
@@ -145,7 +192,8 @@ export class ClientMirror {
       seenPlayers.add(sp.id);
       let mp = this.players.get(sp.id);
       if (!mp) {
-        const visual = createStudentMesh(sp.classId);
+        const custom = sp.customisation ?? this.memberCustomisations.get(sp.id);
+        const visual = createStudentMesh(sp.classId, custom);
         visual.root.position.set(sp.x, 0, sp.z);
         const reviveRing = new THREE.Mesh(
           new THREE.RingGeometry(0.9, 1.25, 24),
@@ -155,12 +203,17 @@ export class ClientMirror {
         reviveRing.position.y = 0.05;
         reviveRing.visible = false;
         visual.root.add(reviveRing);
+        const flashlightGroup = this.buildFlashlightGroup();
+        flashlightGroup.visible = Boolean(sp.flashlightOn) && !sp.downed;
+        visual.root.add(flashlightGroup);
         this.root.add(visual.root);
         mp = {
           id: sp.id,
           classId: sp.classId,
           visual,
           reviveRing,
+          flashlightGroup,
+          flashlightOn: Boolean(sp.flashlightOn),
           targetX: sp.x,
           targetZ: sp.z,
           vx: sp.vx ?? 0,
@@ -193,6 +246,7 @@ export class ClientMirror {
       mp.moving = sp.moving;
       mp.downed = sp.downed;
       mp.flash = sp.flash;
+      mp.flashlightOn = Boolean(sp.flashlightOn);
       mp.cigTimer = sp.cigTimer ?? 0;
       mp.skateTimer = sp.skateTimer ?? 0;
 
@@ -223,6 +277,7 @@ export class ClientMirror {
     for (const [id, mp] of this.players.entries()) {
       if (!seenPlayers.has(id)) {
         this.root.remove(mp.visual.root);
+        disposeCharacterVisual(mp.visual);
         disposeObject3D(mp.visual.root);
         for (const c of mp.orbitCards) {
           this.root.remove(c);
@@ -268,7 +323,7 @@ export class ClientMirror {
     for (const [id, mb] of this.beggars.entries()) {
       if (!seenBeggars.has(id)) {
         this.root.remove(mb.visual.root);
-        disposeObject3D(mb.visual.root);
+        disposeCharacterVisual(mb.visual);
         this.beggars.delete(id);
       }
     }
@@ -561,6 +616,8 @@ export class ClientMirror {
         }
       }
       p.reviveRing.visible = p.downed;
+      p.flashlightGroup.visible = p.flashlightOn && !p.downed;
+      p.flashlightGroup.rotation.y = p.facing;
       if (p.visual.aimIndicator) {
         p.visual.aimIndicator.visible = !p.downed;
         p.visual.aimIndicator.rotation.y = p.facing;

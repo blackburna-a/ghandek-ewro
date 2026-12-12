@@ -1,13 +1,18 @@
 import * as THREE from 'three';
 import type { ArenaObstacle, MapId } from '../types';
+import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  createMalteseBuilding,
+  createParkedCarMesh,
   createPastryStallMesh,
   createPoliceBarrier,
+  createRoadSign,
   createStreetLampMesh,
   createTallinjaBusMesh,
   createTreeMesh,
+  updateHazardBlinkers,
 } from './ArenaProps';
 import {
   getLimestonePlazaTexture,
@@ -31,6 +36,12 @@ export class UomCampusArena implements GameArena {
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
   private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
+  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
+  private readonly nightVehicleGroups: THREE.Group[] = [];
+  private readonly hazardMeshes: THREE.Mesh[] = [];
+  private readonly nightMoonFill = new THREE.AmbientLight(0x5274a8, 0);
+  private nightMode = false;
   private heroBus!: THREE.Group;
   private extractionPad!: THREE.Group;
   private extractionRing!: THREE.Mesh;
@@ -45,6 +56,7 @@ export class UomCampusArena implements GameArena {
   private readonly maxZ = 38;
 
   constructor() {
+    this.root.add(this.nightMoonFill);
     this.buildCampusGroundAndTriangle();
     this.buildCampusArchitecture();
     this.buildWaitingBusAndBarriers();
@@ -52,7 +64,7 @@ export class UomCampusArena implements GameArena {
 
   private buildCampusGroundAndTriangle(): void {
     const lawnMat = new THREE.MeshStandardMaterial({ color: 0x5c853b, roughness: 0.92 });
-    const outerLawn = new THREE.Mesh(new THREE.PlaneGeometry(440, 440), lawnMat);
+    const outerLawn = new THREE.Mesh(new THREE.PlaneGeometry(680, 680), lawnMat);
     outerLawn.rotation.x = -Math.PI / 2;
     outerLawn.position.y = -0.38;
     outerLawn.receiveShadow = true;
@@ -105,13 +117,22 @@ export class UomCampusArena implements GameArena {
       z: 30,
       radius: 3.4,
       label: 'UoM Triangle Island',
+      height: 0.42,
+      blocksProjectiles: false,
     });
   }
 
   private buildCampusArchitecture(): void {
-    const uomStone = new THREE.MeshStandardMaterial({ color: 0xe7d6b3, roughness: 0.82 });
+    const uomStone = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.82 });
     const redAccent = new THREE.MeshStandardMaterial({ color: 0x8b1e24, roughness: 0.65 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x264359, roughness: 0.2, metalness: 0.25 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x264359,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+      metalness: 0.25,
+    });
+    this.nightWindowMats.push(glassMat);
     const signMat = new THREE.MeshBasicMaterial({ map: getUomSignTexture() });
 
     // North Campus Library & Gateway Clock/Main Block (z = -38)
@@ -143,7 +164,42 @@ export class UomCampusArena implements GameArena {
     obelisk.position.set(0, 3.2, -8);
     obelisk.castShadow = true;
     this.root.add(plinth, obelisk);
-    this.staticObstacles.push({ kind: 'circle', x: 0, z: -8, radius: 3.6, label: 'Quad Monument' });
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: 0,
+      z: -8,
+      radius: 3.6,
+      label: 'Quad Monument',
+      height: 5.9,
+      blocksProjectiles: true,
+    });
+
+    // Limestone quadrangle benches (low obstacles — projectiles fly over)
+    for (const [bx, bz, ry] of [
+      [-9, -8, Math.PI / 2],
+      [9, -8, Math.PI / 2],
+      [0, -18, 0],
+      [0, 12, 0],
+    ] as [number, number, number][]) {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.55, 0.95), uomStone);
+      bench.position.set(bx, 0.275, bz);
+      bench.rotation.y = ry;
+      bench.castShadow = true;
+      bench.receiveShadow = true;
+      this.root.add(bench);
+      const hw = Math.abs(Math.cos(ry)) * 1.6 + Math.abs(Math.sin(ry)) * 0.48;
+      const hd = Math.abs(Math.sin(ry)) * 1.6 + Math.abs(Math.cos(ry)) * 0.48;
+      this.staticObstacles.push({
+        kind: 'box',
+        minX: bx - hw,
+        maxX: bx + hw,
+        minZ: bz - hd,
+        maxZ: bz + hd,
+        label: 'Campus Bench',
+        height: 0.55,
+        blocksProjectiles: false,
+      });
+    }
 
     // Courtyard palm/olive planters
     for (const [tx, tz] of [
@@ -159,7 +215,15 @@ export class UomCampusArena implements GameArena {
       tree.position.set(tx, 0, tz);
       this.root.add(tree);
       if (tx !== 0 || tz !== 29) {
-        this.staticObstacles.push({ kind: 'circle', x: tx, z: tz, radius: 1.45, label: 'Campus Tree' });
+        this.staticObstacles.push({
+          kind: 'circle',
+          x: tx,
+          z: tz,
+          radius: 1.45,
+          label: 'Campus Tree',
+          height: 0.72,
+          blocksProjectiles: false,
+        });
       }
     }
 
@@ -175,6 +239,70 @@ export class UomCampusArena implements GameArena {
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
+      this.lampPools.push(lamp.lightPool);
+    }
+
+    // Humorous Maltese bus-bay sign at Msida Triangle
+    const busSign = createRoadSign('ROUTE 120 / X2\nDRIVER AT PASTIZZI', PALETTE.DANGER_RED);
+    busSign.position.set(-10.5, 0, 26.5);
+    this.root.add(busSign);
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: -10.5,
+      z: 26.5,
+      radius: 0.45,
+      label: 'Bus Bay Sign',
+      height: 2.8,
+      blocksProjectiles: false,
+    });
+
+    // Surrounding Msida / Tal-Qroqq Maltese townhouses & campus skyline silhouettes (eliminates void edges)
+    const balconyPalette = [PALETTE.BALCONY_GREEN, PALETTE.TERRACOTTA, PALETTE.HARBOUR_BLUE];
+    for (let i = 0; i < 8; i++) {
+      const sx = -56 + i * 16;
+      const b = createMalteseBuilding({
+        width: 12,
+        height: 11 + (i % 3) * 3,
+        depth: 10,
+        balconyColor: balconyPalette[i % 3],
+      });
+      b.group.position.set(sx, 0, 56);
+      b.group.rotation.y = Math.PI;
+      this.root.add(b.group);
+      this.nightWindowMats.push(...b.windowMats);
+    }
+
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const dist = 115 + (i % 3) * 18;
+      const bh = 14 + (i % 4) * 3.5;
+      const farBlock = new THREE.Mesh(
+        new THREE.BoxGeometry(24, bh, 18),
+        i % 2 === 0 ? uomStone : facade
+      );
+      farBlock.position.set(Math.cos(a) * dist, bh * 0.5 - 0.3, Math.sin(a) * dist);
+      farBlock.rotation.y = -a + Math.PI / 2;
+      this.root.add(farBlock);
+    }
+
+    // Lecturer/student cars along outer Tal-Qroqq road with night headlights & hazards
+    for (const [cx, cz, ry, col, hl, haz] of [
+      [-28, 42, Math.PI / 2, PALETTE.HARBOUR_BLUE, true, false],
+      [26, 42, -Math.PI / 2, PALETTE.TERRACOTTA, true, true],
+      [-43, 30, 0, 0xf4f6f8, false, true],
+    ] as [number, number, number, number, boolean, boolean][]) {
+      const car = createParkedCarMesh(col, {
+        hasHeadlights: hl,
+        hasHazards: haz,
+        nightMode: this.nightMode,
+      });
+      car.position.set(cx, 0, cz);
+      car.rotation.y = ry;
+      this.root.add(car);
+      this.nightVehicleGroups.push(car);
+      if (Array.isArray(car.userData.hazardMeshes)) {
+        this.hazardMeshes.push(...(car.userData.hazardMeshes as THREE.Mesh[]));
+      }
     }
 
     // Purely cosmetic Pastizzi & Imqaret stalls around UoM campus entrance & side walkways (no colliders)
@@ -206,6 +334,8 @@ export class UomCampusArena implements GameArena {
       minZ: 30.2,
       maxZ: 33.4,
       label: 'Waiting Campus Bus',
+      height: 3.3,
+      blocksProjectiles: true,
     });
 
     this.extractionPad = new THREE.Group();
@@ -293,8 +423,25 @@ export class UomCampusArena implements GameArena {
   }
 
   setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    this.nightMoonFill.intensity = enabled ? 0.48 : 0;
+
     for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.4 : 0.15;
+      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
+    }
+    for (const pool of this.lampPools) {
+      pool.visible = enabled;
+    }
+    for (const winMat of this.nightWindowMats) {
+      winMat.emissive.setHex(enabled ? PALETTE.NIGHT_LAMP : 0x000000);
+      winMat.emissiveIntensity = enabled ? 1.1 : 0;
+    }
+    for (const car of this.nightVehicleGroups) {
+      const fn = car.userData.setNightMode as ((on: boolean) => void) | undefined;
+      if (fn) fn(enabled);
+    }
+    if (!enabled) {
+      updateHazardBlinkers(this.hazardMeshes, 0, false);
     }
   }
 
@@ -332,6 +479,7 @@ export class UomCampusArena implements GameArena {
 
   update(dt: number): void {
     this.elapsed += dt;
+    updateHazardBlinkers(this.hazardMeshes, this.elapsed, this.nightMode);
     for (const npc of this.animatedNpcs) {
       npc.rightArm.rotation.x = Math.sin(this.elapsed * 2.4 + npc.phase) * 0.2 - 0.15;
       npc.head.rotation.y = Math.sin(this.elapsed * 1.3 + npc.phase) * 0.24;

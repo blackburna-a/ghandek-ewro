@@ -1,0 +1,261 @@
+import { createDefaultSave } from '../src/utils/storage';
+import { RunState } from '../src/game/RunState';
+import { WEAPONS } from '../src/data/upgrades';
+import { BEGGARS } from '../src/data/beggars';
+import { DIFFICULTIES } from '../src/data/config';
+import { buyScratchCard, claimScratchCard, buySuper5Entry, resolveSuper5Entry } from '../src/game/GambleSystem';
+
+// Polyfill minimal window.localStorage for storage helpers in Node
+if (typeof globalThis.window === 'undefined') {
+  const store = new Map<string, string>();
+  (globalThis as unknown as { window: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    },
+  };
+}
+
+function weaponDps(weaponId: keyof typeof WEAPONS, level: number, run: RunState): number {
+  const def = WEAPONS[weaponId];
+  const spec = def.levels[Math.min(level - 1, def.levels.length - 1)];
+  const cd = Math.max(0.14, spec.cooldown * run.stats.cooldownMult);
+  const dmg = spec.damage * run.stats.damageMult * run.getWeaponEffectiveMult(weaponId);
+  const avgCrit = 1 + run.stats.critChance * (run.stats.critMult - 1);
+  return Math.round((dmg * spec.count * avgCrit) / cd);
+}
+
+console.log('=== GĦANDEK EWRO? MEDITERRANEAN MAYHEM — BALANCE SIMULATION ===\n');
+
+const diff = DIFFICULTIES.rush_hour;
+const mobHpAt = (minute: number, baseHp = BEGGARS.classic.maxHp) => {
+  const timeMult = minute < 5 ? 0.5 + (minute / 5) * 0.5 : 1 + (minute - 5) * 0.14;
+  return Math.round(baseHp * diff.enemyHpMult * timeMult);
+};
+
+// Profile A: Early Vanilla Student (min 2, 1-2 upgrades, no equipment)
+const saveA = createDefaultSave();
+const runEarly = new RunState('SIM1', 'rush_hour', 'sports', saveA, 'valletta', false);
+runEarly.applyUpgradeOption({
+  id: 'wpn_baseball_bat',
+  kind: 'weapon',
+  weaponId: 'baseball_bat',
+  title: 'Bat',
+  subtitle: '',
+  description: '',
+  icon: '',
+  rarity: 'common',
+  rarityMult: 1.0,
+  nextLevel: 2,
+});
+console.log('[1] Early Vanilla (Min 2, Bat Lv.2):', {
+  dmgMult: +runEarly.stats.damageMult.toFixed(2),
+  critChance: +runEarly.stats.critChance.toFixed(2),
+  batDps: weaponDps('baseball_bat', 2, runEarly),
+  classicHpMin2: mobHpAt(2),
+  timeToKillSec: +(mobHpAt(2) / Math.max(1, weaponDps('baseball_bat', 2, runEarly))).toFixed(2),
+});
+
+// Profile B: Standard Mid/Late Build (NO Terranova, NO Gamble gear) — should comfortably clear Min 10–20
+const saveB = createDefaultSave();
+const runStd = new RunState('SIM2', 'rush_hour', 'sports', saveB, 'aldo_moro', false);
+runStd.level = 24;
+runStd.weapons.set('baseball_bat', 9);
+runStd.weapons.set('backpack_swing', 8);
+runStd.weapons.set('coin_toss', 7);
+runStd.relics = ['grip_tape', 'cisk_can', 'maltese_cross', 'kinnie_bottle'];
+runStd.relicLevels.set('grip_tape', 4);
+runStd.relicLevels.set('cisk_can', 4);
+runStd.relicLevels.set('maltese_cross', 3);
+runStd.relicLevels.set('kinnie_bottle', 3);
+runStd.recalculateStats(true);
+const stdTotalDps =
+  weaponDps('baseball_bat', 9, runStd) +
+  weaponDps('backpack_swing', 8, runStd) +
+  weaponDps('coin_toss', 7, runStd);
+console.log('[2] Standard No-Shop Late Build (Min 18, Lv.24):', {
+  maxHp: runStd.stats.maxHp,
+  armor: runStd.stats.armor,
+  dmgMult: +runStd.stats.damageMult.toFixed(2),
+  cooldownMult: +runStd.stats.cooldownMult.toFixed(2),
+  critChance: +runStd.stats.critChance.toFixed(2),
+  critMult: +runStd.stats.critMult.toFixed(2),
+  areaMult: +runStd.stats.areaMult.toFixed(2),
+  totalDps: stdTotalDps,
+  hustlerHpMin18: mobHpAt(18, BEGGARS.hustler_street.maxHp),
+  aldoKingpinHp: mobHpAt(18, BEGGARS.boss_aldo_kingpin.maxHp),
+});
+
+// Profile C: Full Terranova + Artisan Stuffat tal-Fenek vs Profile D: Full Gambling Legendaries
+const saveC = createDefaultSave();
+saveC.ownedGear = ['gear_moto_helmet', 'gear_terranova_bomber', 'gear_cross_pendant', 'gear_kinnie_cooler'];
+saveC.classCustomisation.sports = {
+  hairStyle: 'short',
+  hairColor: 0x261d17,
+  skinTone: 0xe2b38c,
+  faceStyle: 'determined',
+  facialHair: 'none',
+  statEquipment: {
+    hat: 'gear_moto_helmet',
+    outfit: 'gear_terranova_bomber',
+    jewelry: 'gear_cross_pendant',
+    backpack: 'gear_kinnie_cooler',
+  },
+  cosmeticEquipment: {},
+};
+const runTerranova = new RunState('SIM3', 'rush_hour', 'sports', saveC, 'aldo_moro', false, {
+  dishId: 'dish_stuffat_fenek',
+  dishName: 'Stuffat tal-Fenek',
+  quality: 'artisan',
+  bonuses: { damageMult: 0.11 * 1.55, critMult: 0.18 * 1.55 },
+});
+runTerranova.level = 24;
+runTerranova.weapons.set('baseball_bat', 9);
+runTerranova.weapons.set('backpack_swing', 8);
+runTerranova.weapons.set('coin_toss', 7);
+runTerranova.relics = ['grip_tape', 'cisk_can', 'maltese_cross', 'kinnie_bottle'];
+for (const r of runTerranova.relics) runTerranova.relicLevels.set(r, 4);
+runTerranova.recalculateStats(true);
+const terrTotalDps =
+  weaponDps('baseball_bat', 9, runTerranova) +
+  weaponDps('backpack_swing', 8, runTerranova) +
+  weaponDps('coin_toss', 7, runTerranova);
+
+const saveD = createDefaultSave();
+saveD.ownedGear = [
+  'gear_golden_beritta',
+  'gear_kinnie_jackpot_shades',
+  'gear_golden_pastizz_pack',
+  'gear_super5_jacket',
+  'gear_sovereign_chain',
+];
+saveD.classCustomisation.sports = {
+  hairStyle: 'short',
+  hairColor: 0x261d17,
+  skinTone: 0xe2b38c,
+  faceStyle: 'cool',
+  facialHair: 'none',
+  statEquipment: {
+    hat: 'gear_golden_beritta',
+    glasses: 'gear_kinnie_jackpot_shades',
+    backpack: 'gear_golden_pastizz_pack',
+    outfit: 'gear_super5_jacket',
+    jewelry: 'gear_sovereign_chain',
+  },
+  cosmeticEquipment: {},
+};
+const runGamble = new RunState('SIM4', 'rush_hour', 'sports', saveD, 'aldo_moro', false, {
+  dishId: 'dish_stuffat_fenek',
+  dishName: 'Stuffat tal-Fenek',
+  quality: 'artisan',
+  bonuses: { damageMult: 0.11 * 1.55, critMult: 0.18 * 1.55 },
+});
+runGamble.level = 24;
+runGamble.weapons.set('baseball_bat', 9);
+runGamble.weapons.set('backpack_swing', 8);
+runGamble.weapons.set('coin_toss', 7);
+runGamble.relics = ['grip_tape', 'cisk_can', 'maltese_cross', 'kinnie_bottle'];
+for (const r of runGamble.relics) runGamble.relicLevels.set(r, 4);
+runGamble.recalculateStats(true);
+const gambleTotalDps =
+  weaponDps('baseball_bat', 9, runGamble) +
+  weaponDps('backpack_swing', 8, runGamble) +
+  weaponDps('coin_toss', 7, runGamble);
+
+console.log('[3] Terranova + Artisan Meal DPS:', terrTotalDps, '| Armor:', runTerranova.stats.armor, '| MaxHP:', runTerranova.stats.maxHp);
+console.log('[4] Gambling Legendaries + Meal DPS:', gambleTotalDps, `(ratio vs Std: ${(gambleTotalDps / stdTotalDps).toFixed(2)}x)`);
+
+// Gambling Bad-Luck Protection & Scratch Card Monte Carlo Check
+console.log('\n=== GAMBLING VERIFICATION ===');
+const scratchSave = createDefaultSave();
+scratchSave.stipendju = 100000;
+const counts = { loss: 0, breakeven: 0, profit: 0, jackpot: 0 };
+for (let i = 0; i < 400; i++) {
+  const res = buyScratchCard(scratchSave, 'ticket_lucky_ewro');
+  if (res.card) {
+    counts[res.card.outcomeKind]++;
+    claimScratchCard(scratchSave, res.card.instanceId);
+  }
+}
+console.log('400 Lucky Ewro Scratch Cards distribution:', counts);
+
+// Verify Super 5 5th consecutive loss guarantees 80% return
+const s5Save = createDefaultSave();
+s5Save.stipendju = 5000;
+let streakWinTriggeredAt = -1;
+let lastPayout = 0;
+for (let attempt = 1; attempt <= 6; attempt++) {
+  s5Save.totalRuns += 1;
+  // Force bad-luck counter check via normal API when natural misses happen
+  const buy = buySuper5Entry(s5Save, [1, 2, 3, 4, 5], 45);
+  if (buy.entry) {
+    s5Save.totalRuns += 1;
+    // Simulate natural loss streak for first 4 attempts if needed? Let's test real resolveSuper5Entry!
+    const res = resolveSuper5Entry(s5Save, buy.entry.entryId);
+    const won = res.stipendju > 0 || Boolean(res.itemDef);
+    if (won && attempt <= 5) {
+      streakWinTriggeredAt = attempt;
+      lastPayout = res.stipendju;
+      break;
+    }
+  }
+}
+console.log('Super 5 check (first win in 6 attempts):', { streakWinTriggeredAt, lastPayout });
+
+// Explicit deterministic bad-luck 5th attempt check
+const s5Det = createDefaultSave();
+s5Det.stipendju = 1000;
+s5Det.super5.consecutiveLosses = 4;
+s5Det.super5.streakSpent = 180; // 4 * 45
+const buy5 = buySuper5Entry(s5Det, [10, 20, 30, 40, 50], 45);
+s5Det.totalRuns = buy5.entry!.eligibleAfterRunCount;
+const res5 = resolveSuper5Entry(s5Det, buy5.entry!.entryId);
+console.log('Super 5 5th consecutive loss guarantee (expected 80% of 225 = 180):', {
+  won: res5.stipendju > 0,
+  matches: res5.matches,
+  payoutStipendju: res5.stipendju,
+  resetLosses: s5Det.super5.consecutiveLosses,
+});
+
+// Verify Backwards-Compatible Save Migration + Cooking + Dual Layer Customisation
+import { loadSave } from '../src/utils/storage';
+import { buyMaypoleIngredient, buyTerranovaGear, equipStatGear, equipCosmeticGear, getEffectiveVisualGear } from '../src/game/EconomySystem';
+import { cookDish, selectPreRunDish, consumePreRunDishForRun } from '../src/game/CookingSystem';
+
+window.localStorage.setItem('ghandek_ewro_save_v1', JSON.stringify({
+  stipendju: 777,
+  unlockedClasses: ['sports', 'art'],
+  metaUpgrades: { max_hp: 3 },
+  selectedMap: 'rabat',
+  nightMode: true,
+}));
+const migrated = loadSave();
+console.log('\n=== SAVE MIGRATION & PROGRESSION LOOP CHECK ===');
+console.log('Migrated legacy save:', {
+  stipendju: migrated.stipendju,
+  nightMode: migrated.nightMode,
+  maxHpRank: migrated.metaUpgrades.max_hp,
+  hasInventory: typeof migrated.inventory === 'object',
+  hasSuper5: Array.isArray(migrated.super5.entries),
+});
+
+// Buy ingredients, cook Artisan Wudy Roll, select & consume
+buyMaypoleIngredient(migrated, 'ing_puff_pastry', 'artisan', 2);
+buyMaypoleIngredient(migrated, 'ing_wudy_sausage', 'artisan', 1);
+const cooked = cookDish(migrated, 'dish_wudy_roll', 'artisan');
+selectPreRunDish(migrated, { dishId: 'dish_wudy_roll', quality: 'artisan' });
+const activeMeal = consumePreRunDishForRun(migrated);
+console.log('Cooking Artisan Wudy Roll:', { cookedOk: cooked.ok, consumedMeal: activeMeal });
+
+// Dual-layer Stat vs Cosmetic override fallback test
+buyTerranovaGear(migrated, 'gear_moto_helmet');
+buyTerranovaGear(migrated, 'gear_bucket_hat');
+equipStatGear(migrated, 'sports', 'hat', 'gear_moto_helmet');
+const visBefore = getEffectiveVisualGear(migrated, 'sports');
+equipCosmeticGear(migrated, 'sports', 'hat', 'gear_bucket_hat');
+const visAfter = getEffectiveVisualGear(migrated, 'sports');
+console.log('Dual-layer visual override check:', {
+  fallbackUsesStatGear: visBefore.hat?.id === 'gear_moto_helmet',
+  cosmeticOverridesStatGear: visAfter.hat?.id === 'gear_bucket_hat',
+});

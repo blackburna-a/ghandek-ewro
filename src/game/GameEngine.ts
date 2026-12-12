@@ -12,6 +12,7 @@ import type {
   PickupBannerTheme,
   PlayerCombatStats,
   RouteOption,
+  RunCheckpoint,
   SaveData,
   ShopItem,
   UpgradeOption,
@@ -26,18 +27,30 @@ import {
 } from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
 import { buildKioskShopItems, buildVendorShopItems, RELICS, ROUTE_CHOICES, WEAPONS } from '../data/upgrades';
+import { AssetRegistry } from '../assets/AssetRegistry';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
 import type { GameArena } from '../scene/ArenaTypes';
 import { VallettaArena } from '../scene/VallettaArena';
 import { RabatSerkinArena } from '../scene/RabatSerkinArena';
 import { UomCampusArena } from '../scene/UomCampusArena';
 import { McastMostaArena } from '../scene/McastMostaArena';
+import { AldoMoroArena } from '../scene/AldoMoroArena';
+import { RahalGdidArena } from '../scene/RahalGdidArena';
 import { EffectsManager } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
-import { loadSave, resetAllSaveData, saveProgress, unlockEverythingSave } from '../utils/storage';
+import {
+  clearCheckpoint,
+  loadSave,
+  resetAllSaveData,
+  saveCheckpoint,
+  saveProgress,
+  unlockEverythingSave,
+} from '../utils/storage';
 import { randomSeedCode } from '../utils/rng';
 import { MultiplayerManager } from '../net/MultiplayerManager';
 import { ClientMirror } from '../net/ClientMirror';
+import { consumePreRunDishForRun } from './CookingSystem';
+import { getClassCustomisation } from './EconomySystem';
 import { RunState } from './RunState';
 import { CombatSystem } from './CombatSystem';
 import { WaveDirector } from './WaveDirector';
@@ -54,6 +67,7 @@ export interface EngineCallbacks {
   onLobbyChanged: () => void;
   onLevelUpTimerTick: (secondsLeft: number) => void;
   onMapSelectHoverChanged?: (hoveredMap: MapId | null) => void;
+  onWebglContextChange?: (lost: boolean) => void;
 }
 
 const KONAMI_SEQUENCE = [
@@ -143,13 +157,14 @@ export class GameEngine {
   private lastStepTimestamp = 0;
   private windowFocused = true;
   private hudAccum = 0;
+  private checkpointAccum = 0;
   private snapshotAccum = 0;
   private clientInputAccum = 0;
   private endSummaryStipendju = 0;
   private lastRunCombatStats: PlayerCombatStats[] = [];
 
   // Co-op barriers & timers
-  levelUpTimeLeft = 20.0;
+  levelUpTimeLeft = 30.0;
   private pendingLevelUpPeers = new Map<string, UpgradeOption[]>();
   private hostLevelUpPicked = false;
   private teamLevelUpDeadline = 0;
@@ -203,6 +218,7 @@ export class GameEngine {
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.webglContextLost = true;
+      this.callbacks.onWebglContextChange?.(true);
     });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
       this.webglContextLost = false;
@@ -211,6 +227,7 @@ export class GameEngine {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
+      this.callbacks.onWebglContextChange?.(false);
     });
 
     this.scene = new THREE.Scene();
@@ -248,6 +265,8 @@ export class GameEngine {
     this.scene.add(this.playerNightLight);
 
     this.maltaDiorama = new MaltaDiorama();
+    this.maltaDiorama.setNightMode(this.nightMode);
+    document.body.classList.toggle('night-mode', this.nightMode);
     this.scene.add(this.maltaDiorama.root);
 
     this.vallettaArena = new VallettaArena();
@@ -256,7 +275,10 @@ export class GameEngine {
       rabat: new RabatSerkinArena(),
       uom: new UomCampusArena(),
       mcast_mosta: new McastMostaArena(),
+      aldo_moro: new AldoMoroArena(),
+      rahal_gdid: new RahalGdidArena(),
     };
+    void AssetRegistry.getInstance().preloadCore();
     for (const arena of Object.values(this.arenas)) {
       arena.root.visible = false;
       this.scene.add(arena.root);
@@ -387,12 +409,95 @@ export class GameEngine {
     } catch {
       // ignore
     }
-    this.net.updateLocalProfile(this.playerName, this.selectedClass);
+    this.net.updateLocalProfile(
+      this.playerName,
+      this.selectedClass,
+      getClassCustomisation(this.saveData, this.selectedClass)
+    );
   }
 
   setSelectedClass(classId: ClassId): void {
     this.selectedClass = classId;
-    this.net.updateLocalProfile(this.playerName, classId);
+    this.net.updateLocalProfile(
+      this.playerName,
+      classId,
+      getClassCustomisation(this.saveData, classId)
+    );
+  }
+
+  notifySaveMutated(): void {
+    this.net.updateLocalProfile(
+      this.playerName,
+      this.selectedClass,
+      getClassCustomisation(this.saveData, this.selectedClass)
+    );
+    this.callbacks.onSaveChanged();
+  }
+
+  getLevelUpDuration(): number {
+    return this.net.role !== 'solo' && this.combat.coopPeers.size > 0 ? 15.0 : 30.0;
+  }
+
+  discardActiveCheckpoint(): void {
+    this.saveData = clearCheckpoint(this.saveData, true);
+    this.callbacks.onSaveChanged();
+  }
+
+  resumeFromCheckpoint(): boolean {
+    const cp = this.saveData.activeCheckpoint;
+    if (!cp || cp.consumed || this.net.role !== 'solo') return false;
+    this.sound.playZoomStart();
+    this.selectedMap = cp.mapId;
+    this.selectedDifficulty = cp.difficulty;
+    this.selectedClass = cp.classId;
+    this.nightMode = cp.nightMode;
+    this.saveData = clearCheckpoint(this.saveData, true);
+
+    this.activateArena(cp.mapId);
+    const mealBuff = consumePreRunDishForRun(this.saveData);
+    this.run = new RunState(randomSeedCode(), cp.difficulty, cp.classId, this.saveData, cp.mapId, cp.nightMode, mealBuff);
+    this.run.elapsedSec = cp.elapsedSec;
+    this.run.level = cp.level;
+    this.run.xp = cp.xp;
+    this.run.xpToNext = this.run.computeXpToNext(cp.level);
+    this.run.euros = cp.euros;
+    this.run.kills = cp.kills;
+    this.run.score = cp.score;
+    this.run.weapons.clear();
+    this.run.weaponRarityMult.clear();
+    for (const w of cp.weapons) {
+      this.run.weapons.set(w.id, w.level);
+      this.run.weaponRarityMult.set(w.id, w.rarityMult);
+    }
+    this.run.relics = [];
+    this.run.relicLevels.clear();
+    this.run.relicRarityMult.clear();
+    for (const r of cp.relics) {
+      this.run.relics.push(r.id);
+      this.run.relicLevels.set(r.id, r.level);
+      this.run.relicRarityMult.set(r.id, r.rarityMult);
+    }
+    this.run.evolutions = [...cp.evolutions];
+    this.run.recalculateStats(false);
+    this.run.stats.hp = Math.max(1, Math.min(this.run.stats.maxHp, cp.hp));
+
+    this.effects.clearAll();
+    this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
+    this.clientMirror.clear();
+    this.combat.recordNetEvents = false;
+    this.combat.initRun(this.run, this.net.members, this.net.localPeerId);
+    this.waveDirector.resetForNewRun(this.run);
+
+    this.maltaDiorama.root.visible = false;
+    this.activeArena.root.visible = true;
+    this.effects.root.visible = true;
+    this.combat.actorGroup.visible = true;
+    this.clientMirror.root.visible = false;
+    this.applyArenaAtmosphere(this.nightMode);
+    this.checkpointAccum = 0;
+    this.setState('PLAYING');
+    this.callbacks.onAnnouncement('🔄 Run Recovered!', `Resumed at Lv.${cp.level}`);
+    return true;
   }
 
   setSelectedDifficulty(diff: DifficultyId): void {
@@ -412,6 +517,11 @@ export class GameEngine {
   setNightMode(enabled: boolean): void {
     this.nightMode = enabled;
     this.saveData.nightMode = enabled;
+    document.body.classList.toggle('night-mode', enabled);
+    this.maltaDiorama.setNightMode(enabled);
+    if (this.state === 'PLAYING') {
+      this.applyArenaAtmosphere(enabled);
+    }
     saveProgress(this.saveData);
     this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, this.selectedMap, enabled);
     this.callbacks.onSaveChanged();
@@ -498,16 +608,17 @@ export class GameEngine {
     document.body.classList.toggle('night-mode', isNight);
     this.activeArena.setNightMode(isNight);
     if (isNight) {
-      this.scene.background = new THREE.Color(0x060b16);
-      this.scene.fog = new THREE.Fog(0x060b16, 10, 26);
-      this.hemiLight.intensity = 0.22;
-      this.hemiLight.color.setHex(0x4b6899);
-      this.hemiLight.groundColor.setHex(0x101824);
-      this.sunLight.intensity = 0.25;
-      this.sunLight.color.setHex(0x6d90c4);
-      this.warmRimLight.intensity = 0.14;
-      this.playerNightLight.intensity = 3.6;
-      this.renderer.toneMappingExposure = 0.88;
+      // Readable moonlight night aesthetic with lit buildings, lamps & player flashlight cones
+      this.scene.background = new THREE.Color(0x0c172b);
+      this.scene.fog = new THREE.Fog(0x0f1c33, 30, 82);
+      this.hemiLight.intensity = 0.48;
+      this.hemiLight.color.setHex(0x6b8ec9);
+      this.hemiLight.groundColor.setHex(0x223048);
+      this.sunLight.intensity = 0.56;
+      this.sunLight.color.setHex(0x9cbcf2);
+      this.warmRimLight.intensity = 0.25;
+      this.playerNightLight.intensity = 4.2;
+      this.renderer.toneMappingExposure = 1.02;
     } else {
       this.scene.background = new THREE.Color(0x6cb8eb);
       this.scene.fog = new THREE.Fog(0xb5dbf2, 72, 235);
@@ -523,8 +634,10 @@ export class GameEngine {
   }
 
   private showMaltaDiorama(): void {
-    document.body.classList.remove('night-mode');
+    const isNight = this.nightMode;
+    document.body.classList.toggle('night-mode', isNight);
     this.maltaDiorama.root.visible = true;
+    this.maltaDiorama.setNightMode(isNight);
     for (const arena of Object.values(this.arenas)) {
       arena.root.visible = false;
       arena.setNightMode(false);
@@ -536,16 +649,29 @@ export class GameEngine {
     this.combat.clearEntities();
     this.clientMirror.clear();
 
-    this.scene.background = new THREE.Color(0xcce7f7);
-    this.scene.fog = new THREE.Fog(0xd0e9f7, 95, 500);
-    this.hemiLight.intensity = 0.85;
-    this.hemiLight.color.setHex(0xfff6dc);
-    this.hemiLight.groundColor.setHex(0x3b6e8c);
-    this.sunLight.intensity = 1.55;
-    this.sunLight.color.setHex(0xfff1cc);
-    this.warmRimLight.intensity = 0.55;
-    this.playerNightLight.intensity = 0;
-    this.renderer.toneMappingExposure = 1.08;
+    if (isNight) {
+      this.scene.background = new THREE.Color(0x0b1526);
+      this.scene.fog = new THREE.Fog(0x0d182d, 95, 500);
+      this.hemiLight.intensity = 0.52;
+      this.hemiLight.color.setHex(0x6b8ec9);
+      this.hemiLight.groundColor.setHex(0x20324a);
+      this.sunLight.intensity = 0.55;
+      this.sunLight.color.setHex(0x9cbcf2);
+      this.warmRimLight.intensity = 0.28;
+      this.playerNightLight.intensity = 0;
+      this.renderer.toneMappingExposure = 1.0;
+    } else {
+      this.scene.background = new THREE.Color(0xcce7f7);
+      this.scene.fog = new THREE.Fog(0xd0e9f7, 95, 500);
+      this.hemiLight.intensity = 0.85;
+      this.hemiLight.color.setHex(0xfff6dc);
+      this.hemiLight.groundColor.setHex(0x3b6e8c);
+      this.sunLight.intensity = 1.55;
+      this.sunLight.color.setHex(0xfff1cc);
+      this.warmRimLight.intensity = 0.55;
+      this.playerNightLight.intensity = 0;
+      this.renderer.toneMappingExposure = 1.08;
+    }
   }
 
   private activateArena(mapId: MapId): void {
@@ -580,8 +706,13 @@ export class GameEngine {
       });
     }
 
+    this.saveData = clearCheckpoint(this.saveData, true);
     this.activateArena(chosenMap);
-    this.run = new RunState(chosenSeed, this.selectedDifficulty, this.selectedClass, this.saveData, chosenMap, chosenNight);
+    const mealBuff = consumePreRunDishForRun(this.saveData);
+    this.run = new RunState(chosenSeed, this.selectedDifficulty, this.selectedClass, this.saveData, chosenMap, chosenNight, mealBuff);
+    if (mealBuff) {
+      this.callbacks.onAnnouncement(`🍽️ ${mealBuff.dishName}`, 'Pre-run meal buff active!');
+    }
     this.recordDiscoveredWeapon(this.run.weapons.keys().next().value!);
     this.recordDiscoveredRelic(this.run.relics[0]);
 
@@ -592,6 +723,7 @@ export class GameEngine {
     this.combat.initRun(this.run, this.net.members, this.net.localPeerId);
     this.run.setCoopPlayerCount(1 + this.combat.coopPeers.size);
     this.waveDirector.resetForNewRun(this.run);
+    this.checkpointAccum = 0;
     this.lastBusTriggeredSent = false;
     this.pendingNetAnnouncements.length = 0;
     this.waitingForTeammates = false;
@@ -780,6 +912,7 @@ export class GameEngine {
 
     // Client handling messages from Host
     if (msg.type === 'start_game') {
+      this.clientMirror.setLobbyMembers(msg.members);
       this.startClientRun(msg.seed, msg.difficulty, msg.mapId ?? 'valletta', Boolean(msg.nightMode));
     } else if (msg.type === 'world_snapshot') {
       if (!this.run) return;
@@ -839,7 +972,7 @@ export class GameEngine {
     } else if (msg.type === 'level_up_offer') {
       if (this.run) this.run.level = msg.level;
       this.waitingForTeammates = false;
-      this.levelUpTimeLeft = 20.0;
+      this.levelUpTimeLeft = 15.0;
       this.currentUpgradeChoices = msg.choices;
       if (this.saveData.autoPickUpgrades) {
         const bestIdx = this.pickBestAutoUpgradeIndex(msg.choices);
@@ -1011,6 +1144,8 @@ export class GameEngine {
     this.selectedClass = 'sports';
     this.selectedMap = 'valletta';
     this.nightMode = false;
+    document.body.classList.remove('night-mode');
+    this.maltaDiorama.setNightMode(false);
     this.effects.setEffectOpacity(this.saveData.effectOpacity);
     this.sound.setMuted(this.saveData.muted);
     this.sound.playMenuClick();
@@ -1081,8 +1216,9 @@ export class GameEngine {
     }
 
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
-    this.levelUpTimeLeft = 20.0;
-    this.teamLevelUpDeadline = 21.0;
+    const dur = this.getLevelUpDuration();
+    this.levelUpTimeLeft = dur;
+    this.teamLevelUpDeadline = dur + 1.0;
     this.setState('LEVEL_UP');
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
   }
@@ -1161,8 +1297,9 @@ export class GameEngine {
     if (!this.run || this.state !== 'LEVEL_UP' || this.run.rerollsLeft <= 0 || this.net.role === 'client') return;
     this.sound.playMenuClick();
     this.run.rerollsLeft -= 1;
-    this.levelUpTimeLeft = 20.0;
-    this.teamLevelUpDeadline = Math.max(this.teamLevelUpDeadline, 21.0);
+    const dur = this.getLevelUpDuration();
+    this.levelUpTimeLeft = dur;
+    this.teamLevelUpDeadline = Math.max(this.teamLevelUpDeadline, dur + 1.0);
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
     this.callbacks.onLevelUpTimerTick(this.levelUpTimeLeft);
@@ -1400,6 +1537,7 @@ export class GameEngine {
 
   abandonRunToMenu(): void {
     this.sound.playMenuClick();
+    this.saveData = clearCheckpoint(this.saveData, true);
     this.run = null;
     this.waitingForTeammates = false;
     this.pausedByName = '';
@@ -1417,6 +1555,7 @@ export class GameEngine {
 
   private finishRun(victory: boolean): void {
     if (!this.run) return;
+    this.saveData = clearCheckpoint(this.saveData, true);
     const earned = this.run.computeStipendjuEarned(victory);
     this.endSummaryStipendju = earned;
     const playerStats = this.combat.buildRunCombatStats(this.run);
@@ -1536,6 +1675,7 @@ export class GameEngine {
       avgDps: mine.avgDps,
     });
     this.saveData.runHistory = this.saveData.runHistory.slice(0, 15);
+    this.saveData = clearCheckpoint(this.saveData, true);
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
   }
@@ -1564,6 +1704,7 @@ export class GameEngine {
 
   private update(dt: number): void {
     this.sound.update(dt);
+    AssetRegistry.getInstance().updateMixers(dt);
 
     if (this.state === 'TITLE' || this.state === 'MENU' || this.state === 'MAP_SELECT') {
       const rotSpd = this.state === 'TITLE' ? 0.085 : this.state === 'MAP_SELECT' ? 0.015 : 0.04;
@@ -1677,9 +1818,53 @@ export class GameEngine {
         );
 
         this.waveDirector.update(stepDt, this.run);
-        this.effects.updateVisuals(stepDt, this.camera, window.innerWidth, window.innerHeight);
+        this.effects.updateVisuals(
+          stepDt,
+          this.camera,
+          window.innerWidth,
+          window.innerHeight,
+          { x: this.combat.playerX, z: this.combat.playerZ },
+          obstacles
+        );
 
         if (this.state !== 'PLAYING') break;
+      }
+
+      if (this.net.role === 'solo' && this.run) {
+        this.checkpointAccum += dt;
+        if (this.checkpointAccum >= 45) {
+          this.checkpointAccum = 0;
+          const cp: RunCheckpoint = {
+            checkpointId: `cp_${Date.now()}`,
+            createdAt: Date.now(),
+            mapId: this.run.mapId,
+            difficulty: this.run.difficultyId,
+            classId: this.run.classId,
+            nightMode: this.run.nightMode,
+            elapsedSec: this.run.elapsedSec,
+            level: this.run.level,
+            xp: this.run.xp,
+            euros: this.run.euros,
+            kills: this.run.kills,
+            score: this.run.score,
+            hp: this.run.stats.hp,
+            weapons: Array.from(this.run.weapons.entries()).map(([id, level]) => ({
+              id,
+              level,
+              rarityMult: this.run!.weaponRarityMult.get(id) ?? 1,
+            })),
+            relics: this.run.relics.map((id) => ({
+              id,
+              level: this.run!.getRelicLevel(id),
+              rarityMult: this.run!.relicRarityMult.get(id) ?? 1,
+            })),
+            evolutions: [...this.run.evolutions],
+            activeDishId: this.run.activeMealBuff?.dishId,
+            activeDishQuality: this.run.activeMealBuff?.quality,
+            consumed: false,
+          };
+          this.saveData = saveCheckpoint(this.saveData, cp);
+        }
       }
 
       if (this.run.nightMode) {
@@ -1731,7 +1916,16 @@ export class GameEngine {
   private updateClientPlaying(dt: number): void {
     this.activeArena.update(dt);
     this.clientMirror.update(dt);
-    this.effects.updateVisuals(dt, this.camera, window.innerWidth, window.innerHeight);
+    const myCurPos = this.clientMirror.getPlayerPosition(this.net.localPeerId);
+    const obsList = this.activeArena.getObstacles(this.run?.zoneIndex ?? 0);
+    this.effects.updateVisuals(
+      dt,
+      this.camera,
+      window.innerWidth,
+      window.innerHeight,
+      myCurPos ?? undefined,
+      obsList
+    );
 
     const snap = this.clientMirror.latestSnapshot;
     if (snap) {

@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 import type { ArenaObstacle, MapId } from '../types';
+import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  createMalteseBuilding,
   createParkedCarMesh,
   createPastryStallMesh,
   createPoliceBarrier,
+  createRoadSign,
   createSimpleNpcMesh,
   createStreetLampMesh,
   createTallinjaBusMesh,
   createTreeMesh,
+  updateHazardBlinkers,
 } from './ArenaProps';
 import {
   getLimestonePlazaTexture,
@@ -32,6 +36,12 @@ export class McastMostaArena implements GameArena {
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
   private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
+  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
+  private readonly nightVehicleGroups: THREE.Group[] = [];
+  private readonly hazardMeshes: THREE.Mesh[] = [];
+  private readonly nightMoonFill = new THREE.AmbientLight(0x5274a8, 0);
+  private nightMode = false;
   private heroBus!: THREE.Group;
   private extractionPad!: THREE.Group;
   private extractionRing!: THREE.Mesh;
@@ -48,6 +58,7 @@ export class McastMostaArena implements GameArena {
   private readonly maxZ = 34;
 
   constructor() {
+    this.root.add(this.nightMoonFill);
     this.buildTerrain();
     this.buildMcastMostaCampus();
     this.buildParkingAndBarriers();
@@ -55,7 +66,7 @@ export class McastMostaArena implements GameArena {
 
   private buildTerrain(): void {
     const earthMat = new THREE.MeshStandardMaterial({ color: 0xc2b08a, roughness: 0.94 });
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), earthMat);
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(680, 680), earthMat);
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -0.36;
     outer.receiveShadow = true;
@@ -78,10 +89,17 @@ export class McastMostaArena implements GameArena {
   }
 
   private buildMcastMostaCampus(): void {
-    const limestone = new THREE.MeshStandardMaterial({ color: 0xe6d5b2, roughness: 0.8 });
-    const darkSlate = new THREE.MeshStandardMaterial({ color: 0x26313d, roughness: 0.55 });
-    const tealAccent = new THREE.MeshStandardMaterial({ color: 0x16a39a, roughness: 0.48 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x224157, roughness: 0.2, metalness: 0.25 });
+    const limestone = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.8 });
+    const darkSlate = new THREE.MeshStandardMaterial({ color: PALETTE.DARK_INK, roughness: 0.55 });
+    const tealAccent = new THREE.MeshStandardMaterial({ color: PALETTE.BALCONY_GREEN, roughness: 0.48 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x224157,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+      metalness: 0.25,
+    });
+    this.nightWindowMats.push(glassMat);
     const signMat = new THREE.MeshBasicMaterial({ map: getMcastMostaSignTexture() });
 
     // Contemporary MCAST Mosta ICA studio complex on the north side of the parking lot
@@ -114,7 +132,46 @@ export class McastMostaArena implements GameArena {
     );
     artKnot.position.set(-16, 2.3, -23.5);
     this.root.add(ped, artKnot);
-    this.staticObstacles.push({ kind: 'circle', x: -16, z: -23.5, radius: 1.7, label: 'ICA Sculpture' });
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: -16,
+      z: -23.5,
+      radius: 1.7,
+      label: 'ICA Sculpture',
+      height: 3.3,
+      blocksProjectiles: true,
+    });
+
+    // Concrete entrance bollards along front plaza (low obstacles)
+    const bollardGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.85, 10);
+    for (const bx of [-8, -4, 4, 8]) {
+      const bollard = new THREE.Mesh(bollardGeo, darkSlate);
+      bollard.position.set(bx, 0.425, -18.5);
+      bollard.castShadow = true;
+      this.root.add(bollard);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: bx,
+        z: -18.5,
+        radius: 0.35,
+        label: 'Bollard',
+        height: 0.85,
+        blocksProjectiles: false,
+      });
+    }
+
+    const filmingSign = createRoadSign('MCAST ICA\nSILENCE: FILMING!', PALETTE.HARBOUR_BLUE);
+    filmingSign.position.set(17, 0, -23);
+    this.root.add(filmingSign);
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: 17,
+      z: -23,
+      radius: 0.45,
+      label: 'Filming Sign',
+      height: 2.8,
+      blocksProjectiles: false,
+    });
 
     // NPC students sketching / setting up cameras outside MCAST entrance
     for (const [nx, nz, shirt] of [
@@ -140,23 +197,84 @@ export class McastMostaArena implements GameArena {
     const rotundaLantern = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.2, 5.2, 12), limestone);
     rotundaLantern.position.set(32, 29, -96);
     this.root.add(rotundaBase, rotundaDome, rotundaLantern);
+
+    // Surrounding Mosta Maltese townhouses & outer valley hills so no void edges show at any angle
+    const balconyPalette = [PALETTE.BALCONY_GREEN, PALETTE.TERRACOTTA, PALETTE.HARBOUR_BLUE];
+    for (let i = 0; i < 6; i++) {
+      const bSouth = createMalteseBuilding({
+        width: 12,
+        height: 10 + (i % 3) * 2.5,
+        depth: 10,
+        balconyColor: balconyPalette[i % 3],
+      });
+      bSouth.group.position.set(-40 + i * 16, 0, 52);
+      bSouth.group.rotation.y = Math.PI;
+      this.root.add(bSouth.group);
+      this.nightWindowMats.push(...bSouth.windowMats);
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const bWest = createMalteseBuilding({
+        width: 11,
+        height: 10 + (i % 2) * 3,
+        depth: 10,
+        balconyColor: balconyPalette[(i + 1) % 3],
+      });
+      bWest.group.position.set(-52, 0, -14 + i * 16);
+      bWest.group.rotation.y = Math.PI / 2;
+      this.root.add(bWest.group);
+      this.nightWindowMats.push(...bWest.windowMats);
+
+      const bEast = createMalteseBuilding({
+        width: 11,
+        height: 10 + ((i + 1) % 2) * 3,
+        depth: 10,
+        balconyColor: balconyPalette[(i + 2) % 3],
+      });
+      bEast.group.position.set(52, 0, -14 + i * 16);
+      bEast.group.rotation.y = -Math.PI / 2;
+      this.root.add(bEast.group);
+      this.nightWindowMats.push(...bEast.windowMats);
+    }
+
+    const rubbleWallMat = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE_SHADOW, roughness: 0.94 });
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const dist = 128 + (i % 3) * 18;
+      const bh = 12 + (i % 4) * 3.2;
+      const farBlock = new THREE.Mesh(
+        new THREE.BoxGeometry(26, bh, 18),
+        i % 2 === 0 ? limestone : rubbleWallMat
+      );
+      farBlock.position.set(Math.cos(a) * dist, bh * 0.5 - 0.3, Math.sin(a) * dist);
+      farBlock.rotation.y = -a + Math.PI / 2;
+      this.root.add(farBlock);
+    }
   }
 
   private buildParkingAndBarriers(): void {
     // Student & lecturer cars parked in bays
-    const carSpecs: { x: number; z: number; rot: number; col: number }[] = [
-      { x: -23, z: -6, rot: 0, col: 0x3894c2 },
-      { x: -14, z: -6, rot: 0.05, col: 0xf4f6f8 },
+    const carSpecs: { x: number; z: number; rot: number; col: number; hl?: boolean; haz?: boolean }[] = [
+      { x: -23, z: -6, rot: 0, col: 0x3894c2, hl: true },
+      { x: -14, z: -6, rot: 0.05, col: 0xf4f6f8, haz: true },
       { x: 15, z: -6, rot: -0.04, col: 0x9b3db8 },
-      { x: 24, z: -6, rot: 0, col: 0xe67e22 },
-      { x: -22, z: 16, rot: Math.PI, col: 0x2ecc71 },
-      { x: 20, z: 16, rot: Math.PI - 0.04, col: 0xd93829 },
+      { x: 24, z: -6, rot: 0, col: 0xe67e22, hl: true },
+      { x: -22, z: 16, rot: Math.PI, col: 0x2ecc71, haz: true },
+      { x: 20, z: 16, rot: Math.PI - 0.04, col: 0xd93829, hl: true },
     ];
     for (const c of carSpecs) {
-      const car = createParkedCarMesh(c.col);
+      const car = createParkedCarMesh(c.col, {
+        nightMode: this.nightMode,
+        hasHeadlights: c.hl,
+        hasHazards: c.haz,
+      });
       car.position.set(c.x, 0, c.z);
       car.rotation.y = c.rot;
       this.root.add(car);
+      this.nightVehicleGroups.push(car);
+      if (Array.isArray(car.userData.hazardMeshes)) {
+        this.hazardMeshes.push(...(car.userData.hazardMeshes as THREE.Mesh[]));
+      }
       this.staticObstacles.push({
         kind: 'box',
         minX: c.x - 1.15,
@@ -164,6 +282,8 @@ export class McastMostaArena implements GameArena {
         minZ: c.z - 2.25,
         maxZ: c.z + 2.25,
         label: 'Student Car',
+        height: 1.55,
+        blocksProjectiles: true,
       });
     }
 
@@ -178,7 +298,15 @@ export class McastMostaArena implements GameArena {
       const tree = createTreeMesh(true, 1.08);
       tree.position.set(tx, 0, tz);
       this.root.add(tree);
-      this.staticObstacles.push({ kind: 'circle', x: tx, z: tz, radius: 1.4, label: 'Tree' });
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: tx,
+        z: tz,
+        radius: 1.4,
+        label: 'Tree',
+        height: 0.72,
+        blocksProjectiles: false,
+      });
     }
 
     for (const [lx, lz] of [
@@ -193,6 +321,7 @@ export class McastMostaArena implements GameArena {
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
+      this.lampPools.push(lamp.lightPool);
     }
 
     // Purely cosmetic Pastizzi & Imqaret stalls around MCAST Mosta parking lot edges (no colliders)
@@ -306,8 +435,25 @@ export class McastMostaArena implements GameArena {
   }
 
   setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    this.nightMoonFill.intensity = enabled ? 0.48 : 0;
+
     for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.4 : 0.15;
+      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
+    }
+    for (const pool of this.lampPools) {
+      pool.visible = enabled;
+    }
+    for (const winMat of this.nightWindowMats) {
+      winMat.emissive.setHex(enabled ? PALETTE.NIGHT_LAMP : 0x000000);
+      winMat.emissiveIntensity = enabled ? 1.1 : 0;
+    }
+    for (const car of this.nightVehicleGroups) {
+      const fn = car.userData.setNightMode as ((on: boolean) => void) | undefined;
+      if (fn) fn(enabled);
+    }
+    if (!enabled) {
+      updateHazardBlinkers(this.hazardMeshes, 0, false);
     }
   }
 
@@ -345,6 +491,7 @@ export class McastMostaArena implements GameArena {
 
   update(dt: number): void {
     this.elapsed += dt;
+    updateHazardBlinkers(this.hazardMeshes, this.elapsed, this.nightMode);
     for (const npc of this.animatedNpcs) {
       npc.rightArm.rotation.x = Math.sin(this.elapsed * 2.4 + npc.phase) * 0.2 - 0.15;
       npc.head.rotation.y = Math.sin(this.elapsed * 1.4 + npc.phase) * 0.25;

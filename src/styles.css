@@ -1,16 +1,23 @@
 :root {
-  --limestone: #f4e6c6;
-  --limestone-soft: #e7d1a4;
-  --navy: rgba(14, 29, 46, 0.88);
-  --navy-solid: #0f2136;
-  --navy-card: rgba(21, 41, 64, 0.92);
-  --teal: #11a394;
-  --teal-bright: #34d6c4;
-  --gold: #f5c644;
-  --crimson: #d63c3c;
-  --cream: #fcf7eb;
-  --muted: #b6c7d9;
-  --border-gold: rgba(245, 198, 68, 0.45);
+  --limestone: #E5C69B;
+  --limestone-soft: #E5C69B;
+  --warm-cream: #F4E9D4;
+  --balcony-green: #32665A;
+  --terracotta: #A44735;
+  --harbour-blue: #317C9C;
+  --euro-gold: #DFAF39;
+  --dark-ink: #262B35;
+  --danger-red: #D94F45;
+  --navy: rgba(24, 34, 48, 0.92);
+  --navy-solid: #182230;
+  --navy-card: rgba(31, 43, 60, 0.94);
+  --teal: #32665A;
+  --teal-bright: #4CC9A7;
+  --gold: #DFAF39;
+  --crimson: #D94F45;
+  --cream: #F4E9D4;
+  --muted: #C4D0DC;
+  --border-gold: rgba(223, 175, 57, 0.5);
 }
 
 * {
@@ -27,9 +34,9 @@ canvas {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: 'Outfit', 'Segoe UI', system-ui, sans-serif;
-  background: #0d2b45;
-  color: var(--cream);
+  font-family: 'Plus Jakarta Sans', 'Outfit', 'Segoe UI', system-ui, sans-serif;
+  background: #162a3d;
+  color: var(--warm-cream);
   touch-action: none;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
@@ -203,14 +210,14 @@ canvas {
 }
 
 .title-logo {
-  font-family: 'Merriweather', Georgia, serif;
+  font-family: 'Fraunces', 'Fredoka', 'Merriweather', Georgia, serif;
   font-size: clamp(42px, 6.4vw, 76px);
   font-weight: 900;
-  background: linear-gradient(180deg, #fffdf4 0%, #ffe8a8 100%);
+  background: linear-gradient(180deg, #F4E9D4 0%, #DFAF39 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 4px 12px rgba(6, 18, 34, 0.72)) drop-shadow(0 1px 2px rgba(6, 18, 34, 0.85));
+  filter: drop-shadow(0 4px 12px rgba(20, 24, 32, 0.8)) drop-shadow(0 1px 2px rgba(20, 24, 32, 0.9));
   letter-spacing: -0.01em;
   line-height: 1.08;
 }
@@ -402,16 +409,17 @@ canvas {
 }
 
 .menu-brand {
-  font-family: 'Merriweather', Georgia, serif;
-  font-size: 22px;
+  font-family: 'Fraunces', 'Fredoka', Georgia, serif;
+  font-size: 21px;
   font-weight: 900;
   color: var(--limestone);
 }
 
 .tab-bar {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .rank-dots {
@@ -459,10 +467,9 @@ canvas {
   pointer-events: none;
   background: radial-gradient(
     circle at 50% 48%,
-    rgba(4, 8, 18, 0.0) 14%,
-    rgba(4, 8, 18, 0.45) 36%,
-    rgba(2, 5, 14, 0.88) 68%,
-    rgba(1, 3, 10, 0.96) 100%
+    rgba(11, 21, 38, 0.0) 35%,
+    rgba(11, 21, 38, 0.16) 65%,
+    rgba(8, 16, 30, 0.42) 100%
   );
 }
 
@@ -2518,6 +2525,12 @@ body.is-touch .hud-bottom {
 .pickup-screen-fx.theme-fireworks {
   background: radial-gradient(circle at center, rgba(255, 217, 74, 0.16) 25%, rgba(255, 77, 109, 0.48) 68%, rgba(124, 58, 237, 0.45) 100%);
 }
+.pickup-screen-fx.theme-gamble {
+  background: radial-gradient(circle at center, rgba(223, 175, 57, 0.18) 28%, rgba(223, 175, 57, 0.45) 70%, rgba(164, 71, 53, 0.4) 100%);
+}
+.pickup-screen-fx.theme-ingredient {
+  background: radial-gradient(circle at center, rgba(76, 201, 167, 0.12) 32%, rgba(50, 102, 90, 0.44) 100%);
+}
 
 @keyframes pickup-flash-fade {
   0% {
@@ -2565,6 +2578,12 @@ body.is-touch .hud-bottom {
 }
 .pickup-callout-banner.theme-fireworks {
   border-color: #ff4d6d;
+}
+.pickup-callout-banner.theme-gamble {
+  border-color: #dfaf39;
+}
+.pickup-callout-banner.theme-ingredient {
+  border-color: #4cc9a7;
 }
 
 .pickup-callout-title {
@@ -2667,5 +2686,215 @@ body.is-touch .hud-bottom {
   .pickup-callout-banner {
     padding: 8px 16px;
     top: 56px;
+  }
+}
+
+/* Recovery & WebGL Context Lost Overlay */
+.recovery-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(16, 24, 34, 0.88);
+  backdrop-filter: blur(8px);
+}
+.recovery-overlay.hidden {
+  display: none;
+}
+.recovery-card {
+  width: min(94vw, 480px);
+  padding: 22px;
+  border-radius: 18px;
+  background: linear-gradient(160deg, #1b2838, #262b35);
+  border: 2px solid var(--euro-gold);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.recovery-badge {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  background: rgba(223, 175, 57, 0.18);
+  color: var(--euro-gold);
+  border: 1px solid rgba(223, 175, 57, 0.5);
+}
+.recovery-detail {
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #f4e9d4;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.recovery-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.mm-btn {
+  padding: 9px 16px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  border: 1.5px solid transparent;
+}
+.mm-btn-primary {
+  background: linear-gradient(135deg, #dfaf39, #b9831e);
+  color: #1c1406;
+  border-color: #f4e9d4;
+}
+.mm-btn-ghost {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--warm-cream);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+/* Shop, Gamble, Inventory & Cooking additions */
+.shop-icon-img {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1.5px solid rgba(229, 198, 155, 0.45);
+  background: #f4e9d4;
+  flex-shrink: 0;
+}
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(229, 198, 155, 0.14);
+  color: #f4e9d4;
+  border: 1px solid rgba(229, 198, 155, 0.32);
+}
+
+/* Interactive Scratch Card Modal & 3D Flip */
+.scratch-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+.scratch-face-back {
+  position: absolute;
+  inset: 0;
+  transform: rotateY(180deg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow-y: auto;
+}
+.scratch-foil-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+  border-radius: 10px;
+}
+.scratch-tile.is-matched {
+  border-color: #dfaf39 !important;
+  box-shadow: 0 0 14px rgba(223, 175, 57, 0.5);
+  background: rgba(50, 102, 90, 0.36) !important;
+}
+.scratch-tile-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  transition: background 0.2s, transform 0.2s;
+}
+.scratch-tile-dot.is-scratched {
+  background: #4cc9a7;
+  border-color: #f4e9d4;
+  transform: scale(1.15);
+}
+
+/* Gambling Bottom Slide-Up Celebration & Confetti */
+.gamble-celebrate-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  pointer-events: none;
+  overflow: hidden;
+}
+.gamble-confetti-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.gamble-win-banner {
+  position: fixed;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 14px 28px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #262b35, #32665a);
+  border: 2.5px solid #dfaf39;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
+  text-align: center;
+  max-width: min(92vw, 560px);
+  animation: gamble-win-slide 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes gamble-win-slide {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 60px) scale(0.88);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.03);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 24px) scale(0.96);
+  }
+}
+
+.super5-num-btn:hover {
+  border-color: #5db8e6 !important;
+  transform: translateY(-1px);
+}
+
+@media (max-width: 780px) {
+  .tab-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .tab-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .tab-btn {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    font-size: 12px;
   }
 }

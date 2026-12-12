@@ -20,9 +20,13 @@ import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES, isWeaponUnlocked } fr
 import { MAP_CONFIGS } from '../data/maps';
 import { WEAPONS } from '../data/upgrades';
 import type { GameArena } from '../scene/ArenaTypes';
-import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh } from '../scene/CharacterMeshes';
+import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import { EffectsManager, applyObjectOpacity, buildTallinjaCardMesh } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
+import { saveProgress } from '../utils/storage';
+import { INGREDIENTS, QUALITY_META, SCRATCH_TICKETS } from '../data/items';
+import { addInventoryItem, getClassCustomisation, grantBossTrophy } from './EconomySystem';
+import { grantDroppedScratchCard } from './GambleSystem';
 import { RunState } from './RunState';
 
 export interface CombatCallbacks {
@@ -77,6 +81,7 @@ export interface CoopPeerState {
   input: ClientInputPacket;
   visual: CharacterVisualHandle;
   reviveRing: THREE.Mesh;
+  flashlightGroup?: THREE.Group;
 }
 
 const STUDENT_DASH_QUIPS = [
@@ -106,6 +111,7 @@ export class CombatSystem {
   private hostVx = 0;
   private hostVz = 0;
   private hostReviveRing!: THREE.Mesh;
+  private hostFlashlightGroup?: THREE.Group;
   private playerWalkPhase = 0;
   private animClock = 0;
   private hostSmokePuffTimer = 0;
@@ -142,7 +148,7 @@ export class CombatSystem {
     duration: number;
     shakeTimer: number;
     ownerId: string;
-    hitIds: Set<number>;
+    hitTimers: Map<number, number>;
   }[] = [];
   private pendingApartments: { x: number; z: number; timer: number; ownerId: string }[] = [];
 
@@ -163,6 +169,65 @@ export class CombatSystem {
     this.arena = arena;
   }
 
+  private buildFlashlightGroup(nightMode: boolean): THREE.Group {
+    const g = new THREE.Group();
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(5.8, 15.2, 22, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe49e,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    cone.rotation.x = -Math.PI / 2;
+    cone.position.set(0, 1.05, 7.6);
+    const groundBeam = new THREE.Mesh(
+      new THREE.CircleGeometry(14.5, 22, Math.PI * 0.5 - 0.44, 0.88),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe6a3,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    groundBeam.rotation.x = -Math.PI / 2;
+    groundBeam.position.set(0, 0.05, 0);
+    g.add(cone, groundBeam);
+    g.visible = nightMode;
+    return g;
+  }
+
+  private isInAttackerFlashlight(b: BeggarEntity, ownerId: string, run: RunState): boolean {
+    if (!run.nightMode) return false;
+    let ox = this.playerX;
+    let oz = this.playerZ;
+    let facing = this.playerFacingAngle;
+    let downed = this.playerDowned;
+
+    if (ownerId && ownerId !== this.hostId) {
+      const peer = this.coopPeers.get(ownerId);
+      if (!peer) return false;
+      ox = peer.x;
+      oz = peer.z;
+      facing = peer.facingAngle;
+      downed = peer.downed;
+    }
+    if (downed) return false;
+
+    const dx = b.x - ox;
+    const dz = b.z - oz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 15.5 + b.radius) return false;
+    if (dist < 0.6) return true;
+    const angTo = Math.atan2(dx, dz);
+    const diff = Math.abs(Math.atan2(Math.sin(angTo - facing), Math.cos(angTo - facing)));
+    return diff <= 0.49; // ~28 deg half-angle cone
+  }
+
   initRun(run: RunState, coopMembers: LobbyMember[] = [], hostId = 'host'): void {
     this.clearEntities();
     this.netEvents.length = 0;
@@ -175,7 +240,8 @@ export class CombatSystem {
     this.hostSkateTrailTimer = 0;
 
     const sp = this.arena.playerSpawnPos;
-    this.playerVisual = createStudentMesh(run.classId);
+    const hostCustom = getClassCustomisation(run.saveData, run.classId);
+    this.playerVisual = createStudentMesh(run.classId, hostCustom);
     this.playerX = sp.x + (coopMembers.length > 1 ? -1.8 : 0);
     this.playerZ = sp.z;
     this.playerVisual.root.position.set(this.playerX, 0, this.playerZ);
@@ -189,6 +255,9 @@ export class CombatSystem {
     this.hostReviveRing.position.y = 0.05;
     this.hostReviveRing.visible = false;
     this.playerVisual.root.add(this.hostReviveRing);
+
+    this.hostFlashlightGroup = this.buildFlashlightGroup(run.nightMode);
+    this.playerVisual.root.add(this.hostFlashlightGroup);
 
     this.playerDowned = false;
     this.playerReviveProgress = 0;
@@ -204,7 +273,7 @@ export class CombatSystem {
     const remoteMembers = coopMembers.filter((m) => m.id !== hostId && !m.isHost);
     remoteMembers.forEach((m, idx) => {
       const cls = STUDENT_CLASSES[m.classId];
-      const visual = createStudentMesh(m.classId);
+      const visual = createStudentMesh(m.classId, m.customisation);
       const ang = (idx / Math.max(1, remoteMembers.length)) * Math.PI * 2;
       const ringR = remoteMembers.length <= 2 ? 2.2 : 2.8;
       const constrained = this.arena.constrainPoint(
@@ -226,6 +295,9 @@ export class CombatSystem {
       reviveRing.position.y = 0.05;
       reviveRing.visible = false;
       visual.root.add(reviveRing);
+
+      const flashlightGroup = this.buildFlashlightGroup(run.nightMode);
+      visual.root.add(flashlightGroup);
 
       const maxHp = BASE_PLAYER_STATS.maxHp + cls.hpBonus;
       const weapons = new Map<WeaponId, number>();
@@ -271,6 +343,7 @@ export class CombatSystem {
         input: { mx: 0, mz: 0, aimX: sx, aimZ: sz + 5, firing: false, dash: false, skill: false },
         visual,
         reviveRing,
+        flashlightGroup,
       });
     });
   }
@@ -278,11 +351,13 @@ export class CombatSystem {
   clearEntities(): void {
     for (const b of this.beggars) {
       this.actorGroup.remove(b.visual.root);
+      disposeCharacterVisual(b.visual);
     }
     this.beggars.length = 0;
 
     for (const p of this.coopPeers.values()) {
       this.actorGroup.remove(p.visual.root);
+      disposeCharacterVisual(p.visual);
       for (const c of p.orbitCards) {
         this.actorGroup.remove(c);
       }
@@ -297,7 +372,9 @@ export class CombatSystem {
 
     if (this.playerVisual) {
       this.actorGroup.remove(this.playerVisual.root);
+      disposeCharacterVisual(this.playerVisual);
     }
+    this.hostFlashlightGroup = undefined;
     this.activeStampedes.length = 0;
     this.pendingApartments.length = 0;
     this.dismissVendor(false);
@@ -326,6 +403,7 @@ export class CombatSystem {
     const peer = this.coopPeers.get(peerId);
     if (!peer) return;
     this.actorGroup.remove(peer.visual.root);
+    disposeCharacterVisual(peer.visual);
     for (const c of peer.orbitCards) {
       this.actorGroup.remove(c);
     }
@@ -446,6 +524,7 @@ export class CombatSystem {
         orbitRadius: hostOrbitSpec ? hostOrbitSpec.range : 0,
         orbitAngle: this.orbitAngle,
         orbitSpeed: hostOrbitLv > 0 ? 3.6 + hostOrbitLv * 0.35 : 0,
+        flashlightOn: run.nightMode,
       },
     ];
     for (const p of this.coopPeers.values()) {
@@ -477,6 +556,7 @@ export class CombatSystem {
         orbitRadius: pOrbitSpec ? pOrbitSpec.range : 0,
         orbitAngle: p.orbitAngle,
         orbitSpeed: pOrbitLv > 0 ? 3.6 + pOrbitLv * 0.35 : 0,
+        flashlightOn: run.nightMode,
       });
     }
     return list;
@@ -714,16 +794,11 @@ export class CombatSystem {
         }
       }
     } else if (classId === 'sports') {
+      // Stationary heavy bat slam shockwave & knockback (no dash)
       if (isHost) {
-        this.dashDirX = Math.sin(facing);
-        this.dashDirZ = Math.cos(facing);
-        this.dashTimeLeft = 0.34;
-        this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.65);
+        this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.45);
       } else if (peer) {
-        peer.dashDirX = Math.sin(facing);
-        peer.dashDirZ = Math.cos(facing);
-        peer.dashTimeLeft = 0.34;
-        peer.hitInvuln = Math.max(peer.hitInvuln, 0.65);
+        peer.hitInvuln = Math.max(peer.hitInvuln, 0.45);
       }
       this.emitShockDome(sx, sz, 0xffe066, 7.8 * areaMult, 0.5);
       this.emitPillar(sx, sz, 0xffd147, 1.2, 7.2, 0.42);
@@ -992,6 +1067,10 @@ export class CombatSystem {
       this.playerVisual.aimIndicator.visible = !this.playerDowned;
       this.playerVisual.aimIndicator.rotation.y = this.playerFacingAngle;
     }
+    if (this.hostFlashlightGroup) {
+      this.hostFlashlightGroup.visible = run.nightMode && !this.playerDowned;
+      this.hostFlashlightGroup.rotation.y = this.playerFacingAngle;
+    }
     this.hostReviveRing.visible = this.playerDowned;
 
     if (!this.playerDowned && (input.autoFire || input.firing)) {
@@ -1016,31 +1095,39 @@ export class CombatSystem {
       st.elapsed += dt;
       st.shakeTimer -= dt;
       if (st.shakeTimer <= 0) {
-        st.shakeTimer = 0.2;
-        this.emitShake(1.25);
+        st.shakeTimer = 0.25;
+        this.emitShake(1.2);
       }
-      const prog = -22 + (st.elapsed / st.duration) * 44;
-      const perpX = -st.dirZ;
-      const perpZ = st.dirX;
+      for (const [bid, cd] of st.hitTimers.entries()) {
+        if (cd <= dt) st.hitTimers.delete(bid);
+        else st.hitTimers.set(bid, cd - dt);
+      }
+      const horsePositions = this.effects.getActiveStampedePositions();
       for (const b of [...this.beggars]) {
-        if (st.hitIds.has(b.id)) continue;
-        const relX = b.x - st.cx;
-        const relZ = b.z - st.cz;
-        const along = relX * st.dirX + relZ * st.dirZ;
-        const perp = Math.abs(relX * perpX + relZ * perpZ);
-        if (perp <= 10.5 && Math.abs(along - prog) <= 4.5) {
-          st.hitIds.add(b.id);
+        if (st.hitTimers.has(b.id)) continue;
+        let hitHorse: { x: number; z: number } | null = null;
+        for (const hp of horsePositions) {
+          if (Math.hypot(b.x - hp.x, b.z - hp.z) <= 2.4 + b.radius) {
+            hitHorse = hp;
+            break;
+          }
+        }
+        if (hitHorse) {
+          st.hitTimers.set(b.id, 0.45);
+          const kdx = b.x - hitHorse.x;
+          const kdz = b.z - hitHorse.z;
+          const kd = Math.hypot(kdx, kdz) || 0.01;
           this.damageBeggar(
             b,
-            220 * run.stats.damageMult,
-            st.dirX * 22,
-            st.dirZ * 22,
+            185 * run.stats.damageMult,
+            (kdx / kd) * 18,
+            (kdz / kd) * 18,
             run,
             true,
             st.ownerId,
             'pickups'
           );
-          this.emitBurst(b.x, 1.0, b.z, 0xff8c2b, 8, 6.5);
+          this.emitBurst(b.x, 1.0, b.z, 0xff8c2b, 7, 6.0);
         }
       }
       if (st.elapsed >= st.duration) {
@@ -1060,12 +1147,12 @@ export class CombatSystem {
           const dx = b.x - ap.x;
           const dz = b.z - ap.z;
           const d = Math.hypot(dx, dz) || 0.01;
-          if (d <= 11.5 + b.radius) {
+          if (d <= 13.5 + b.radius) {
             this.damageBeggar(
               b,
-              360 * run.stats.damageMult,
-              (dx / d) * 19,
-              (dz / d) * 19,
+              380 * run.stats.damageMult,
+              (dx / d) * 21,
+              (dz / d) * 21,
               run,
               true,
               ap.ownerId,
@@ -1286,6 +1373,10 @@ export class CombatSystem {
       if (p.visual.aimIndicator) {
         p.visual.aimIndicator.visible = !p.downed;
         p.visual.aimIndicator.rotation.y = p.facingAngle;
+      }
+      if (p.flashlightGroup) {
+        p.flashlightGroup.visible = run.nightMode && !p.downed;
+        p.flashlightGroup.rotation.y = p.facingAngle;
       }
       p.reviveRing.visible = p.downed;
     }
@@ -1874,7 +1965,7 @@ export class CombatSystem {
         p.x > bounds.maxX + 2 ||
         p.z < bounds.minZ - 2 ||
         p.z > bounds.maxZ + 2 ||
-        this.pointHitsObstacle(p.x, p.z, obstacles)
+        this.pointHitsProjectileObstacle(p.x, p.z, obstacles)
       ) {
         this.effects.removeProjectileAt(i);
         continue;
@@ -2275,8 +2366,9 @@ export class CombatSystem {
     ownerId = this.hostId,
     sourceKey = 'pickups'
   ): void {
+    const flashlightMult = this.isInAttackerFlashlight(b, ownerId, run) ? 1.25 : 1.0;
     const isCrit = forceCrit || run.rng.chance(run.stats.critChance);
-    const dmg = Math.max(1, Math.round(rawDmg * (isCrit ? run.stats.critMult : 1)));
+    const dmg = Math.max(1, Math.round(rawDmg * flashlightMult * (isCrit ? run.stats.critMult : 1)));
     const dealt = Math.max(0, Math.min(b.hp, dmg));
     if (dealt > 0) {
       const peer = ownerId && ownerId !== this.hostId ? this.coopPeers.get(ownerId) : undefined;
@@ -2321,6 +2413,7 @@ export class CombatSystem {
       this.beggars.splice(idx, 1);
     }
     this.actorGroup.remove(b.visual.root);
+    disposeCharacterVisual(b.visual);
 
     run.kills += 1;
     run.score += b.def.scoreValue;
@@ -2337,40 +2430,58 @@ export class CombatSystem {
       this.effects.spawnPickup('euro', b.x + run.rng.range(-0.6, 0.6), b.z + run.rng.range(-0.6, 0.6), b.def.euroAmount);
       this.effects.coalesceEuroPickups(24);
     }
-    if (b.def.isBoss || run.rng.chance(0.03 + run.stats.luck * 0.06)) {
+    const pMult = run.stats.powerupFreqMult ?? 1;
+    if (b.def.isBoss || run.rng.chance((0.02 + run.stats.luck * 0.04) * pMult)) {
       this.effects.spawnPickup('pastizzi', b.x + 0.4, b.z - 0.4, 24);
     }
     const imqaretCount = this.effects.pickups.filter((pk) => pk.kind === 'imqaret').length;
-    if (imqaretCount < 1 && run.rng.chance(b.def.isBoss ? 0.08 : 0.0045 + run.stats.luck * 0.006)) {
+    if (imqaretCount < 1 && run.rng.chance((b.def.isBoss ? 0.05 : 0.0022 + run.stats.luck * 0.003) * pMult)) {
       this.effects.spawnPickup('imqaret', b.x - 0.25, b.z + 0.5, 1);
     }
     const carrotCount = this.effects.pickups.filter((pk) => pk.kind === 'carrot').length;
-    if (carrotCount < 1 && run.rng.chance(b.def.isBoss ? 0.1 : 0.006 + run.stats.luck * 0.008)) {
+    if (carrotCount < 1 && run.rng.chance((b.def.isBoss ? 0.06 : 0.0028 + run.stats.luck * 0.004) * pMult)) {
       this.effects.spawnPickup('carrot', b.x + 0.55, b.z + 0.35, 1);
     }
     const brickCount = this.effects.pickups.filter((pk) => pk.kind === 'brick').length;
-    if (brickCount < 1 && run.rng.chance(b.def.isBoss ? 0.1 : 0.006 + run.stats.luck * 0.008)) {
+    if (brickCount < 1 && run.rng.chance((b.def.isBoss ? 0.06 : 0.0028 + run.stats.luck * 0.004) * pMult)) {
       this.effects.spawnPickup('brick', b.x - 0.55, b.z - 0.35, 1);
     }
     const fwBoxCount = this.effects.pickups.filter((pk) => pk.kind === 'fireworks_box').length;
-    if (fwBoxCount < 1 && run.rng.chance(b.def.isBoss ? 0.06 : 0.0038 + run.stats.luck * 0.005)) {
+    if (fwBoxCount < 1 && run.rng.chance((b.def.isBoss ? 0.04 : 0.0018 + run.stats.luck * 0.003) * pMult)) {
       this.effects.spawnPickup('fireworks_box', b.x + 0.2, b.z - 0.55, 1);
     }
     const cigCount = this.effects.pickups.filter((pk) => pk.kind === 'cigarette').length;
-    if (cigCount < 3 && run.rng.chance(0.022 + run.stats.luck * 0.03)) {
+    if (cigCount < 2 && run.rng.chance((0.011 + run.stats.luck * 0.015) * pMult)) {
       this.effects.spawnPickup('cigarette', b.x + 0.35, b.z + 0.35, 1);
     }
     const skateCount = this.effects.pickups.filter((pk) => pk.kind === 'skateboard').length;
-    if (skateCount < 2 && run.rng.chance(b.def.isBoss ? 0.35 : 0.008 + run.stats.luck * 0.015)) {
+    if (skateCount < 2 && run.rng.chance((b.def.isBoss ? 0.22 : 0.004 + run.stats.luck * 0.008) * pMult)) {
       this.effects.spawnPickup('skateboard', b.x - 0.35, b.z - 0.35, 1);
     }
     const bcrsCount = this.effects.pickups.filter((pk) => pk.kind === 'bcrs_ticket').length;
-    if (bcrsCount < 2 && run.rng.chance(b.def.isBoss ? 0.45 : 0.012 + run.stats.luck * 0.025)) {
+    if (bcrsCount < 2 && run.rng.chance((b.def.isBoss ? 0.28 : 0.006 + run.stats.luck * 0.012) * pMult)) {
       this.effects.spawnPickup('bcrs_ticket', b.x - 0.4, b.z + 0.4, 1);
+    }
+
+    // Lottery Scratch Card Drops: 0.1% from regular mobs, 15% from bosses
+    if (run.rng.chance(b.def.isBoss ? 0.15 : 0.001)) {
+      this.effects.spawnPickup('lottery_ticket', b.x + 0.3, b.z + 0.55, b.def.isBoss ? 2 : 1);
+    }
+
+    // Cooking Ingredient Drops: 2.2% regular mobs, 35% bosses
+    if (run.rng.chance(b.def.isBoss ? 0.35 : 0.022)) {
+      this.effects.spawnPickup('ingredient', b.x - 0.45, b.z + 0.25, b.def.isBoss ? 2 : 1);
     }
 
     if (b.def.isBoss) {
       run.bossKills += 1;
+      const unlockedTrophy = grantBossTrophy(run.saveData, b.type);
+      if (unlockedTrophy) {
+        this.callbacks.onAnnouncement(
+          `🏆 Trophy Unlocked: ${unlockedTrophy.name}!`,
+          'Added to Character Customisation!'
+        );
+      }
       this.callbacks.onCameraShake(0.5);
       this.callbacks.onBossDefeated(b.type);
     }
@@ -2579,13 +2690,13 @@ export class CombatSystem {
             dirX,
             dirZ,
             elapsed: 0,
-            duration: 2.4,
-            shakeTimer: 0.2,
+            duration: 5.1,
+            shakeTimer: 0.25,
             ownerId: pickerId,
-            hitIds: new Set(),
+            hitTimers: new Map(),
           });
           this.emitFloatText(nearest.x, 2.5, nearest.z, '🥕🐎 KAROZZIN STAMPEDE!', 'crit');
-          this.emitPickupBanner('🥕🐎 KAROZZIN STAMPEDE!', 'Wild Maltese horses & carriages charging!', 'carrot');
+          this.emitPickupBanner('🥕🐎 KAROZZIN STAMPEDE!', 'Wild Maltese horses circling to trample the crowd!', 'carrot');
         } else if (pk.kind === 'brick') {
           this.sound.playActiveSkill();
           this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
@@ -2616,6 +2727,31 @@ export class CombatSystem {
               this.damageBeggar(b, b.hp + 999, 0, 0, run, true, pickerId, 'pickups');
             }
           }
+        } else if (pk.kind === 'lottery_ticket') {
+          this.sound.playLevelUp();
+          this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+          const isBossDrop = pk.value >= 2;
+          const card = grantDroppedScratchCard(run.saveData, isBossDrop);
+          const def = card ? SCRATCH_TICKETS[card.ticketId] : null;
+          saveProgress(run.saveData);
+          this.emitBurst(nearest.x, 1.1, nearest.z, 0xdfaf39, 20, 8.0);
+          this.emitFloatText(nearest.x, 2.4, nearest.z, `🎟️ ${def?.name ?? 'SCRATCH CARD'}!`, 'euro');
+          this.emitPickupBanner('🎟️ LOTTERY DROP!', `Added "${def?.name ?? 'ScratchiZ'}" to Inventory!`, 'gamble');
+        } else if (pk.kind === 'ingredient') {
+          this.sound.playPickupEuro();
+          this.emitNetEvent({ kind: 'sfx', sound: 'pickupEuro' });
+          const allIngs = Object.values(INGREDIENTS);
+          const pickedIng = run.rng.pick(allIngs);
+          const qRoll = run.rng.next() + run.stats.luck * 0.2 + (pk.value >= 2 ? 0.25 : 0);
+          const quality = qRoll > 0.92 ? 'artisan' : qRoll > 0.62 ? 'fresh' : 'standard';
+          addInventoryItem(run.saveData, pickedIng.id, 1, quality);
+          this.emitBurst(nearest.x, 0.9, nearest.z, 0x4cc9a7, 14, 6.0);
+          this.emitFloatText(nearest.x, 2.3, nearest.z, `🧺 ${pickedIng.name}`, 'heal');
+          this.emitPickupBanner(
+            '🧺 INGREDIENT FOUND!',
+            `${pickedIng.name} (${QUALITY_META[quality].label}) → Kitchen Inventory`,
+            'ingredient'
+          );
         } else {
           this.sound.playHeal();
           this.emitNetEvent({ kind: 'sfx', sound: 'heal' });
@@ -2701,6 +2837,18 @@ export class CombatSystem {
     for (let i = 0; i < vis.flashMaterials.length; i++) {
       vis.flashMaterials[i].emissive.setHex(flash ? 0xffffff : vis.baseEmissives[i]);
     }
+  }
+
+  private pointHitsProjectileObstacle(x: number, z: number, obstacles: readonly ArenaObstacle[]): boolean {
+    for (const obs of obstacles) {
+      if (obs.blocksProjectiles === false) continue;
+      if (obs.kind === 'circle') {
+        if ((x - obs.x) ** 2 + (z - obs.z) ** 2 < (obs.radius - 0.15) ** 2) return true;
+      } else {
+        if (x > obs.minX && x < obs.maxX && z > obs.minZ && z < obs.maxZ) return true;
+      }
+    }
+    return false;
   }
 
   private pointHitsObstacle(x: number, z: number, obstacles: readonly ArenaObstacle[]): boolean {
