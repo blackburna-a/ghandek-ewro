@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0a4f4a"/><stop offset="100%" stop-color="#19a87a"/></linearGradient></defs>
+  <rect width="128" height="128" rx="18" fill="url(#g)"/>
+  <rect x="18" y="34" width="92" height="60" rx="10" fill="#f7faf9" stroke="#7ad12a" stroke-width="4"/>
+  <rect x="18" y="68" width="92" height="26" rx="0" fill="#169c6c"/>
+  <text x="64" y="57" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="16" fill="#0f2c3f">tallinja</text>
+  <text x="64" y="85" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="12" fill="#ffffff">MALTA BUS CARD</text>
+</svg>
