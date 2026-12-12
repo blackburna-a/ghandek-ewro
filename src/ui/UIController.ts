@@ -47,6 +47,7 @@ import {
 import {
   cleanupShopGambleTimers,
   closeScratchCardModal,
+  closeTerranovaModal,
   openScratchCardModal,
   renderGambleTab,
   renderShopTab,
@@ -83,7 +84,7 @@ export class UIController {
 
   private menuTab: MenuTab = 'play';
   private renderedMenuTab: MenuTab | null = null;
-  private shopSubTab: ShopSubTab = 'lottery';
+  private shopSubTab: ShopSubTab = 'maypole';
   private gambleSubTab: GambleSubTab = 'scratch';
   private inventoryFilter: InventoryFilter = 'all';
   private menuScrollByTab: Partial<Record<MenuTab, number>> = {};
@@ -92,6 +93,7 @@ export class UIController {
   private toastTimer = 0;
   private globalToastEl: HTMLDivElement | null = null;
   private globalToastClearTimer: number | null = null;
+  private globalToastKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private resetConfirmPending = false;
   private activeInspectorModal: HTMLDivElement | null = null;
   private activeInspectorKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -123,6 +125,8 @@ export class UIController {
   private levelUpTimerFill: HTMLDivElement | null = null;
   private touchDashBtn: HTMLButtonElement | null = null;
   private touchSkillBtn: HTMLButtonElement | null = null;
+  private mobileZoomSlider: HTMLInputElement | null = null;
+  private mobileZoomDragging = false;
 
   constructor(uiRoot: HTMLDivElement, engine: GameEngine) {
     this.uiRoot = uiRoot;
@@ -135,6 +139,7 @@ export class UIController {
   private closeInspectorModal(): void {
     closeHelpEncyclopaediaModal();
     closeScratchCardModal();
+    closeTerranovaModal();
     if (this.activeInspectorKeyHandler) {
       window.removeEventListener('keydown', this.activeInspectorKeyHandler, true);
       this.activeInspectorKeyHandler = null;
@@ -154,6 +159,10 @@ export class UIController {
   }
 
   private clearGlobalToast(): void {
+    if (this.globalToastKeyHandler) {
+      window.removeEventListener('keydown', this.globalToastKeyHandler, true);
+      this.globalToastKeyHandler = null;
+    }
     if (this.globalToastClearTimer !== null) {
       window.clearTimeout(this.globalToastClearTimer);
       this.globalToastClearTimer = null;
@@ -172,15 +181,31 @@ export class UIController {
     }
     this.clearGlobalToast();
     const el = document.createElement('div');
-    el.className = 'toast-banner global-toast-banner';
-    el.innerHTML = `<div class="toast-title">${this.esc(title)}</div><div class="toast-sub">${this.esc(subtitle)}</div>`;
+    el.className = 'toast-banner global-toast-banner ui-interactive';
+    el.style.pointerEvents = 'auto';
+    el.style.cursor = 'pointer';
+    el.innerHTML = `<div class="toast-title">${this.esc(title)}</div><div class="toast-sub">${this.esc(subtitle)}</div><div class="toast-dismiss-hint">Tap, Space or Esc to dismiss</div>`;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.clearGlobalToast();
+    });
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        this.clearGlobalToast();
+      }
+    };
+    this.globalToastKeyHandler = onKey;
+    window.addEventListener('keydown', onKey, true);
     document.body.appendChild(el);
     this.globalToastEl = el;
     this.globalToastClearTimer = window.setTimeout(() => {
       if (this.globalToastEl === el) {
         this.clearGlobalToast();
       }
-    }, 3200);
+    }, 4500);
   }
 
   showPickupBanner(title: string, subtitle: string, theme: PickupBannerTheme): void {
@@ -306,12 +331,12 @@ export class UIController {
     const pill = document.createElement('div');
     pill.id = 'menu-euro-counter';
     pill.className = 'bottom-left-euro-pill ui-interactive';
-    pill.title = 'Your persistent Euro balance';
+    pill.title = 'Your persistent Stipendju balance';
     pill.innerHTML = `
-      <img class="hud-euro-icon" src="./icons/euro_coin.jpg" alt="Euro" />
+      <span class="bottom-left-stipendju-icon" aria-hidden="true">🎓</span>
       <div class="bottom-left-euro-meta">
-        <span class="bottom-left-euro-label">Euro</span>
-        <strong class="bottom-left-euro-val">€${this.engine.saveData.stipendju}</strong>
+        <span class="bottom-left-euro-label">Stipendju</span>
+        <strong class="bottom-left-euro-val">${this.engine.saveData.stipendju} 🎓</strong>
       </div>
     `;
     this.uiRoot.appendChild(pill);
@@ -1651,6 +1676,22 @@ export class UIController {
       ${
         showTouchControls
           ? `<div class="touch-controls">
+        <div class="mobile-zoom-dock ui-interactive" id="mobile-zoom-dock" aria-label="Camera Zoom">
+          <button class="mobile-zoom-btn" id="btn-zoom-in" type="button" aria-label="Zoom In">+</button>
+          <div class="mobile-zoom-slider-wrap">
+            <input
+              id="mobile-zoom-slider"
+              class="mobile-zoom-slider"
+              type="range"
+              min="0.62"
+              max="1.85"
+              step="0.03"
+              value="${(0.62 + 1.85 - this.engine.getCameraZoom()).toFixed(2)}"
+              aria-label="Camera zoom slider"
+            />
+          </div>
+          <button class="mobile-zoom-btn" id="btn-zoom-out" type="button" aria-label="Zoom Out">−</button>
+        </div>
         <div class="touch-actions ui-interactive">
           <button class="touch-action-btn" id="btn-touch-dash">DASH</button>
           <button class="touch-action-btn skill-btn" id="btn-touch-skill">SKILL</button>
@@ -1686,6 +1727,8 @@ export class UIController {
     this.minimapCanvas = hud.querySelector('#hud-minimap');
     this.touchDashBtn = hud.querySelector('#btn-touch-dash');
     this.touchSkillBtn = hud.querySelector('#btn-touch-skill');
+    this.mobileZoomSlider = hud.querySelector('#mobile-zoom-slider');
+    this.mobileZoomDragging = false;
 
     if (showTouchControls) {
       this.bindTouchControls(hud);
@@ -1775,6 +1818,9 @@ export class UIController {
       const ready = run.activeSkillCooldown <= 0.05;
       this.touchSkillBtn.textContent = ready ? 'SKILL' : `${run.activeSkillCooldown.toFixed(1)}s`;
       this.touchSkillBtn.classList.toggle('on-cooldown', !ready);
+    }
+    if (this.mobileZoomSlider && !this.mobileZoomDragging) {
+      this.mobileZoomSlider.value = (0.62 + 1.85 - this.engine.getCameraZoom()).toFixed(2);
     }
 
     if (this.hudTimerText && this.hudWaveText) {
@@ -2578,6 +2624,51 @@ export class UIController {
       e.stopPropagation();
       this.engine.triggerMobileSkill();
     });
+
+    const zoomDock = hud.querySelector('#mobile-zoom-dock') as HTMLDivElement | null;
+    const zoomInBtn = hud.querySelector('#btn-zoom-in') as HTMLButtonElement | null;
+    const zoomOutBtn = hud.querySelector('#btn-zoom-out') as HTMLButtonElement | null;
+    const zoomSlider = this.mobileZoomSlider;
+
+    const stopBubble = (e: Event): void => {
+      e.stopPropagation();
+    };
+    zoomDock?.addEventListener('pointerdown', stopBubble);
+    zoomDock?.addEventListener('touchstart', stopBubble, { passive: true });
+
+    if (zoomSlider) {
+      const syncSliderToZoom = (): void => {
+        zoomSlider.value = (0.62 + 1.85 - this.engine.getCameraZoom()).toFixed(2);
+      };
+      zoomSlider.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        this.mobileZoomDragging = true;
+      });
+      const endSliderDrag = (): void => {
+        this.mobileZoomDragging = false;
+      };
+      zoomSlider.addEventListener('pointerup', endSliderDrag);
+      zoomSlider.addEventListener('pointercancel', endSliderDrag);
+      zoomSlider.addEventListener('change', endSliderDrag);
+      zoomSlider.addEventListener('input', () => {
+        const val = Number(zoomSlider.value);
+        if (Number.isFinite(val)) {
+          this.engine.setCameraZoom(0.62 + 1.85 - val);
+        }
+      });
+      zoomInBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.engine.setCameraZoom(this.engine.getCameraZoom() - 0.18);
+        syncSliderToZoom();
+      });
+      zoomOutBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.engine.setCameraZoom(this.engine.getCameraZoom() + 0.18);
+        syncSliderToZoom();
+      });
+    }
   }
 
   private formatClock(totalSeconds: number): string {

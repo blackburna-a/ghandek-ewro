@@ -1,4 +1,6 @@
+import * as THREE from 'three';
 import type {
+  ClassCustomisation,
   EquipSlot,
   EquipmentStatBonus,
   IngredientQuality,
@@ -14,14 +16,16 @@ import {
   SUPER5_ENTRY_TIERS,
   type GearItemDef,
 } from '../data/items';
-import { ITEM_RARITY_META } from '../data/artDirection';
+import { disposeObject3D, ITEM_RARITY_META, PALETTE } from '../data/artDirection';
 import {
   EQUIP_SLOTS,
   buyMaypoleIngredient,
   buyTerranovaGear,
+  getClassCustomisation,
   getInventoryQty,
   ownsGear,
 } from '../game/EconomySystem';
+import { createStudentMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import {
   buyScratchCard,
   buySuper5Entry,
@@ -88,6 +92,7 @@ let activeSuper5RevealInterval: number | null = null;
 
 let activeCelebrateCleanup: (() => void) | null = null;
 let activeScratchClose: (() => void) | null = null;
+let activeTerranovaClose: (() => void) | null = null;
 
 function esc(str: string): string {
   return String(str)
@@ -107,15 +112,21 @@ function clearSuper5RevealTimer(): void {
 
 export function cleanupShopGambleTimers(): void {
   clearSuper5RevealTimer();
+  activeTerranovaClose?.();
 }
 
 export function closeScratchCardModal(): void {
   activeScratchClose?.();
 }
 
+export function closeTerranovaModal(): void {
+  activeTerranovaClose?.();
+}
+
 export function resetShopGambleUiState(): void {
   clearSuper5RevealTimer();
   activeScratchClose?.();
+  activeTerranovaClose?.();
   if (activeCelebrateCleanup) {
     activeCelebrateCleanup();
     activeCelebrateCleanup = null;
@@ -388,7 +399,7 @@ export function renderShopTab(
         const statLines = formatStatBonuses(gear.stats);
 
         return `
-          <div class="select-card terranova-card" style="border:1.5px solid ${esc(rarityStyle.borderColor)};background:linear-gradient(180deg, ${esc(rarityStyle.bgTint)}, rgba(15, 31, 49, 0.94));cursor:default;justify-content:space-between;">
+          <div class="select-card terranova-card" data-inspect-gear="${esc(gear.id)}" style="border:1.5px solid ${esc(rarityStyle.borderColor)};background:linear-gradient(180deg, ${esc(rarityStyle.bgTint)}, rgba(15, 31, 49, 0.94));cursor:pointer;justify-content:space-between;">
             <div>
               <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
                 <img class="shop-icon-img" src="${esc(gear.icon)}" alt="${esc(gear.name)}" style="border-color:${esc(rarityStyle.borderColor)}" />
@@ -413,12 +424,15 @@ export function renderShopTab(
                   : `<div style="margin-top:8px;font-size:11px;color:#b6c7d9;font-style:italic;">Pure Malta drip (visual cosmetic)</div>`
               }
             </div>
-            <div style="margin-top:10px;display:flex;justify-content:flex-end;align-items:center;">
-              ${
-                isOwned
-                  ? `<span class="card-tag" style="padding:6px 12px;background:rgba(76,201,167,0.22);border:1px solid #4cc9a7;color:#9ff7ec;font-size:12px;">✓ Owned</span>`
-                  : `<button class="btn-gold terranova-buy-btn" data-gear-id="${esc(gear.id)}" style="width:100%;padding:8px 12px;font-size:12.5px;" ${canAfford ? '' : 'disabled'}>Buy for ${price} 🎓</button>`
-              }
+            <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">
+              <div style="font-size:10.5px;color:#8cfaf0;font-weight:700;text-align:right;opacity:0.85;">🔍 Tap card to inspect in 3D</div>
+              <div style="display:flex;justify-content:flex-end;align-items:center;">
+                ${
+                  isOwned
+                    ? `<span class="card-tag" style="padding:6px 12px;background:rgba(76,201,167,0.22);border:1px solid #4cc9a7;color:#9ff7ec;font-size:12px;">✓ Owned</span>`
+                    : `<button class="btn-gold terranova-buy-btn" data-gear-id="${esc(gear.id)}" style="width:100%;padding:8px 12px;font-size:12.5px;" ${canAfford ? '' : 'disabled'}>Buy for ${price} 🎓</button>`
+                }
+              </div>
             </div>
           </div>
         `;
@@ -445,9 +459,9 @@ export function renderShopTab(
     <div class="shop-gamble-wrap">
       <div class="shop-subtab-bar" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.12);">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="tab-btn ${activeSubTab === 'lottery' ? 'active' : ''}" data-shop-sub="lottery">🎟️ Lottery</button>
           <button class="tab-btn ${activeSubTab === 'maypole' ? 'active' : ''}" data-shop-sub="maypole">🥖 Maypole</button>
           <button class="tab-btn ${activeSubTab === 'terranova' ? 'active' : ''}" data-shop-sub="terranova">👕 Terranova</button>
+          <button class="tab-btn ${activeSubTab === 'lottery' ? 'active' : ''}" data-shop-sub="lottery">🎟️ Lottery</button>
         </div>
         ${renderStipendjuPillHtml(save.stipendju)}
       </div>
@@ -538,7 +552,8 @@ export function renderShopTab(
   });
 
   container.querySelectorAll<HTMLButtonElement>('.terranova-buy-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       const gearId = btn.dataset.gearId ?? '';
       const res = buyTerranovaGear(engine.saveData, gearId);
       if (res.ok && res.gear) {
@@ -554,6 +569,301 @@ export function renderShopTab(
         onRerender();
       }
     });
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-inspect-gear]').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      const gearId = card.dataset.inspectGear ?? '';
+      if (!gearId) return;
+      engine.sound.playMenuClick();
+      openTerranovaItemModal(gearId, engine, onRerender);
+    });
+  });
+}
+
+export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBought?: () => void): void {
+  const gear = GEAR_CATALOG[gearId];
+  if (!gear) return;
+
+  activeTerranovaClose?.();
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay ui-interactive';
+  overlay.style.zIndex = '9990';
+
+  const rarityStyle = ITEM_RARITY_META[gear.rarity];
+  const isStatGear = gear.category === 'equipment';
+  const statLines = formatStatBonuses(gear.stats);
+  const price = gear.shopPrice ?? 0;
+
+  const renderBuyFooterHtml = (): string => {
+    const owned = ownsGear(engine.saveData, gear.id);
+    if (owned) {
+      return `<span class="card-tag" style="padding:8px 16px;background:rgba(76,201,167,0.22);border:1.5px solid #4cc9a7;color:#9ff7ec;font-size:13px;">✓ Owned in Wardrobe</span>`;
+    }
+    const canAfford = engine.saveData.stipendju >= price;
+    return `<button class="btn-gold" id="btn-terranova-modal-buy" ${canAfford ? '' : 'disabled'} style="padding:9px 18px;font-size:13.5px;">Buy for ${price} 🎓${canAfford ? '' : ` (Need ${price - engine.saveData.stipendju} more)`}</button>`;
+  };
+
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:540px;border-color:${esc(rarityStyle.borderColor)};">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px;">
+        <div>
+          <div class="modal-title" style="font-size:20px;line-height:1.15;">${esc(gear.name)}</div>
+          <div class="modal-sub" style="margin-top:3px;">${esc(gear.malteseName)} • <span style="color:${esc(rarityStyle.color)};font-weight:800;">${esc(rarityStyle.label)}</span> • ${esc(SLOT_LABELS[gear.slot])}</div>
+        </div>
+        <button class="icon-btn" id="btn-terranova-modal-close" aria-label="Close" style="padding:6px 10px;">✕</button>
+      </div>
+
+      <div id="terranova-3d-host" style="position:relative;width:100%;height:260px;border-radius:14px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.16);background:radial-gradient(circle at 50% 35%, rgba(49,124,156,0.34), rgba(10,21,36,0.96));touch-action:none;cursor:grab;"></div>
+      <div style="font-size:11px;color:#b6c7d9;text-align:center;margin-top:6px;">Drag to rotate 3D preview • Equipped on your student</div>
+
+      <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(12,26,44,0.85);border:1px solid rgba(255,255,255,0.12);">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+          <span class="card-tag" style="background:${isStatGear ? 'rgba(52,214,196,0.2)' : 'rgba(245,198,68,0.18)'};color:${isStatGear ? '#8cfaf0' : '#ffe48d'};">
+            ${isStatGear ? 'Stat Equipment' : 'Cosmetic Drip'}
+          </span>
+          <span class="card-tag">${esc(SLOT_LABELS[gear.slot])}</span>
+          <span class="card-tag" id="terranova-modal-stipendju" style="color:#ffd94a;">Stipendju: ${engine.saveData.stipendju} 🎓</span>
+        </div>
+        <div class="card-desc" style="font-size:12.5px;line-height:1.45;">${esc(gear.description)}</div>
+        ${
+          statLines.length > 0
+            ? `<div class="card-stat-preview" style="margin-top:8px;">${statLines.map((s) => esc(s)).join(' • ')}</div>`
+            : `<div style="margin-top:8px;font-size:11.5px;color:#b6c7d9;font-style:italic;">Visual cosmetic item (Wear in Customise → Cosmetic Layer).</div>`
+        }
+      </div>
+
+      <div class="modal-footer" style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button class="btn-secondary" id="btn-terranova-modal-back">Close</button>
+        <div id="terranova-modal-action">${renderBuyFooterHtml()}</div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const host = overlay.querySelector<HTMLDivElement>('#terranova-3d-host')!;
+  let disposePreview: (() => void) | null = null;
+  let cleaned = false;
+
+  const baseCustom = getClassCustomisation(engine.saveData, engine.selectedClass);
+  const previewCustom: ClassCustomisation = {
+    ...baseCustom,
+    statEquipment: {},
+    cosmeticEquipment: { [gear.slot]: gear.id },
+  };
+
+  try {
+    const w = Math.max(240, host.clientWidth || 460);
+    const h = Math.max(200, host.clientHeight || 260);
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 30);
+    const framingBySlot: Record<EquipSlot, { pos: [number, number, number]; look: [number, number, number]; startYaw: number }> = {
+      hat: { pos: [0, 1.56, 2.3], look: [0, 1.48, 0], startYaw: 0.35 },
+      glasses: { pos: [0, 1.48, 2.1], look: [0, 1.42, 0], startYaw: 0.2 },
+      jewelry: { pos: [0, 1.24, 2.2], look: [0, 1.15, 0], startYaw: 0.25 },
+      outfit: { pos: [0, 1.05, 3.05], look: [0, 0.92, 0], startYaw: 0.4 },
+      backpack: { pos: [0, 1.16, 2.65], look: [0, 1.02, 0], startYaw: Math.PI * 0.85 },
+      footwear: { pos: [0, 0.46, 2.3], look: [0, 0.25, 0], startYaw: 0.45 },
+    };
+    const framing = framingBySlot[gear.slot];
+    camera.position.set(...framing.pos);
+    camera.lookAt(...framing.look);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    host.appendChild(renderer.domElement);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+
+    const hemi = new THREE.HemisphereLight(0xfff4df, 0x294462, 1.3);
+    const key = new THREE.DirectionalLight(0xfff0cc, 1.55);
+    key.position.set(2.4, 3.8, 3.2);
+    const rim = new THREE.DirectionalLight(0x6ad6ff, 0.72);
+    rim.position.set(-2.8, 2.4, -2.5);
+    scene.add(hemi, key, rim);
+
+    const pedestalGroup = new THREE.Group();
+    const baseDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.08, 0.16, 28),
+      new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.75 })
+    );
+    baseDisc.position.y = -0.09;
+    const trimRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.96, 0.035, 8, 32),
+      new THREE.MeshStandardMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.35, metalness: 0.65 })
+    );
+    trimRing.rotation.x = Math.PI / 2;
+    pedestalGroup.add(baseDisc, trimRing);
+    scene.add(pedestalGroup);
+
+    const studentVisual = createStudentMesh(engine.selectedClass, previewCustom);
+    if (studentVisual.aimIndicator) studentVisual.aimIndicator.visible = false;
+    let yaw = framing.startYaw;
+    studentVisual.bodyGroup.rotation.y = yaw;
+    scene.add(studentVisual.root);
+
+    let dragging = false;
+    let lastX = 0;
+    let idleTime = 0;
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const onPtrDown = (e: PointerEvent): void => {
+      dragging = true;
+      idleTime = 0;
+      lastX = e.clientX;
+      host.style.cursor = 'grabbing';
+      try {
+        host.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    };
+    const onPtrMove = (e: PointerEvent): void => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      lastX = e.clientX;
+      yaw += dx * 0.015;
+    };
+    const onPtrUp = (): void => {
+      dragging = false;
+      host.style.cursor = 'grab';
+    };
+
+    host.addEventListener('pointerdown', onPtrDown);
+    host.addEventListener('pointermove', onPtrMove);
+    host.addEventListener('pointerup', onPtrUp);
+    host.addEventListener('pointercancel', onPtrUp);
+
+    const animate = (now: number): void => {
+      if (cleaned) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      if (!dragging) {
+        idleTime += dt;
+        if (idleTime > 0.4) {
+          yaw += dt * 0.85;
+        }
+      }
+      studentVisual.bodyGroup.rotation.y = yaw;
+      pedestalGroup.rotation.y += dt * 0.38;
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(animate);
+    };
+    rafId = requestAnimationFrame(animate);
+
+    disposePreview = () => {
+      cancelAnimationFrame(rafId);
+      host.removeEventListener('pointerdown', onPtrDown);
+      host.removeEventListener('pointermove', onPtrMove);
+      host.removeEventListener('pointerup', onPtrUp);
+      host.removeEventListener('pointercancel', onPtrUp);
+      scene.remove(studentVisual.root);
+      disposeCharacterVisual(studentVisual);
+      disposeObject3D(pedestalGroup, true);
+      renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // ignore
+      }
+      renderer.domElement.remove();
+    };
+  } catch {
+    host.innerHTML = `<div style="height:100%;display:flex;align-items:center;justify-content:center;"><img src="${esc(gear.icon)}" alt="${esc(gear.name)}" style="width:96px;height:96px;border-radius:16px;border:2px solid ${esc(rarityStyle.borderColor)};object-fit:cover;" /></div>`;
+  }
+
+  let dirty = false;
+
+  const closeModal = (notifyRefresh = true): void => {
+    if (cleaned) return;
+    cleaned = true;
+    window.removeEventListener('keydown', onModalKey, true);
+    disposePreview?.();
+    if (activeTerranovaClose === forceCloseModal) {
+      activeTerranovaClose = null;
+    }
+    overlay.remove();
+    if (notifyRefresh && dirty) {
+      onBought?.();
+    }
+  };
+  const forceCloseModal = (): void => closeModal(false);
+
+  const onModalKey = (e: KeyboardEvent): void => {
+    if (!overlay.isConnected) {
+      closeModal(false);
+      return;
+    }
+    if (e.key === 'Escape' || e.code === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      engine.sound.playMenuClick();
+      closeModal(true);
+    }
+  };
+
+  activeTerranovaClose = forceCloseModal;
+  window.addEventListener('keydown', onModalKey, true);
+
+  const wireBuyButton = (): void => {
+    overlay.querySelector<HTMLButtonElement>('#btn-terranova-modal-buy')?.addEventListener('click', () => {
+      const res = buyTerranovaGear(engine.saveData, gear.id);
+      if (res.ok && res.gear) {
+        dirty = true;
+        engine.sound.playPickupEuro();
+        shopFeedback = {
+          text: `Unlocked ${res.gear.name} for ${res.cost} 🎓! Equip it in your Wardrobe.`,
+          isError: false,
+        };
+        engine.notifySaveMutated(true);
+        const actionWrap = overlay.querySelector<HTMLDivElement>('#terranova-modal-action');
+        if (actionWrap) {
+          actionWrap.innerHTML = renderBuyFooterHtml();
+        }
+        const stipEl = overlay.querySelector<HTMLElement>('#terranova-modal-stipendju');
+        if (stipEl) {
+          stipEl.textContent = `Stipendju: ${engine.saveData.stipendju} 🎓`;
+        }
+        const pillVal = document.querySelector<HTMLElement>('#menu-euro-counter .bottom-left-euro-val');
+        if (pillVal) {
+          pillVal.textContent = `${engine.saveData.stipendju} 🎓`;
+        }
+        const shopPill = document.querySelector<HTMLElement>('.shop-stipendju-pill strong');
+        if (shopPill) {
+          shopPill.textContent = String(engine.saveData.stipendju);
+        }
+      } else {
+        engine.sound.playMenuClick();
+        const modalDesc = overlay.querySelector<HTMLElement>('#terranova-modal-stipendju');
+        if (modalDesc) {
+          modalDesc.textContent = res.reason ?? 'Purchase failed.';
+          modalDesc.style.color = '#ff8b80';
+        }
+      }
+    });
+  };
+  wireBuyButton();
+
+  overlay.querySelector('#btn-terranova-modal-close')?.addEventListener('click', () => {
+    engine.sound.playMenuClick();
+    closeModal(true);
+  });
+  overlay.querySelector('#btn-terranova-modal-back')?.addEventListener('click', () => {
+    engine.sound.playMenuClick();
+    closeModal(true);
+  });
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closeModal(true);
   });
 }
 
@@ -1370,9 +1680,9 @@ export function openScratchCardModal(
       </div>
 
       <div class="scratch-flip-stage" style="perspective:1100px;width:100%;">
-        <div class="scratch-flip-inner" id="scratch-flip-inner" style="position:relative;width:100%;transform-style:preserve-3d;transition:transform 0.58s cubic-bezier(0.22, 1, 0.36, 1);">
+        <div class="scratch-flip-inner" id="scratch-flip-inner" style="position:relative;width:100%;transform-style:preserve-3d;transition:transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);">
           <!-- FRONT FACE -->
-          <div class="scratch-face scratch-face-front" style="backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:14px;padding:12px;background:linear-gradient(155deg, ${esc(def.themeColor)}, rgba(14,29,46,0.96));border:2px solid ${esc(def.accentColor)};">
+          <div class="scratch-face scratch-face-front" style="backface-visibility:hidden;-webkit-backface-visibility:hidden;transform:rotateY(0deg) translateZ(1px);border-radius:14px;padding:12px;background:linear-gradient(155deg, ${esc(def.themeColor)}, rgba(14,29,46,0.96));border:2px solid ${esc(def.accentColor)};">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
               <span style="font-size:12px;font-weight:800;color:#f4e9d4;">Match 3 identical symbols to win!</span>
               <span style="font-size:12px;font-weight:800;color:${esc(def.accentColor)};">Jackpot: ${def.jackpotPayout} 🎓</span>
@@ -1402,7 +1712,7 @@ export function openScratchCardModal(
           </div>
 
           <!-- BACK FACE (ODDS & JACKPOT TABLE) -->
-          <div class="scratch-face scratch-face-back" style="position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;transform:rotateY(180deg);border-radius:14px;padding:14px;background:rgba(12,26,44,0.98);border:2px solid ${esc(def.accentColor)};display:flex;flex-direction:column;justify-content:space-between;overflow-y:auto;">
+          <div class="scratch-face scratch-face-back" style="position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;transform:rotateY(180deg) translateZ(1px);visibility:hidden;pointer-events:none;border-radius:14px;padding:14px;background:rgba(12,26,44,0.98);border:2px solid ${esc(def.accentColor)};display:flex;flex-direction:column;justify-content:space-between;overflow-y:auto;">
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
                 <strong style="font-size:15px;color:#ffd94a;">Official Malta ScratchiZ Odds</strong>
@@ -1446,6 +1756,8 @@ export function openScratchCardModal(
   document.body.appendChild(overlay);
 
   const flipInner = overlay.querySelector<HTMLDivElement>('#scratch-flip-inner')!;
+  const frontFace = overlay.querySelector<HTMLDivElement>('.scratch-face-front')!;
+  const backFace = overlay.querySelector<HTMLDivElement>('.scratch-face-back')!;
   const flipBtn = overlay.querySelector<HTMLButtonElement>('#btn-scratch-flip')!;
   const flipBackBtn = overlay.querySelector<HTMLButtonElement>('#btn-scratch-flip-back');
   const canvas = overlay.querySelector<HTMLCanvasElement>('#scratch-foil-canvas')!;
@@ -1455,6 +1767,7 @@ export function openScratchCardModal(
   const closeXBtn = overlay.querySelector<HTMLButtonElement>('#btn-scratch-close-x')!;
 
   let isFlipped = false;
+  let flipTimer: number | null = null;
   let isRevealed = alreadyRevealed;
   let isDrawing = false;
   let lastPoint: { x: number; y: number } | null = null;
@@ -1464,6 +1777,10 @@ export function openScratchCardModal(
   const dotEls = Array.from(overlay.querySelectorAll<HTMLElement>('[data-tile-dot]'));
 
   const closeModal = (notifyDone = true): void => {
+    if (flipTimer !== null) {
+      window.clearTimeout(flipTimer);
+      flipTimer = null;
+    }
     window.removeEventListener('keydown', onScratchKeyDown, true);
     if (activeScratchClose === forceCloseModal) {
       activeScratchClose = null;
@@ -1504,6 +1821,26 @@ export function openScratchCardModal(
     if (!isRevealed) {
       canvas.style.pointerEvents = isFlipped ? 'none' : 'auto';
     }
+    if (flipTimer !== null) {
+      window.clearTimeout(flipTimer);
+    }
+    // Swap visibility cleanly at the 90deg edge-on midpoint so the canvas/front never bleeds mirrored onto the odds back face
+    flipTimer = window.setTimeout(() => {
+      flipTimer = null;
+      if (isFlipped) {
+        frontFace.style.visibility = 'hidden';
+        frontFace.style.pointerEvents = 'none';
+        canvas.style.visibility = 'hidden';
+        backFace.style.visibility = 'visible';
+        backFace.style.pointerEvents = 'auto';
+      } else {
+        backFace.style.visibility = 'hidden';
+        backFace.style.pointerEvents = 'none';
+        frontFace.style.visibility = 'visible';
+        frontFace.style.pointerEvents = 'auto';
+        canvas.style.visibility = isRevealed ? 'hidden' : 'visible';
+      }
+    }, 250);
   };
 
   flipBtn.addEventListener('click', toggleFlip);
@@ -1795,10 +2132,13 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
   banner.style.bottom = 'clamp(24px, 6vh, 56px)';
   banner.style.animation = 'none';
   banner.style.zIndex = '9999';
+  banner.style.pointerEvents = 'auto';
+  banner.style.cursor = 'pointer';
   banner.innerHTML = `
     <div class="pickup-callout-title" style="font-size:clamp(18px, 2.8vw, 30px);">
       🎉 Congratulations, you’ve won ${esc(rewardLabel)}!
     </div>
+    <div style="font-size:11px;opacity:0.78;margin-top:4px;font-weight:700;">Tap, Space or Esc to dismiss</div>
   `;
   layer.appendChild(banner);
   document.body.appendChild(layer);
@@ -1807,13 +2147,13 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
     banner.animate(
       [
         { opacity: 0, transform: 'translate(-50%, 110px) scale(0.88)' },
-        { opacity: 1, transform: 'translate(-50%, -6px) scale(1.03)', offset: 0.14 },
-        { opacity: 1, transform: 'translate(-50%, 0px) scale(1)', offset: 0.22 },
-        { opacity: 1, transform: 'translate(-50%, 0px) scale(1)', offset: 0.84 },
+        { opacity: 1, transform: 'translate(-50%, -6px) scale(1.03)', offset: 0.12 },
+        { opacity: 1, transform: 'translate(-50%, 0px) scale(1)', offset: 0.18 },
+        { opacity: 1, transform: 'translate(-50%, 0px) scale(1)', offset: 0.88 },
         { opacity: 0, transform: 'translate(-50%, 24px) scale(0.96)' },
       ],
       {
-        duration: 3450,
+        duration: 4450,
         easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
         fill: 'forwards',
       }
@@ -1870,8 +2210,17 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
   let rafId = 0;
   let lastTs = performance.now();
   const startTs = lastTs;
-  const durationMs = 3500;
+  const durationMs = 4500;
   let cleaned = false;
+
+  const onKeyDismiss = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'Space' || e.key === ' ') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      cleanup();
+    }
+  };
 
   const cleanup = (): void => {
     if (cleaned) return;
@@ -1879,11 +2228,18 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
     if (rafId) cancelAnimationFrame(rafId);
     window.clearTimeout(timeoutId);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('keydown', onKeyDismiss, true);
     layer.remove();
     if (activeCelebrateCleanup === cleanup) {
       activeCelebrateCleanup = null;
     }
   };
+
+  banner.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cleanup();
+  });
+  window.addEventListener('keydown', onKeyDismiss, true);
 
   const onResize = (): void => {
     width = Math.max(1, window.innerWidth);
@@ -1903,7 +2259,7 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const fadeProgress = elapsed > 2600 ? Math.max(0, 1 - (elapsed - 2600) / 900) : 1;
+      const fadeProgress = elapsed > 3500 ? Math.max(0, 1 - (elapsed - 3500) / 1000) : 1;
 
       for (const p of particles) {
         p.vy += 880 * dt;

@@ -22,6 +22,7 @@ export interface ProjectileInstance {
   id: number;
   kind: ProjectileKind;
   x: number;
+  y?: number;
   z: number;
   vx: number;
   vz: number;
@@ -90,6 +91,7 @@ export interface PickupInstance {
   id: number;
   kind: PickupKind;
   x: number;
+  y?: number;
   z: number;
   value: number;
   life: number;
@@ -1063,11 +1065,13 @@ export class EffectsManager {
       applyObjectOpacity(mesh, this.effectOpacity);
     }
 
-    mesh.position.set(opts.x, 1.0, opts.z);
+    const py = opts.y ?? 0;
+    mesh.position.set(opts.x, py + 1.0, opts.z);
     this.root.add(mesh);
 
     this.projectiles.push({
       ...opts,
+      y: py,
       id: this.nextEntityId++,
       scale,
       maxLife: opts.life,
@@ -1333,6 +1337,8 @@ export class EffectsManager {
         for (let j = i + 1; j < pool.length; j++) {
           const dx = pool[i].x - pool[j].x;
           const dz = pool[i].z - pool[j].z;
+          const dy = (pool[i].y ?? 0) - (pool[j].y ?? 0);
+          if (Math.abs(dy) > 1.2) continue;
           const d2 = dx * dx + dz * dz;
           if (d2 < bestD2) {
             bestD2 = d2;
@@ -1347,6 +1353,7 @@ export class EffectsManager {
       bestA.value += bestB.value;
       bestA.life = Math.max(bestA.life, bestB.life, 26);
       bestA.x = (bestA.x + bestB.x) * 0.5;
+      bestA.y = ((bestA.y ?? 0) + (bestB.y ?? 0)) * 0.5;
       bestA.z = (bestA.z + bestB.z) * 0.5;
       bestA.mesh.position.x = bestA.x;
       bestA.mesh.position.z = bestA.z;
@@ -1390,7 +1397,7 @@ export class EffectsManager {
     parent.remove(pk.mesh);
     disposeObject3D(pk.mesh, this.sharedGeos, this.sharedMats);
     const nextMesh = this.buildEuroCoinStackMesh(tier);
-    nextMesh.position.set(pk.x, 0.55, pk.z);
+    nextMesh.position.set(pk.x, (pk.y ?? 0) + 0.55, pk.z);
     parent.add(nextMesh);
     pk.mesh = nextMesh;
   }
@@ -1407,6 +1414,8 @@ export class EffectsManager {
         for (let j = i + 1; j < pool.length; j++) {
           const dx = pool[i].x - pool[j].x;
           const dz = pool[i].z - pool[j].z;
+          const dy = (pool[i].y ?? 0) - (pool[j].y ?? 0);
+          if (Math.abs(dy) > 1.2) continue;
           const d2 = dx * dx + dz * dz;
           if (d2 < bestD2) {
             bestD2 = d2;
@@ -1421,6 +1430,7 @@ export class EffectsManager {
       bestA.value += bestB.value;
       bestA.life = Math.max(bestA.life, bestB.life, 26);
       bestA.x = (bestA.x + bestB.x) * 0.5;
+      bestA.y = ((bestA.y ?? 0) + (bestB.y ?? 0)) * 0.5;
       bestA.z = (bestA.z + bestB.z) * 0.5;
       this.applyEuroTierVisual(bestA);
 
@@ -1436,7 +1446,8 @@ export class EffectsManager {
     kind: PickupKind,
     x: number,
     z: number,
-    value: number
+    value: number,
+    y = 0
   ): void {
     if (kind === 'bcrs_ticket' && !this.bcrsCardMat) {
       this.bcrsCardMat = new THREE.MeshStandardMaterial({
@@ -1461,13 +1472,14 @@ export class EffectsManager {
         euroMat: this.euroMat,
       }
     );
-    mesh.position.set(x, isSpecialPickupKind(kind) ? 0.72 : 0.55, z);
+    mesh.position.set(x, y + (isSpecialPickupKind(kind) ? 0.72 : 0.55), z);
     this.root.add(mesh);
 
     const pk: PickupInstance = {
       id: this.nextEntityId++,
       kind,
       x,
+      y,
       z,
       value,
       life: isSpecialPickupKind(kind) ? 42 : 26,
@@ -2133,7 +2145,7 @@ export class EffectsManager {
     for (const pk of this.pickups) {
       pk.bobPhase += dt * 3.8;
       const special = isSpecialPickupKind(pk.kind);
-      pk.mesh.position.y = (special ? 0.72 : 0.55) + Math.sin(pk.bobPhase) * (special ? 0.18 : 0.14);
+      pk.mesh.position.y = (pk.y ?? 0) + (special ? 0.72 : 0.55) + Math.sin(pk.bobPhase) * (special ? 0.18 : 0.14);
       pk.mesh.rotation.y += dt * (special ? 2.8 : 2.4);
       if (special) {
         const beacon = pk.mesh.getObjectByName('pickupBeacon');

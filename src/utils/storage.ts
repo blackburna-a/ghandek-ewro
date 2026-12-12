@@ -235,7 +235,7 @@ function sanitizeSuper5Entry(raw: unknown): Super5Entry | null {
   return {
     entryId: raw.entryId,
     numbers,
-    cost: typeof raw.cost === 'number' && Number.isFinite(raw.cost) ? Math.max(0, raw.cost) : 45,
+    cost: typeof raw.cost === 'number' && Number.isFinite(raw.cost) ? Math.max(0, raw.cost) : 450,
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
     eligibleAfterRunCount:
       typeof raw.eligibleAfterRunCount === 'number' && Number.isFinite(raw.eligibleAfterRunCount)

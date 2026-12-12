@@ -53,6 +53,20 @@ function createRoadSignTexture(
   return tex;
 }
 
+const BRIDGE_CENTER_Z = -2.0;
+const BRIDGE_MIN_Z = -3.55;
+const BRIDGE_MAX_Z = -0.45;
+const BRIDGE_HALF_X = 18.0;
+const BRIDGE_RAMP_OUTER_X = 31.0;
+const BRIDGE_DECK_Y = 3.4;
+
+function rampHeightAtX(x: number): number {
+  const ax = Math.abs(x);
+  if (ax <= BRIDGE_HALF_X) return BRIDGE_DECK_Y;
+  if (ax >= BRIDGE_RAMP_OUTER_X) return 0;
+  return BRIDGE_DECK_Y * ((BRIDGE_RAMP_OUTER_X - ax) / (BRIDGE_RAMP_OUTER_X - BRIDGE_HALF_X));
+}
+
 interface ParkedVehicleVisual {
   x: number;
   z: number;
@@ -191,54 +205,13 @@ export class AldoMoroArena implements GameArena {
   }
 
   private build59mTiedArchBridge(): void {
-    // Iconic 59m White/Steel Tied-Arch Pedestrian Bridge spanning across Triq Aldo Moro at z = -2
+    // Iconic 59m White/Steel Tied-Arch Pedestrian Bridge spanning across Triq Aldo Moro at z = -2 (climbable!)
     const bridgeGroup = new THREE.Group();
-    bridgeGroup.position.set(0, 0, -2);
+    bridgeGroup.position.set(0, 0, BRIDGE_CENTER_Z);
 
     const concreteMat = createStylizedMaterial({ color: PALETTE.LIMESTONE_WARM, roughness: 0.78 });
     const steelMat = createStylizedMaterial({ color: 0xf0f4f8, roughness: 0.35, metalness: 0.45 });
     const deckMat = createStylizedMaterial({ color: 0x3b444f, roughness: 0.8 });
-
-    // East & West concrete abutment piers (tall obstacles -> blocksProjectiles: true)
-    for (const side of [-1, 1]) {
-      const px = side * 20.5;
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(3.2, 6.2, 3.0), concreteMat);
-      pier.position.set(px, 3.1, 0);
-      pier.castShadow = true;
-      pier.receiveShadow = true;
-
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.55, 3.5), steelMat);
-      cap.position.set(px, 6.1, 0);
-
-      // Approach stairway ramp outside the playable edge
-      const stair = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.6, 2.5), concreteMat);
-      stair.position.set(px + side * 6.2, 3.2, 0);
-      stair.rotation.z = side * -0.52;
-      stair.castShadow = true;
-
-      bridgeGroup.add(pier, cap, stair);
-
-      this.staticObstacles.push({
-        kind: 'box',
-        minX: px - 1.75,
-        maxX: px + 1.75,
-        minZ: -3.6,
-        maxZ: -0.4,
-        height: 6.2,
-        blocksProjectiles: true,
-        label: 'Bridge Pier',
-      });
-    }
-
-    // Elevated pedestrian deck well above player & projectile plane (y = 6.15)
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(44, 0.52, 2.7), steelMat);
-    deck.position.set(0, 6.15, 0);
-    deck.castShadow = true;
-    const walkwaySurface = new THREE.Mesh(new THREE.BoxGeometry(43.6, 0.08, 2.3), deckMat);
-    walkwaySurface.position.set(0, 6.42, 0);
-    bridgeGroup.add(deck, walkwaySurface);
-
-    // Glass & steel side balustrades on bridge deck
     const railGlassMat = createStylizedMaterial({
       color: 0x9ed6eb,
       transparent: true,
@@ -246,56 +219,124 @@ export class AldoMoroArena implements GameArena {
       roughness: 0.15,
       metalness: 0.2,
     });
-    for (const rz of [-1.2, 1.2]) {
-      const glassPanel = new THREE.Mesh(new THREE.BoxGeometry(41, 1.05, 0.06), railGlassMat);
-      glassPanel.position.set(0, 6.95, rz);
-      const topRail = new THREE.Mesh(new THREE.BoxGeometry(41.4, 0.1, 0.12), steelMat);
-      topRail.position.set(0, 7.5, rz);
+
+    const rampRun = BRIDGE_RAMP_OUTER_X - BRIDGE_HALF_X;
+    const rampLen = Math.hypot(rampRun, BRIDGE_DECK_Y);
+    const rampSlope = Math.atan2(BRIDGE_DECK_Y, rampRun);
+
+    // East & West walkable ramps + outer portal columns (open underneath center highway!)
+    for (const side of [-1, 1]) {
+      // Twin portal columns flanking the 3.1m deck at x = ±18.0 (outside the walkway)
+      for (const pz of [-1.72, 1.72]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.95, BRIDGE_DECK_Y + 0.15, 0.55), concreteMat);
+        col.position.set(side * BRIDGE_HALF_X, (BRIDGE_DECK_Y + 0.15) * 0.5, pz);
+        col.castShadow = true;
+        col.receiveShadow = true;
+        bridgeGroup.add(col);
+      }
+
+      // Solid tapered concrete wedge forming the ramp base
+      const wedgeShape = new THREE.Shape();
+      wedgeShape.moveTo(side * BRIDGE_RAMP_OUTER_X, 0);
+      wedgeShape.lineTo(side * BRIDGE_HALF_X, BRIDGE_DECK_Y);
+      wedgeShape.lineTo(side * BRIDGE_HALF_X, 0);
+      wedgeShape.closePath();
+      const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, { depth: 3.1, bevelEnabled: false });
+      wedgeGeo.translate(0, 0, -1.55);
+      const wedgeMesh = new THREE.Mesh(wedgeGeo, concreteMat);
+      wedgeMesh.castShadow = true;
+      wedgeMesh.receiveShadow = true;
+      bridgeGroup.add(wedgeMesh);
+
+      // Sloped non-slip walkway surface + angled steel & glass balustrades up the ramp
+      const midX = side * ((BRIDGE_HALF_X + BRIDGE_RAMP_OUTER_X) * 0.5);
+      const midY = BRIDGE_DECK_Y * 0.5;
+      const rampSurface = new THREE.Mesh(new THREE.BoxGeometry(rampLen, 0.1, 2.7), deckMat);
+      rampSurface.position.set(midX, midY + 0.04, 0);
+      rampSurface.rotation.z = side * -rampSlope;
+      rampSurface.receiveShadow = true;
+      bridgeGroup.add(rampSurface);
+
+      for (const rz of [-1.45, 1.45]) {
+        const rampGlass = new THREE.Mesh(new THREE.BoxGeometry(rampLen, 0.9, 0.06), railGlassMat);
+        rampGlass.position.set(midX, midY + 0.48, rz);
+        rampGlass.rotation.z = side * -rampSlope;
+        const rampTop = new THREE.Mesh(new THREE.BoxGeometry(rampLen + 0.2, 0.09, 0.12), steelMat);
+        rampTop.position.set(midX, midY + 0.96, rz);
+        rampTop.rotation.z = side * -rampSlope;
+        bridgeGroup.add(rampGlass, rampTop);
+      }
+
+      // Bright yellow painted chevron markers at ramp entrance mouth
+      const entryPad = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.03, 2.5),
+        new THREE.MeshBasicMaterial({ color: 0xf4b932, transparent: true, opacity: 0.9 })
+      );
+      entryPad.position.set(side * (BRIDGE_RAMP_OUTER_X + 0.7), 0.02, 0);
+      bridgeGroup.add(entryPad);
+    }
+
+    // Elevated pedestrian deck (y = 3.4m so ground enemies & players walk freely underneath)
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.8, 0.38, 3.1), steelMat);
+    deck.position.set(0, BRIDGE_DECK_Y - 0.18, 0);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    const walkwaySurface = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.4, 0.08, 2.75), deckMat);
+    walkwaySurface.position.set(0, BRIDGE_DECK_Y + 0.02, 0);
+    walkwaySurface.receiveShadow = true;
+    bridgeGroup.add(deck, walkwaySurface);
+
+    // Glass & steel side balustrades along the flat bridge deck
+    for (const rz of [-1.45, 1.45]) {
+      const glassPanel = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2, 0.95, 0.06), railGlassMat);
+      glassPanel.position.set(0, BRIDGE_DECK_Y + 0.48, rz);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.4, 0.09, 0.12), steelMat);
+      topRail.position.set(0, BRIDGE_DECK_Y + 0.98, rz);
       bridgeGroup.add(glassPanel, topRail);
     }
 
-    // Twin inclined parabolic tied arches + steel hanger cables
-    const spanHalf = 20.5;
-    const archHeight = 7.4;
+    // Twin inclined parabolic tied arches + steel hanger cables anchored to deck level
+    const spanHalf = BRIDGE_HALF_X + 1.5;
+    const archHeight = 6.9;
     for (const archSide of [-1, 1]) {
       const pts: THREE.Vector3[] = [];
       const steps = 22;
       for (let i = 0; i <= steps; i++) {
         const t = -1 + (2 * i) / steps;
         const x = t * spanHalf;
-        const y = 6.25 + archHeight * (1 - t * t);
-        const zTilt = archSide * (1.35 - 0.55 * (1 - t * t));
+        const y = BRIDGE_DECK_Y + 0.05 + archHeight * (1 - t * t);
+        const zTilt = archSide * (1.52 - 0.55 * (1 - t * t));
         pts.push(new THREE.Vector3(x, y, zTilt));
       }
       const curve = new THREE.CatmullRomCurve3(pts);
-      const archTube = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 0.28, 8, false), this.archAccentMat);
+      const archTube = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 0.26, 8, false), this.archAccentMat);
       archTube.castShadow = true;
       bridgeGroup.add(archTube);
 
       // Vertical steel hanger cables connecting arch rib to bridge deck
       for (let x = -16; x <= 16; x += 4) {
         const t = x / spanHalf;
-        const topY = 6.25 + archHeight * (1 - t * t);
-        const hLen = topY - 6.35;
-        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, hLen, 6), steelMat);
-        const zPos = archSide * (1.35 - 0.55 * (1 - t * t));
-        cable.position.set(x, 6.35 + hLen * 0.5, zPos);
+        const topY = BRIDGE_DECK_Y + 0.05 + archHeight * (1 - t * t);
+        const hLen = topY - (BRIDGE_DECK_Y + 0.15);
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, hLen, 6), steelMat);
+        const zPos = archSide * (1.52 - 0.55 * (1 - t * t));
+        cable.position.set(x, BRIDGE_DECK_Y + 0.15 + hLen * 0.5, zPos);
         bridgeGroup.add(cable);
       }
     }
 
-    // Overhead bridge signage banner visible to camera: "TRIQ ALDO MORO — NO STOPPING"
+    // Overhead bridge signage banner mounted high on the arch so deck walkers remain visible
     const signMat = new THREE.MeshBasicMaterial({
       map: createRoadSignTexture(
         'aldo_moro_bridge_sign',
         '#143c66',
         '#f4f6f8',
         'TRIQ ALDO MORO — NO STOPPING',
-        'MARSA 59M PEDESTRIAN BRIDGE • ZERO PARKING'
+        'CLIMB RAMPS EAST/WEST • CHOKE POINT AT TOP'
       ),
     });
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.45, 0.16), signMat);
-    signBoard.position.set(0, 6.2, 1.42);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.35, 0.16), signMat);
+    signBoard.position.set(0, 8.6, 1.42);
     bridgeGroup.add(signBoard);
 
     this.root.add(bridgeGroup);
@@ -370,6 +411,15 @@ export class AldoMoroArena implements GameArena {
       pool.position.set(lx, 0.03, lz);
       this.root.add(pool);
       this.lampPools.push(poolMat);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        height: 4.5,
+        blocksProjectiles: false,
+        label: 'Street Lamp',
+      });
     }
 
     // Low traffic cones & sidewalk bollards (blocksProjectiles: false)
@@ -785,6 +835,83 @@ export class AldoMoroArena implements GameArena {
     };
   }
 
+  getBridgeRampEntrances(): ReadonlyArray<{ x: number; z: number }> {
+    return [
+      { x: -(BRIDGE_RAMP_OUTER_X + 1.35), z: BRIDGE_CENTER_Z },
+      { x: BRIDGE_RAMP_OUTER_X + 1.35, z: BRIDGE_CENTER_Z },
+    ];
+  }
+
+  resolveElevationMovement(
+    prevX: number,
+    _prevZ: number,
+    prevY: number,
+    nextX: number,
+    nextZ: number,
+    radius: number
+  ): { x: number; z: number; y: number } {
+    let rx = Math.max(this.minX + radius, Math.min(this.maxX - radius, nextX));
+    let rz = Math.max(this.minZ + radius, Math.min(this.maxZ - radius, nextZ));
+
+    const zMin = BRIDGE_MIN_Z + radius;
+    const zMax = BRIDGE_MAX_Z - radius;
+    const clampBridgeZ = (z: number): number =>
+      zMin <= zMax ? Math.max(zMin, Math.min(zMax, z)) : BRIDGE_CENTER_Z;
+
+    // 1. Actor is already on the bridge / ramp deck
+    if (prevY > 0.12) {
+      if (Math.abs(rx) < BRIDGE_RAMP_OUTER_X) {
+        rz = clampBridgeZ(rz);
+        return { x: rx, z: rz, y: rampHeightAtX(rx) };
+      }
+      // Walked cleanly off East or West ramp mouth back to ground
+      return { x: rx, z: rz, y: 0 };
+    }
+
+    // 2. Ground actor entering smoothly through West or East ramp mouth
+    const inCorridor = rz >= zMin - 0.12 && rz <= zMax + 0.12;
+    const fromWestMouth = prevX <= -(BRIDGE_RAMP_OUTER_X - 0.9) && rx > -BRIDGE_RAMP_OUTER_X && inCorridor;
+    const fromEastMouth = prevX >= BRIDGE_RAMP_OUTER_X - 0.9 && rx < BRIDGE_RAMP_OUTER_X && inCorridor;
+    if (fromWestMouth || fromEastMouth) {
+      rz = clampBridgeZ(rz);
+      return { x: rx, z: rz, y: rampHeightAtX(rx) };
+    }
+
+    // 3. Ground actor collides with concrete ramp bases (center highway span |x| < 18 stays open underneath!)
+    const rampBoxes: ReadonlyArray<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [
+      { minX: -BRIDGE_RAMP_OUTER_X, maxX: -BRIDGE_HALF_X, minZ: BRIDGE_MIN_Z, maxZ: BRIDGE_MAX_Z },
+      { minX: BRIDGE_HALF_X, maxX: BRIDGE_RAMP_OUTER_X, minZ: BRIDGE_MIN_Z, maxZ: BRIDGE_MAX_Z },
+    ];
+    for (const box of rampBoxes) {
+      const closestX = Math.max(box.minX, Math.min(box.maxX, rx));
+      const closestZ = Math.max(box.minZ, Math.min(box.maxZ, rz));
+      const dx = rx - closestX;
+      const dz = rz - closestZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist < radius) {
+        if (dist > 0.0001) {
+          rx = closestX + (dx / dist) * radius;
+          rz = closestZ + (dz / dist) * radius;
+        } else {
+          const dTop = Math.abs(rz - box.minZ);
+          const dBot = Math.abs(box.maxZ - rz);
+          const dInner = Math.abs(rx - (box.minX < 0 ? box.maxX : box.minX));
+          if (dInner <= dTop && dInner <= dBot) {
+            rx = box.minX < 0 ? box.maxX + radius : box.minX - radius;
+          } else {
+            rz = dTop < dBot ? box.minZ - radius : box.maxZ + radius;
+          }
+        }
+      }
+    }
+
+    return {
+      x: Math.max(this.minX + radius, Math.min(this.maxX - radius, rx)),
+      z: Math.max(this.minZ + radius, Math.min(this.maxZ - radius, rz)),
+      y: 0,
+    };
+  }
+
   getZoneBounds(_zoneIndex: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
     return { minX: this.minX, maxX: this.maxX, minZ: this.minZ, maxZ: this.maxZ };
   }
@@ -880,9 +1007,12 @@ export class AldoMoroArena implements GameArena {
       ctx.fillRect(toMx(-0.8), toMz(zs), Math.max(2, toMx(0.8) - toMx(-0.8)), toMz(ze) - toMz(zs));
     }
 
-    // 59m White Arch Pedestrian Bridge spanning E-W
+    // 59m White Arch Pedestrian Bridge spanning E-W with climbable ramps
     ctx.fillStyle = '#e8f0f7';
-    ctx.fillRect(toMx(-22), toMz(-3.4), toMx(22) - toMx(-22), Math.max(3, toMz(-0.6) - toMz(-3.4)));
+    ctx.fillRect(toMx(-31), toMz(-3.5), toMx(31) - toMx(-31), Math.max(3, toMz(-0.5) - toMz(-3.5)));
+    ctx.fillStyle = '#3ef29b';
+    ctx.fillRect(toMx(-32.2), toMz(-3.2), 3, Math.max(2, toMz(-0.8) - toMz(-3.2)));
+    ctx.fillRect(toMx(31.2), toMz(-3.2), 3, Math.max(2, toMz(-0.8) - toMz(-3.2)));
 
     // Parked vehicles & workshop cover blips
     ctx.fillStyle = '#8fa4b8';

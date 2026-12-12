@@ -283,6 +283,15 @@ export class RabatSerkinArena implements GameArena {
     parkerSign.position.set(-34, 0, -14);
     parkerSign.rotation.y = Math.atan2(35, 19);
     this.root.add(parkerSign);
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: -34,
+      z: -14,
+      radius: 0.42,
+      label: 'Parking Sign',
+      height: 2.8,
+      blocksProjectiles: false,
+    });
   }
 
   private addParkedCar(
@@ -431,9 +440,18 @@ export class RabatSerkinArena implements GameArena {
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
       this.lampPools.push(lamp.lightPool);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        label: 'Street Lamp',
+        height: 4.5,
+        blocksProjectiles: false,
+      });
     }
 
-    // Purely cosmetic Pastizzi & Imqaret street stalls scattered around Pjazza Anton Agius curbs (no colliders)
+    // Pastizzi & Imqaret street stalls around Pjazza Anton Agius curbs
     for (const [sx, sz, rot, kind] of [
       [-16.5, -24.5, 0.55, 'pastizzi'],
       [6.5, -29.5, -0.31, 'imqaret'],
@@ -446,6 +464,20 @@ export class RabatSerkinArena implements GameArena {
       stall.group.rotation.y = rot;
       this.root.add(stall.group);
       this.animatedNpcs.push(stall.npc);
+      const c = Math.abs(Math.cos(rot));
+      const s = Math.abs(Math.sin(rot));
+      const halfX = c * 1.45 + s * 0.88;
+      const halfZ = s * 1.45 + c * 0.88;
+      this.staticObstacles.push({
+        kind: 'box',
+        minX: sx - halfX,
+        maxX: sx + halfX,
+        minZ: sz - halfZ,
+        maxZ: sz + halfZ,
+        label: kind === 'pastizzi' ? 'Pastizzi Stall' : 'Imqaret Stall',
+        height: 2.8,
+        blocksProjectiles: true,
+      });
     }
   }
 

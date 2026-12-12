@@ -618,7 +618,7 @@ export function buildKioskShopItems(
   costMult = 1
 ): ShopItem[] {
   const randomRelic = rngPickRelic();
-  const c = (base: number) => Math.max(4, Math.round(base * costMult));
+  const c = (base: number) => Math.max(40, Math.round(base * costMult));
   const items: ShopItem[] = [
     {
       id: 'shop_pastizzi',
@@ -626,7 +626,7 @@ export function buildKioskShopItems(
       subtitle: 'Fresh from Il-Kjosk',
       description: 'Restores 50% of your Max Ħajja HP immediately.',
       icon: './icons/pastizz.jpg',
-      cost: c(8),
+      cost: c(80),
       sold: false,
       kind: 'heal',
     },
@@ -636,7 +636,7 @@ export function buildKioskShopItems(
       subtitle: 'Hearty Maltese Lunch',
       description: '+20 Max Ħajja HP and heals 25 HP.',
       icon: './icons/ftira.jpg',
-      cost: c(12),
+      cost: c(120),
       sold: false,
       kind: 'max_hp',
     },
@@ -646,7 +646,7 @@ export function buildKioskShopItems(
       subtitle: 'Sugar Rush',
       description: '+10% Move Speed for the rest of the run.',
       icon: './icons/imqaret.jpg',
-      cost: c(11),
+      cost: c(110),
       sold: false,
       kind: 'speed',
     },
@@ -656,7 +656,7 @@ export function buildKioskShopItems(
       subtitle: 'Pure Focus',
       description: '+15% Weapon Damage for the rest of the run.',
       icon: './icons/espresso.jpg',
-      cost: c(14),
+      cost: c(140),
       sold: false,
       kind: 'damage',
     },
@@ -666,7 +666,7 @@ export function buildKioskShopItems(
       subtitle: 'Lucky Dip',
       description: 'Gain +2 Rerolls for upcoming Level-Up cards.',
       icon: './icons/reroll_dice.svg',
-      cost: c(7),
+      cost: c(70),
       sold: false,
       kind: 'reroll',
     },
@@ -680,7 +680,7 @@ export function buildKioskShopItems(
       subtitle: 'Maltese Accessory',
       description: def.description,
       icon: def.icon,
-      cost: c(16),
+      cost: c(160),
       sold: false,
       kind: 'relic',
       relicId: randomRelic,
@@ -699,7 +699,7 @@ export function buildVendorShopItems(
   costMult = 1,
   maxAccessorySlots = 6
 ): ShopItem[] {
-  const c = (base: number) => Math.max(4, Math.round(base * costMult));
+  const c = (base: number) => Math.max(40, Math.round(base * costMult));
   const items: ShopItem[] = [];
 
   const pickedWeapon = rngPickWeapon();
@@ -712,7 +712,7 @@ export function buildVendorShopItems(
       subtitle: curLv > 0 ? `Black-Market Tune-Up (Lv.${curLv}→${curLv + 1})` : `Street Bargain Weapon`,
       description: wDef.description,
       icon: wDef.icon,
-      cost: c(curLv > 0 ? 13 : 16),
+      cost: c(curLv > 0 ? 130 : 160),
       sold: false,
       kind: 'weapon',
       weaponId: pickedWeapon,
@@ -724,7 +724,7 @@ export function buildVendorShopItems(
       subtitle: 'Special Price My Friend!',
       description: '+15% Weapon Damage for the rest of the run.',
       icon: './icons/espresso.jpg',
-      cost: c(10),
+      cost: c(100),
       sold: false,
       kind: 'damage',
     });
@@ -739,7 +739,7 @@ export function buildVendorShopItems(
       subtitle: 'Random Accessory Deal',
       description: rDef.description,
       icon: rDef.icon,
-      cost: c(12),
+      cost: c(120),
       sold: false,
       kind: 'relic',
       relicId: pickedRelic,
@@ -751,7 +751,7 @@ export function buildVendorShopItems(
       subtitle: 'Lucky Shuffle',
       description: 'Gain +2 Rerolls for upcoming Level-Up cards.',
       icon: './icons/reroll_dice.svg',
-      cost: c(6),
+      cost: c(60),
       sold: false,
       kind: 'reroll',
     });
@@ -765,7 +765,7 @@ export function buildVendorShopItems(
       subtitle: 'Signature Accessory Deal',
       description: shades.description,
       icon: shades.icon,
-      cost: c(10),
+      cost: c(100),
       sold: false,
       kind: 'relic',
       relicId: 'xemxija',
@@ -777,7 +777,7 @@ export function buildVendorShopItems(
       subtitle: '"Best quality boss!"',
       description: '+15% Weapon Damage — crisp glare-free aim.',
       icon: './icons/sunglasses.jpg',
-      cost: c(11),
+      cost: c(110),
       sold: false,
       kind: 'damage',
     });
@@ -785,10 +785,10 @@ export function buildVendorShopItems(
     items.push({
       id: 'vendor_sport_shades',
       name: 'Turbo Tourist Shades',
-      subtitle: '"Only €10 for you!"',
+      subtitle: '"Only €90 for you!"',
       description: '+10% Move Speed for the rest of the run.',
       icon: './icons/sunglasses.jpg',
-      cost: c(9),
+      cost: c(90),
       sold: false,
       kind: 'speed',
     });
@@ -801,7 +801,7 @@ export function buildVendorShopItems(
       subtitle: 'Rare Golden Pastry',
       description: 'Restores 100% of your Max Ħajja HP immediately.',
       icon: './icons/imqaret.jpg',
-      cost: c(11),
+      cost: c(110),
       sold: false,
       kind: 'full_heal',
     });
@@ -812,7 +812,7 @@ export function buildVendorShopItems(
       subtitle: 'Extra Filling',
       description: '+20 Max Ħajja HP and heals 25 HP.',
       icon: './icons/ftira.jpg',
-      cost: c(9),
+      cost: c(90),
       sold: false,
       kind: 'max_hp',
     });

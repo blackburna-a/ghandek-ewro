@@ -1059,7 +1059,8 @@ body,
   left: 50%;
   transform: translateX(-50%);
   z-index: 120;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   max-width: min(92vw, 480px);
 }
 .toast-banner {
@@ -1080,6 +1081,12 @@ body,
 .toast-sub {
   font-size: 12px;
   color: #e6f4ff;
+}
+.toast-dismiss-hint {
+  font-size: 10.5px;
+  color: rgba(230, 244, 255, 0.68);
+  margin-top: 3px;
+  font-weight: 600;
 }
 @keyframes popIn {
   from {
@@ -1744,6 +1751,76 @@ body.is-touch .hud-bottom {
   border-color: rgba(255, 255, 255, 0.25);
 }
 
+/* Mobile left-side vertical zoom dock */
+.mobile-zoom-dock {
+  position: fixed;
+  left: calc(10px + env(safe-area-inset-left));
+  top: 47%;
+  transform: translateY(-50%);
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 5px;
+  border-radius: 18px;
+  background: rgba(10, 22, 36, 0.74);
+  border: 1.5px solid rgba(245, 198, 68, 0.35);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(6px);
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.mobile-zoom-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(245, 198, 68, 0.5);
+  background: rgba(22, 48, 76, 0.88);
+  color: #ffd94a;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  padding: 0;
+}
+
+.mobile-zoom-slider-wrap {
+  width: 28px;
+  height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.mobile-zoom-slider {
+  width: 108px;
+  height: 24px;
+  transform: rotate(-90deg);
+  accent-color: var(--gold);
+  cursor: pointer;
+  margin: 0;
+  background: transparent;
+}
+
+.bottom-left-stipendju-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  background: rgba(223, 175, 57, 0.22);
+  border: 1px solid rgba(223, 175, 57, 0.6);
+}
+
 /* Compact / Mobile Base (portrait phones, small tablets, and landscape phones) */
 @media (max-width: 900px), (pointer: coarse) and (max-width: 1024px), (max-height: 540px) {
   .speech-bubble {
@@ -2013,14 +2090,15 @@ body.is-touch .hud-bottom {
     border-radius: 9px;
   }
   .global-toast-banner {
-  position: fixed;
-  top: calc(16px + env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 120;
-  pointer-events: none;
-  max-width: min(92vw, 480px);
-}
+    position: fixed;
+    top: calc(16px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 120;
+    pointer-events: auto;
+    cursor: pointer;
+    max-width: min(92vw, 480px);
+  }
 .toast-banner {
     padding: 5px 10px;
     border-radius: 9px;
@@ -2453,6 +2531,23 @@ body.is-touch .hud-bottom {
   .touch-joystick-knob {
     width: 32px;
     height: 32px;
+  }
+  .mobile-zoom-dock {
+    top: 46%;
+    gap: 4px;
+    padding: 5px 4px;
+  }
+  .mobile-zoom-btn {
+    width: 24px;
+    height: 24px;
+    font-size: 14px;
+  }
+  .mobile-zoom-slider-wrap {
+    width: 24px;
+    height: 82px;
+  }
+  .mobile-zoom-slider {
+    width: 78px;
   }
 
   /* Landscape Modals */

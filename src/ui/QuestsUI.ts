@@ -76,7 +76,7 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
           </div>
           <div class="card-desc" style="font-size:11.5px">${esc(m.gear?.description ?? m.description)}</div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:auto">
-            <span class="stat-chip">+${m.bonusStipendju} € Bonus</span>
+            <span class="stat-chip">+${m.bonusStipendju} 🎓 Bonus</span>
             ${
               m.claimed
                 ? '<span style="font-size:11.5px;font-weight:800;color:#4cc9a7">✓ Claimed</span>'
@@ -106,7 +106,7 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
             <div>
               <div class="card-title-row">
                 <span class="card-title" style="font-size:14px">${esc(q.title)}</span>
-                <span class="card-tag" style="color:${accentHex};border-color:${accentHex}55">+${q.rewardStipendju} €</span>
+                <span class="card-tag" style="color:${accentHex};border-color:${accentHex}55">+${q.rewardStipendju} 🎓</span>
               </div>
               <div class="card-sub" style="font-size:11px">${esc(q.malteseTitle)}</div>
               <div class="card-desc" style="font-size:12px;margin-top:4px">${esc(q.description)}</div>
@@ -123,7 +123,7 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
                 q.claimed
                   ? '<button class="btn-secondary" disabled style="width:100%;padding:6px 10px;font-size:12px">✓ Reward Claimed</button>'
                   : q.readyToClaim
-                    ? `<button class="btn-gold" data-claim-quest="${q.id}" data-quest-cadence="${cadence}" style="width:100%;padding:7px 12px;font-size:12.5px">Claim +${q.rewardStipendju} € →</button>`
+                    ? `<button class="btn-gold" data-claim-quest="${q.id}" data-quest-cadence="${cadence}" style="width:100%;padding:7px 12px;font-size:12.5px">Claim +${q.rewardStipendju} 🎓 →</button>`
                     : `<button class="btn-secondary" disabled style="width:100%;padding:6px 10px;font-size:12px">In Progress</button>`
               }
             </div>
@@ -152,7 +152,7 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
         <div style="flex:1;min-width:220px">
           <div style="font-size:16px;font-weight:900;color:#ffd94a">📋 Faċendi — Rotating Quests &amp; Cosmetic Milestones</div>
           <div style="font-size:12px;color:#d8e6f2;margin-top:2px">
-            Complete rotating Daily, Weekly, and Monthly jobs for <strong>Euro</strong> payouts and unlock exclusive Maltese cosmetics.
+            Complete rotating Daily, Weekly, and Monthly jobs for <strong>Stipendju</strong> payouts and unlock exclusive Maltese cosmetics.
           </div>
         </div>
         <div style="min-width:190px;text-align:right">
@@ -208,10 +208,10 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
       if (res.ok) {
         engine.sound.playLevelUp();
         questFeedback = {
-          text: `Completed "${res.questTitle}"! Earned +${res.rewardStipendju} Euro.`,
+          text: `Completed "${res.questTitle}"! Earned +${res.rewardStipendju} Stipendju.`,
           isError: false,
         };
-        showGamblingWinCelebrate(`+${res.rewardStipendju} Euro`);
+        showGamblingWinCelebrate(`+${res.rewardStipendju} Stipendju`);
         engine.notifySaveMutated();
       } else {
         engine.sound.playMenuClick();

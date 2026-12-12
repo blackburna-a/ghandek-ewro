@@ -452,6 +452,15 @@ export class RahalGdidArena implements GameArena {
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        height: 4.5,
+        blocksProjectiles: false,
+        label: 'Street Lamp',
+      });
 
       const poolMat = new THREE.MeshBasicMaterial({
         color: PALETTE.NIGHT_LAMP,

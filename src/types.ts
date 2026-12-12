@@ -622,6 +622,7 @@ export interface BeggarEntity {
   type: BeggarType;
   def: BeggarDef;
   x: number;
+  y: number;
   z: number;
   vx: number;
   vz: number;
@@ -721,6 +722,7 @@ export interface SnapshotPlayer {
   name: string;
   classId: ClassId;
   x: number;
+  y?: number;
   z: number;
   vx: number;
   vz: number;
@@ -747,6 +749,7 @@ export interface SnapshotBeggar {
   id: number;
   type: BeggarType;
   x: number;
+  y?: number;
   z: number;
   vx: number;
   vz: number;
@@ -772,6 +775,7 @@ export interface SnapshotProjectile {
     | 'firework'
     | 'prickly_pear';
   x: number;
+  y?: number;
   z: number;
   vx: number;
   vz: number;
@@ -795,6 +799,7 @@ export interface SnapshotPickup {
     | 'lottery_ticket'
     | 'ingredient';
   x: number;
+  y?: number;
   z: number;
   tier?: number;
 }

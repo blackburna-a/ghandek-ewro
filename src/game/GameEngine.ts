@@ -1919,7 +1919,7 @@ export class GameEngine {
       }
 
       if (this.run.nightMode) {
-        this.playerNightLight.position.set(this.combat.playerX, 5.2, this.combat.playerZ);
+        this.playerNightLight.position.set(this.combat.playerX, 5.2 + this.combat.getPlayerY(), this.combat.playerZ);
       }
 
       if (this.combat.coopPeers.size > 0) {
@@ -1927,7 +1927,7 @@ export class GameEngine {
           id: sp.id,
           text: sp.downed ? `${sp.name} (DOWN ${Math.round(sp.reviveProgress * 100)}%)` : sp.name,
           x: sp.x,
-          y: 2.35,
+          y: 2.35 + (sp.y ?? 0),
           z: sp.z,
           downed: sp.downed,
         }));
@@ -1943,7 +1943,7 @@ export class GameEngine {
         }
       }
 
-      this.updateTopDownCamera(dt, this.combat.playerX, this.combat.playerZ);
+      this.updateTopDownCamera(dt, this.combat.playerX, this.combat.playerZ, this.combat.getPlayerY());
 
       this.hudAccum += dt;
       if (this.hudAccum >= 0.08) {
@@ -1984,7 +1984,7 @@ export class GameEngine {
         id: sp.id,
         text: sp.downed ? `${sp.name} (DOWN ${Math.round(sp.reviveProgress * 100)}%)` : sp.name,
         x: sp.x,
-        y: 2.35,
+        y: 2.35 + (sp.y ?? 0),
         z: sp.z,
         downed: sp.downed,
       }));
@@ -2002,7 +2002,7 @@ export class GameEngine {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
 
     if (this.run) {
-      this.clientMirror.applyLocalPrediction(this.net.localPeerId, mx, mz, this.run.stats.speed, dt);
+      this.clientMirror.applyLocalPrediction(this.net.localPeerId, mx, mz, this.run.stats.speed, dt, this.activeArena);
     }
 
     this.clientInputAccum += dt;
@@ -2026,11 +2026,12 @@ export class GameEngine {
 
     const myPos = this.clientMirror.getPlayerPosition(this.net.localPeerId);
     const fx = myPos?.x ?? this.activeArena.playerSpawnPos.x;
+    const fy = myPos?.y ?? 0;
     const fz = myPos?.z ?? this.activeArena.playerSpawnPos.z;
     if (this.run?.nightMode) {
-      this.playerNightLight.position.set(fx, 5.2, fz);
+      this.playerNightLight.position.set(fx, 5.2 + fy, fz);
     }
-    this.updateTopDownCamera(dt, fx, fz);
+    this.updateTopDownCamera(dt, fx, fz, fy);
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.08) {
@@ -2071,6 +2072,7 @@ export class GameEngine {
         players: this.combat.getSnapshotPlayers(this.run, this.net.localPeerId).map((p) => ({
           ...p,
           x: r2(p.x),
+          y: r2(p.y ?? 0),
           z: r2(p.z),
           vx: r2(p.vx),
           vz: r2(p.vz),
@@ -2080,6 +2082,7 @@ export class GameEngine {
           id: b.id,
           type: b.type,
           x: r2(b.x),
+          y: r2(b.y),
           z: r2(b.z),
           vx: r2(b.vx),
           vz: r2(b.vz),
@@ -2092,6 +2095,7 @@ export class GameEngine {
           id: p.id,
           kind: p.kind,
           x: r2(p.x),
+          y: r2(p.y ?? 0),
           z: r2(p.z),
           vx: r2(p.vx),
           vz: r2(p.vz),
@@ -2102,6 +2106,7 @@ export class GameEngine {
           id: pk.id,
           kind: pk.kind,
           x: r2(pk.x),
+          y: r2(pk.y ?? 0),
           z: r2(pk.z),
           tier:
             pk.kind === 'xp'
@@ -2123,7 +2128,15 @@ export class GameEngine {
     });
   }
 
-  private updateTopDownCamera(dt: number, targetX: number, targetZ: number): void {
+  getCameraZoom(): number {
+    return this.targetCameraZoom;
+  }
+
+  setCameraZoom(zoom: number): void {
+    this.targetCameraZoom = Math.max(0.62, Math.min(1.85, zoom));
+  }
+
+  private updateTopDownCamera(dt: number, targetX: number, targetZ: number, targetY = 0): void {
     if (!Number.isFinite(targetX) || !Number.isFinite(targetZ)) return;
     this.cameraShake = Math.max(0, Math.min(3.8, this.cameraShake - dt * (this.cameraShake > 1.2 ? 3.2 : 2.1)));
     const shakeX = (Math.random() - 0.5) * this.cameraShake * 1.35;
@@ -2139,12 +2152,12 @@ export class GameEngine {
     const effZoom = this.cameraZoom * portraitBoost;
     const desiredPos = new THREE.Vector3(
       targetX + lookOffsetX + shakeX,
-      21.5 * effZoom + shakeY,
+      21.5 * effZoom + targetY * 0.75 + shakeY,
       targetZ + 12.8 * effZoom + lookOffsetZ + shakeZ
     );
     const desiredLook = new THREE.Vector3(
       targetX + lookOffsetX * 0.6,
-      0.5,
+      0.5 + targetY,
       targetZ + lookOffsetZ * 0.6
     );
 

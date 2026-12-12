@@ -9,6 +9,7 @@ import type {
   SnapshotPlayer,
   WorldSnapshot,
 } from '../types';
+import type { GameArena } from '../scene/ArenaTypes';
 import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import {
   EffectsManager,
@@ -29,10 +30,12 @@ interface MirrorPlayer {
   flashlightGroup: THREE.Group;
   flashlightOn: boolean;
   targetX: number;
+  targetY: number;
   targetZ: number;
   vx: number;
   vz: number;
   x: number;
+  y: number;
   z: number;
   facing: number;
   targetFacing: number;
@@ -56,10 +59,12 @@ interface MirrorBeggar {
   type: BeggarType;
   visual: CharacterVisualHandle;
   targetX: number;
+  targetY: number;
   targetZ: number;
   vx: number;
   vz: number;
   x: number;
+  y: number;
   z: number;
   facing: number;
   targetFacing: number;
@@ -81,8 +86,8 @@ export class ClientMirror {
 
   private players = new Map<string, MirrorPlayer>();
   private beggars = new Map<number, MirrorBeggar>();
-  private projectiles = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; vx: number; vz: number }>();
-  private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; tz: number; bob: number; special: boolean }>();
+  private projectiles = new Map<number, { mesh: THREE.Object3D; tx: number; ty: number; tz: number; vx: number; vz: number }>();
+  private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; ty: number; tz: number; bob: number; special: boolean }>();
   private hazards = new Map<number, THREE.Mesh>();
   private vendorMesh: THREE.Group | null = null;
   private memberCustomisations = new Map<string, ClassCustomisation>();
@@ -194,7 +199,7 @@ export class ClientMirror {
       if (!mp) {
         const custom = sp.customisation ?? this.memberCustomisations.get(sp.id);
         const visual = createStudentMesh(sp.classId, custom);
-        visual.root.position.set(sp.x, 0, sp.z);
+        visual.root.position.set(sp.x, sp.y ?? 0, sp.z);
         const reviveRing = new THREE.Mesh(
           new THREE.RingGeometry(0.9, 1.25, 24),
           new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
@@ -215,10 +220,12 @@ export class ClientMirror {
           flashlightGroup,
           flashlightOn: Boolean(sp.flashlightOn),
           targetX: sp.x,
+          targetY: sp.y ?? 0,
           targetZ: sp.z,
           vx: sp.vx ?? 0,
           vz: sp.vz ?? 0,
           x: sp.x,
+          y: sp.y ?? 0,
           z: sp.z,
           facing: sp.facing,
           targetFacing: sp.facing,
@@ -239,6 +246,7 @@ export class ClientMirror {
         this.players.set(sp.id, mp);
       }
       mp.targetX = sp.x;
+      mp.targetY = sp.y ?? 0;
       mp.targetZ = sp.z;
       mp.vx = sp.vx ?? 0;
       mp.vz = sp.vz ?? 0;
@@ -294,17 +302,19 @@ export class ClientMirror {
       let mb = this.beggars.get(sb.id);
       if (!mb) {
         const visual = createBeggarMesh(sb.type);
-        visual.root.position.set(sb.x, 0, sb.z);
+        visual.root.position.set(sb.x, sb.y ?? 0, sb.z);
         this.root.add(visual.root);
         mb = {
           id: sb.id,
           type: sb.type,
           visual,
           targetX: sb.x,
+          targetY: sb.y ?? 0,
           targetZ: sb.z,
           vx: sb.vx ?? 0,
           vz: sb.vz ?? 0,
           x: sb.x,
+          y: sb.y ?? 0,
           z: sb.z,
           facing: sb.facing,
           targetFacing: sb.facing,
@@ -314,6 +324,7 @@ export class ClientMirror {
         this.beggars.set(sb.id, mb);
       }
       mb.targetX = sb.x;
+      mb.targetY = sb.y ?? 0;
       mb.targetZ = sb.z;
       mb.vx = sb.vx ?? 0;
       mb.vz = sb.vz ?? 0;
@@ -339,12 +350,13 @@ export class ClientMirror {
         if (!isEnemyProj) {
           applyObjectOpacity(mesh, this.effects.effectOpacity);
         }
-        mesh.position.set(pr.x, 1.0, pr.z);
+        mesh.position.set(pr.x, (pr.y ?? 0) + 1.0, pr.z);
         this.root.add(mesh);
-        entry = { mesh, tx: pr.x, tz: pr.z, vx: pr.vx, vz: pr.vz };
+        entry = { mesh, tx: pr.x, ty: pr.y ?? 0, tz: pr.z, vx: pr.vx, vz: pr.vz };
         this.projectiles.set(pr.id, entry);
       }
       entry.tx = pr.x;
+      entry.ty = pr.y ?? 0;
       entry.tz = pr.z;
       entry.vx = pr.vx;
       entry.vz = pr.vz;
@@ -365,12 +377,13 @@ export class ClientMirror {
       if (!entry) {
         const mesh = buildPickupVisualMesh(pk.kind, pk.tier ?? 1);
         const special = isSpecialPickupKind(pk.kind);
-        mesh.position.set(pk.x, special ? 0.72 : 0.55, pk.z);
+        mesh.position.set(pk.x, (pk.y ?? 0) + (special ? 0.72 : 0.55), pk.z);
         this.root.add(mesh);
-        entry = { mesh, tx: pk.x, tz: pk.z, bob: Math.random() * Math.PI * 2, special };
+        entry = { mesh, tx: pk.x, ty: pk.y ?? 0, tz: pk.z, bob: Math.random() * Math.PI * 2, special };
         this.pickups.set(pk.id, entry);
       }
       entry.tx = pk.x;
+      entry.ty = pk.y ?? 0;
       entry.tz = pk.z;
     }
     for (const [id, entry] of this.pickups.entries()) {
@@ -506,21 +519,37 @@ export class ClientMirror {
   }
 
   /** Instant client-side local prediction for the client's own student to eliminate input lag. */
-  applyLocalPrediction(peerId: string, mx: number, mz: number, speed: number, dt: number): void {
+  applyLocalPrediction(
+    peerId: string,
+    mx: number,
+    mz: number,
+    speed: number,
+    dt: number,
+    arena?: GameArena
+  ): void {
     const mp = this.players.get(peerId);
     if (!mp || mp.downed) return;
     const len = Math.hypot(mx, mz);
     if (len > 0.05) {
-      mp.x += (mx / len) * speed * dt * 0.45;
-      mp.z += (mz / len) * speed * dt * 0.45;
+      const nx = mp.x + (mx / len) * speed * dt * 0.45;
+      const nz = mp.z + (mz / len) * speed * dt * 0.45;
+      if (arena?.resolveElevationMovement) {
+        const res = arena.resolveElevationMovement(mp.x, mp.z, mp.y, nx, nz, 0.56);
+        mp.x = res.x;
+        mp.y = res.y;
+        mp.z = res.z;
+      } else {
+        mp.x = nx;
+        mp.z = nz;
+      }
       mp.moving = true;
     }
   }
 
-  getPlayerPosition(peerId: string): { x: number; z: number } | null {
+  getPlayerPosition(peerId: string): { x: number; y: number; z: number } | null {
     const mp = this.players.get(peerId);
     if (!mp) return null;
-    return { x: mp.x, z: mp.z };
+    return { x: mp.x, y: mp.y, z: mp.z };
   }
 
   getLocalSnapshotPlayer(peerId: string): SnapshotPlayer | null {
@@ -537,13 +566,15 @@ export class ClientMirror {
       p.targetZ += p.vz * dt;
       if (Math.hypot(p.targetX - p.x, p.targetZ - p.z) > 6.0) {
         p.x = p.targetX;
+        p.y = p.targetY;
         p.z = p.targetZ;
       } else {
         p.x += (p.targetX - p.x) * corr;
+        p.y += (p.targetY - p.y) * corr;
         p.z += (p.targetZ - p.z) * corr;
       }
       p.facing = shortestAngleLerp(p.facing, p.targetFacing, rotAlpha);
-      p.visual.root.position.set(p.x, 0, p.z);
+      p.visual.root.position.set(p.x, p.y, p.z);
 
       const skating = !p.downed && p.skateTimer > 0;
       const smoking = !p.downed && p.cigTimer > 0;
@@ -631,7 +662,7 @@ export class ClientMirror {
         for (let i = 0; i < p.orbitCards.length; i++) {
           const card = p.orbitCards[i];
           const ang = p.orbitAngle + (i / p.orbitCount) * Math.PI * 2;
-          card.position.set(p.x + Math.cos(ang) * p.orbitRadius, 1.0, p.z + Math.sin(ang) * p.orbitRadius);
+          card.position.set(p.x + Math.cos(ang) * p.orbitRadius, p.y + 1.0, p.z + Math.sin(ang) * p.orbitRadius);
           card.rotation.y = -ang;
           applyObjectOpacity(card, this.effects.effectOpacity);
         }
@@ -647,13 +678,15 @@ export class ClientMirror {
       b.targetZ += b.vz * dt;
       if (Math.hypot(b.targetX - b.x, b.targetZ - b.z) > 6.0) {
         b.x = b.targetX;
+        b.y = b.targetY;
         b.z = b.targetZ;
       } else {
         b.x += (b.targetX - b.x) * corr;
+        b.y += (b.targetY - b.y) * corr;
         b.z += (b.targetZ - b.z) * corr;
       }
       b.facing = shortestAngleLerp(b.facing, b.targetFacing, rotAlpha);
-      b.visual.root.position.set(b.x, 0, b.z);
+      b.visual.root.position.set(b.x, b.y, b.z);
       b.visual.bodyGroup.rotation.y = b.facing;
       b.walkPhase += dt * 8;
       const swing = Math.sin(b.walkPhase) * 0.38;
@@ -669,6 +702,7 @@ export class ClientMirror {
       pr.tx += pr.vx * dt;
       pr.tz += pr.vz * dt;
       pr.mesh.position.x += (pr.tx - pr.mesh.position.x) * corr;
+      pr.mesh.position.y += (pr.ty + 1.0 - pr.mesh.position.y) * corr;
       pr.mesh.position.z += (pr.tz - pr.mesh.position.z) * corr;
       pr.mesh.rotation.y += dt * 12;
     }
@@ -677,7 +711,7 @@ export class ClientMirror {
       pk.bob += dt * 3.8;
       pk.mesh.position.x += (pk.tx - pk.mesh.position.x) * corr;
       pk.mesh.position.z += (pk.tz - pk.mesh.position.z) * corr;
-      pk.mesh.position.y = (pk.special ? 0.72 : 0.55) + Math.sin(pk.bob) * (pk.special ? 0.18 : 0.14);
+      pk.mesh.position.y = pk.ty + (pk.special ? 0.72 : 0.55) + Math.sin(pk.bob) * (pk.special ? 0.18 : 0.14);
       pk.mesh.rotation.y += dt * (pk.special ? 2.8 : 2.4);
       if (pk.special) {
         const beacon = pk.mesh.getObjectByName('pickupBeacon');

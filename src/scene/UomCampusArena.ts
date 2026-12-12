@@ -240,6 +240,15 @@ export class UomCampusArena implements GameArena {
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
       this.lampPools.push(lamp.lightPool);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        label: 'Street Lamp',
+        height: 4.5,
+        blocksProjectiles: false,
+      });
     }
 
     // Humorous Maltese bus-bay sign at Msida Triangle
@@ -305,7 +314,7 @@ export class UomCampusArena implements GameArena {
       }
     }
 
-    // Purely cosmetic Pastizzi & Imqaret stalls around UoM campus entrance & side walkways (no colliders)
+    // Pastizzi & Imqaret stalls around UoM campus entrance & side walkways
     for (const [sx, sz, rot, kind] of [
       [-28, 29, Math.PI / 2, 'pastizzi'],
       [28, 29, -Math.PI / 2, 'imqaret'],
@@ -318,6 +327,19 @@ export class UomCampusArena implements GameArena {
       stall.group.rotation.y = rot;
       this.root.add(stall.group);
       this.animatedNpcs.push(stall.npc);
+      const rotated = Math.abs(Math.sin(rot)) > 0.6;
+      const halfX = rotated ? 0.9 : 1.45;
+      const halfZ = rotated ? 1.45 : 0.9;
+      this.staticObstacles.push({
+        kind: 'box',
+        minX: sx - halfX,
+        maxX: sx + halfX,
+        minZ: sz - halfZ,
+        maxZ: sz + halfZ,
+        label: kind === 'pastizzi' ? 'Pastizzi Stall' : 'Imqaret Stall',
+        height: 2.8,
+        blocksProjectiles: true,
+      });
     }
   }
 

@@ -149,11 +149,8 @@ export class MaltaDiorama {
   private starBaseColors!: Float32Array;
   private starPhases!: Float32Array;
   private sunGlintMesh!: THREE.Mesh;
-  private sicilyMat!: THREE.MeshStandardMaterial;
-  private etnaSnowMat!: THREE.MeshStandardMaterial;
   private italyMat!: THREE.MeshStandardMaterial;
   private africaMat!: THREE.MeshStandardMaterial;
-  private etnaCraterGlow!: THREE.Mesh;
   private readonly distantNightLightsGroup = new THREE.Group();
   private planeGroup!: THREE.Group;
   private planeStrobeMesh!: THREE.Mesh;
@@ -410,19 +407,10 @@ export class MaltaDiorama {
   }
 
   /**
-   * Distant horizon landmass silhouettes (Sicily + Mt. Etna & Tip of Italy / Calabria to the North,
+   * Distant horizon landmass silhouettes (Tip of Italy / Calabria to the NE,
    * Tunisia / North Africa to the SW) framing Malta cleanly in the central Mediterranean sea.
    */
   private buildDistantCountries(): void {
-    this.sicilyMat = new THREE.MeshStandardMaterial({
-      color: 0x6f8fa4,
-      roughness: 0.9,
-      flatShading: false,
-    });
-    this.etnaSnowMat = new THREE.MeshStandardMaterial({
-      color: 0xeaf4fa,
-      roughness: 0.72,
-    });
     this.italyMat = new THREE.MeshStandardMaterial({
       color: 0x67859a,
       roughness: 0.9,
@@ -435,38 +423,7 @@ export class MaltaDiorama {
 
     const backdropGroup = new THREE.Group();
 
-    // Sicily coastline arc across the North-Northwest backdrop (clearly visible behind Malta)
-    const sicilyGroup = new THREE.Group();
-    const ridgeSpecs: [number, number, number, number, number][] = [
-      [-48, -76, 16, 4.4, 9],
-      [-34, -71, 18, 5.8, 10],
-      [-18, -68, 19, 6.8, 11],
-      [-2, -69, 17, 6.2, 10],
-      [13, -72, 16, 5.4, 9],
-      [25, -76, 13, 4.2, 8],
-    ];
-    for (const [rx, rz, rw, rh, rd] of ridgeSpecs) {
-      const m = new THREE.Mesh(new THREE.ConeGeometry(rw, rh * 1.45, 7), this.sicilyMat);
-      m.scale.set(1.0, 1.0, rd / rw);
-      m.position.set(rx, SEA_LEVEL + rh * 0.38, rz);
-      sicilyGroup.add(m);
-    }
-
-    // Mount Etna rising above eastern Sicily with snow cap & warm night volcanic glow
-    const etnaBody = new THREE.Mesh(new THREE.ConeGeometry(12.5, 11.8, 9), this.sicilyMat);
-    etnaBody.position.set(9, SEA_LEVEL + 5.2, -77);
-    const etnaCap = new THREE.Mesh(new THREE.ConeGeometry(4.2, 3.8, 9), this.etnaSnowMat);
-    etnaCap.position.set(9, SEA_LEVEL + 9.4, -77);
-    this.etnaCraterGlow = new THREE.Mesh(
-      new THREE.SphereGeometry(1.1, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xff6b2b, transparent: true, opacity: 0.88 })
-    );
-    this.etnaCraterGlow.position.set(9, SEA_LEVEL + 11.2, -77);
-    this.etnaCraterGlow.visible = false;
-    sicilyGroup.add(etnaBody, etnaCap, this.etnaCraterGlow);
-    backdropGroup.add(sicilyGroup);
-
-    // Tip of Italy (Calabria boot toe + Aspromonte ridge) across the Strait of Messina to the NE
+    // Tip of Italy (Calabria boot toe + Aspromonte ridge) to the NE
     const italyGroup = new THREE.Group();
     const calabriaSpecs: [number, number, number, number, number][] = [
       [39, -82, 12, 4.2, 7.5],
@@ -482,15 +439,11 @@ export class MaltaDiorama {
     }
     backdropGroup.add(italyGroup);
 
-    // Coastal night city lights along Sicily & Calabria coastlines
+    // Coastal night city lights along Calabria coastline
     const lightGeo = new THREE.SphereGeometry(0.24, 6, 5);
     const lightMatAmber = new THREE.MeshBasicMaterial({ color: 0xffd37a });
     const lightMatGold = new THREE.MeshBasicMaterial({ color: 0xffe9a6 });
     const coastalTowns: [number, number, number, number][] = [
-      [-32, -62, 10, 6], // Agrigento / Licata
-      [-10, -59, 8, 5],  // Ragusa / Marina
-      [14, -62, 12, 8],  // Syracuse / Catania coast
-      [25, -67, 8, 6],   // Messina
       [40, -73, 9, 6],   // Reggio Calabria
       [56, -77, 10, 5],  // Southern Calabria coast
     ];
@@ -1699,18 +1652,14 @@ export class MaltaDiorama {
       this.skyDomeMat.map = getMediterraneanNightSkyTexture();
       this.skyDomeMat.color.setHex(0xffffff);
       this.seaMat.color.setHex(0x4674ab);
-      this.sicilyMat.color.setHex(0x2c4263);
       this.italyMat.color.setHex(0x283c59);
-      this.etnaSnowMat.color.setHex(0x5b7396);
       this.africaMat.color.setHex(0x28364d);
       (this.sunGlintMesh.material as THREE.MeshBasicMaterial).color.setHex(0xb4d0ff);
     } else {
       this.skyDomeMat.map = getMediterraneanSkyTexture();
       this.skyDomeMat.color.setHex(0xffffff);
       this.seaMat.color.setHex(0xffffff);
-      this.sicilyMat.color.setHex(0x6f8fa4);
       this.italyMat.color.setHex(0x67859a);
-      this.etnaSnowMat.color.setHex(0xeaf4fa);
       this.africaMat.color.setHex(0x9aa4a0);
       (this.sunGlintMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffeeb8);
     }
@@ -1723,7 +1672,6 @@ export class MaltaDiorama {
     this.starsPoints.visible = enabled;
     this.cityLightsGroup.visible = enabled;
     this.distantNightLightsGroup.visible = enabled;
-    this.etnaCraterGlow.visible = enabled;
 
     for (const b of this.boats) {
       if (b.lanternMat) {

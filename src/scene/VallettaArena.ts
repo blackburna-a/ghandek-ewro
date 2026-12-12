@@ -223,6 +223,15 @@ export class VallettaArena implements GameArena {
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
       this.lampPools.push(lamp.lightPool);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        label: 'Street Lamp',
+        height: 4.5,
+        blocksProjectiles: false,
+      });
     }
 
     // Humorous Maltese signage at City Gate entrance and Terminus approach
@@ -853,6 +862,15 @@ export class VallettaArena implements GameArena {
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
       this.lampPools.push(lamp.lightPool);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        label: 'Street Lamp',
+        height: 4.5,
+        blocksProjectiles: false,
+      });
     }
     // Red Maltese festa/street banner overhead in distance along Republic St (photo 6)
     const banner = new THREE.Mesh(
@@ -960,16 +978,36 @@ export class VallettaArena implements GameArena {
 
       // Street lamp next to each kiosk
       const lamp = createStreetLampMesh();
-      lamp.group.position.set(ks.x + dir * 2.1, 0, ks.z - 4.2);
+      const lx = ks.x + dir * 2.1;
+      const lz = ks.z - 4.2;
+      lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
       this.lampPools.push(lamp.lightPool);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        label: 'Street Lamp',
+        height: 4.5,
+        blocksProjectiles: false,
+      });
     }
 
     const terminusSign = createRoadSign('ROUTE 82 • BAY A4\nLAST BUS: FORSI', PALETTE.BALCONY_GREEN);
     terminusSign.position.set(-13.5, 0, 102);
     terminusSign.rotation.y = Math.PI / 2;
     this.root.add(terminusSign);
+    this.staticObstacles.push({
+      kind: 'circle',
+      x: -13.5,
+      z: 102,
+      radius: 0.42,
+      label: 'Bus Bay Sign',
+      height: 2.8,
+      blocksProjectiles: false,
+    });
 
     // Extra NPCs chilling near Triton benches & Turnaround loop
     for (const [nx, nz, shirt, ry] of [

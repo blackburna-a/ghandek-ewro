@@ -322,9 +322,18 @@ export class McastMostaArena implements GameArena {
       this.root.add(lamp.group);
       this.lampBulbs.push(lamp.bulbMat);
       this.lampPools.push(lamp.lightPool);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: lx,
+        z: lz,
+        radius: 0.34,
+        label: 'Street Lamp',
+        height: 4.5,
+        blocksProjectiles: false,
+      });
     }
 
-    // Purely cosmetic Pastizzi & Imqaret stalls around MCAST Mosta parking lot edges (no colliders)
+    // Pastizzi & Imqaret stalls around MCAST Mosta parking lot edges
     for (const [sx, sz, rot, kind] of [
       [-30.5, -11.5, Math.PI / 2, 'pastizzi'],
       [30.5, -11.5, -Math.PI / 2, 'imqaret'],
@@ -337,6 +346,19 @@ export class McastMostaArena implements GameArena {
       stall.group.rotation.y = rot;
       this.root.add(stall.group);
       this.animatedNpcs.push(stall.npc);
+      const rotated = Math.abs(Math.sin(rot)) > 0.6;
+      const halfX = rotated ? 0.9 : 1.45;
+      const halfZ = rotated ? 1.45 : 0.9;
+      this.staticObstacles.push({
+        kind: 'box',
+        minX: sx - halfX,
+        maxX: sx + halfX,
+        minZ: sz - halfZ,
+        maxZ: sz + halfZ,
+        label: kind === 'pastizzi' ? 'Pastizzi Stall' : 'Imqaret Stall',
+        height: 2.8,
+        blocksProjectiles: true,
+      });
     }
 
     // Metal barriers ringing the edges of the MCAST Mosta parking area

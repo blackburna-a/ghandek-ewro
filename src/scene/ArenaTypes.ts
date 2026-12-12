@@ -9,6 +9,15 @@ export interface GameArena {
   readonly hasZones: boolean;
 
   constrainPoint(x: number, z: number, radius: number, zoneIndex: number): { x: number; z: number };
+  resolveElevationMovement?(
+    prevX: number,
+    prevZ: number,
+    prevY: number,
+    nextX: number,
+    nextZ: number,
+    radius: number
+  ): { x: number; z: number; y: number };
+  getBridgeRampEntrances?(): ReadonlyArray<{ x: number; z: number }>;
   getZoneBounds(zoneIndex: number): { minX: number; maxX: number; minZ: number; maxZ: number };
   getObstacles(zoneIndex?: number): readonly ArenaObstacle[];
   getZoneIndex(): number;
