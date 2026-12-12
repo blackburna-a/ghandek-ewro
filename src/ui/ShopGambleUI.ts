@@ -1351,7 +1351,7 @@ export function openScratchCardModal(
             </div>
 
             <div class="scratch-play-area" style="position:relative;border-radius:12px;overflow:hidden;background:rgba(9,19,32,0.85);padding:6px;">
-              <div class="scratch-tiles-grid" style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:8px;">
+              <div class="scratch-tiles-grid" style="position:relative;z-index:1;display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:8px;">
                 ${tilesHtml}
               </div>
               <canvas
@@ -1359,7 +1359,7 @@ export function openScratchCardModal(
                 id="scratch-foil-canvas"
                 width="540"
                 height="270"
-                style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;border-radius:12px;${alreadyRevealed ? 'display:none;' : ''}"
+                style="position:absolute;inset:0;z-index:2;width:100%;height:100%;background:transparent;touch-action:none;cursor:crosshair;border-radius:12px;${alreadyRevealed ? 'display:none;' : ''}"
               ></canvas>
             </div>
 
@@ -1731,6 +1731,7 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
   canvas.style.inset = '0';
   canvas.style.width = '100%';
   canvas.style.height = '100%';
+  canvas.style.background = 'transparent';
   canvas.style.pointerEvents = 'none';
   layer.appendChild(canvas);
 

@@ -29,8 +29,7 @@
 
 html,
 body,
-#app,
-canvas {
+#app {
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -46,6 +45,14 @@ canvas {
   position: fixed;
   inset: 0;
   z-index: 1;
+}
+
+.canvas-host > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #162a3d;
+  touch-action: none;
 }
 
 .world-overlay {
@@ -2802,6 +2809,7 @@ body.is-touch .hud-bottom {
   inset: 0;
   width: 100%;
   height: 100%;
+  background: transparent;
   cursor: crosshair;
   touch-action: none;
   border-radius: 10px;
@@ -2838,6 +2846,7 @@ body.is-touch .hud-bottom {
   inset: 0;
   width: 100%;
   height: 100%;
+  background: transparent;
   pointer-events: none;
 }
 .gamble-win-banner {
