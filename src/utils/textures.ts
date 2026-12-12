@@ -557,6 +557,52 @@ export function getMediterraneanSkyTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Luminous twilight-indigo night sky dome so sea horizons, Sicily, Italy, and fireworks stand out crisply. */
+export function getMediterraneanNightSkyTexture(): THREE.CanvasTexture {
+  const tex = makeSmoothTexture(
+    'med_night_sky_dome_v1',
+    1024,
+    512,
+    (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.0, '#0a1630');
+      grad.addColorStop(0.24, '#132852');
+      grad.addColorStop(0.41, '#1f4178');
+      grad.addColorStop(0.495, '#3b5d8c');
+      grad.addColorStop(0.51, '#263d5e');
+      grad.addColorStop(0.56, '#10243d');
+      grad.addColorStop(1.0, '#091526');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft moonlit cloud wisps
+      for (let i = 0; i < 28; i++) {
+        const cx = ((i * 151) % w);
+        const cy = h * (0.2 + ((i * 23) % 24) / 100);
+        const rx = 58 + (i % 4) * 24;
+        const ry = 6 + (i % 3) * 3;
+        const wisp = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
+        wisp.addColorStop(0, 'rgba(130, 175, 235, 0.14)');
+        wisp.addColorStop(1, 'rgba(130, 175, 235, 0)');
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1, ry / rx);
+        ctx.translate(-cx, -cy);
+        ctx.fillStyle = wisp;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
 /** Soft radial golden Mediterranean sun bloom for additive sky sprites. */
 export function getSunGlowTexture(): THREE.CanvasTexture {
   const tex = makeSmoothTexture(

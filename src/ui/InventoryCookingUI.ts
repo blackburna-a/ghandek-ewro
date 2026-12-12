@@ -45,6 +45,7 @@ const SOURCE_LABELS: Record<GearItemDef['source'], string> = {
   boss: 'Boss Trophy',
   gamble: 'Gamble',
   milestone: 'Milestone',
+  quest: 'Faċendi Quest',
 };
 
 let activeCookingQuality: IngredientQuality = 'standard';

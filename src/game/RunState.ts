@@ -780,6 +780,6 @@ export class RunState implements RunSnapshotMutator {
       this.zoneIndex * 14 +
       (victory ? 35 : 0) +
       this.endlessWave * 8;
-    return Math.max(8, Math.round(base * diffMult * nightMult * metaMult));
+    return Math.max(2, Math.round(base * diffMult * nightMult * metaMult * 0.2));
   }
 }

@@ -1944,7 +1944,7 @@ export class EffectsManager {
       const gallop = st.elapsed * 22;
 
       for (const h of st.horses) {
-        const theta = h.phaseOffset + totalOrbitAng;
+        const theta = h.angle + totalOrbitAng;
         const desiredX = cx + Math.cos(theta) * radiusTarget;
         const desiredZ = cz + Math.sin(theta) * radiusTarget;
         const steered = this.deflectAroundObstacles(desiredX, desiredZ, 1.05, obstacles);

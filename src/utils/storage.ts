@@ -7,6 +7,8 @@ import type {
   LifetimeStats,
   MapId,
   MetaUpgradeId,
+  QuestPeriodBucket,
+  QuestsSaveState,
   RelicId,
   RunCheckpoint,
   SaveData,
@@ -19,6 +21,7 @@ import type {
 import { DIFFICULTIES, META_UPGRADES } from '../data/config';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
+import { createDefaultQuestsState, getPeriodKeys } from '../game/QuestSystem';
 import {
   GEAR_CATALOG,
   INGREDIENTS,
@@ -133,6 +136,7 @@ export function createDefaultSave(): SaveData {
     selectedPreRunDish: null,
     defeatedBosses: [],
     activeCheckpoint: null,
+    quests: createDefaultQuestsState(),
   };
 }
 
@@ -381,6 +385,48 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
   };
 }
 
+function sanitizeQuestBucket(raw: unknown, expectedPeriodKey: string): QuestPeriodBucket {
+  if (!isPlainRecord(raw) || raw.periodKey !== expectedPeriodKey) {
+    return { periodKey: expectedPeriodKey, progress: {}, claimedIds: [] };
+  }
+  const progress: Record<string, number> = {};
+  if (isPlainRecord(raw.progress)) {
+    for (const [k, v] of Object.entries(raw.progress)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        progress[k] = Math.floor(v);
+      }
+    }
+  }
+  const claimedIds = Array.isArray(raw.claimedIds)
+    ? raw.claimedIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  return { periodKey: expectedPeriodKey, progress, claimedIds };
+}
+
+function sanitizeQuestsState(raw: unknown): QuestsSaveState {
+  const keys = getPeriodKeys();
+  const defaults = createDefaultQuestsState();
+  if (!isPlainRecord(raw)) return defaults;
+  return {
+    daily: sanitizeQuestBucket(raw.daily, keys.daily),
+    weekly: sanitizeQuestBucket(raw.weekly, keys.weekly),
+    monthly: sanitizeQuestBucket(raw.monthly, keys.monthly),
+    totalCompleted:
+      typeof raw.totalCompleted === 'number' && Number.isFinite(raw.totalCompleted)
+        ? Math.max(0, Math.floor(raw.totalCompleted))
+        : 0,
+    claimedMilestones: Array.isArray(raw.claimedMilestones)
+      ? Array.from(
+          new Set(
+            raw.claimedMilestones.filter(
+              (n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0
+            )
+          )
+        )
+      : [],
+  };
+}
+
 export function loadSave(): SaveData {
   const defaults = createDefaultSave();
   try {
@@ -477,6 +523,7 @@ export function loadSave(): SaveData {
       selectedPreRunDish: sanitizeSelectedPreRunDish(parsed.selectedPreRunDish),
       defeatedBosses: sanitizeStringList(parsed.defeatedBosses) as BeggarType[],
       activeCheckpoint: sanitizeCheckpoint(parsed.activeCheckpoint),
+      quests: sanitizeQuestsState(parsed.quests),
     };
   } catch {
     return defaults;

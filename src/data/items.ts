@@ -39,7 +39,7 @@ export interface GearItemDef {
   slot: EquipSlot;
   rarity: ItemRarity;
   icon: string;
-  source: 'terranova' | 'boss' | 'gamble' | 'milestone';
+  source: 'terranova' | 'boss' | 'gamble' | 'milestone' | 'quest';
   shopPrice?: number;
   bossSource?: BeggarType;
   unlockHint: string;
@@ -778,6 +778,84 @@ export const GEAR_CATALOG: Record<string, GearItemDef> = {
     unlockHint: 'Jackpot from Golden Festa or 5-match Super 5',
     description: 'Flamboyant velvet & gold Maltese crown celebrating an impossible win.',
     visual: { slot: 'hat', style: 'crown', primaryColor: 0xdfaf39, accentColor: 0xd94f45 },
+  },
+  cos_quest_bastion_beret: {
+    id: 'cos_quest_bastion_beret',
+    name: 'Valletta Bastion Beret',
+    malteseName: 'Beritta tas-Swar',
+    category: 'cosmetic',
+    slot: 'hat',
+    rarity: 'rare',
+    icon: './icons/valletta_arch.svg',
+    source: 'quest',
+    unlockHint: 'Complete 3 Faċendi quests',
+    description: 'Tailored sandstone-green bastion beret awarded to dedicated Malta commuters.',
+    visual: { slot: 'hat', style: 'beret', primaryColor: 0x32665a, accentColor: 0xdfaf39 },
+  },
+  cos_quest_luzzu_shades: {
+    id: 'cos_quest_luzzu_shades',
+    name: 'Luzzu Eye Aviators',
+    malteseName: 'Nuċċali tal-Luzzu',
+    category: 'cosmetic',
+    slot: 'glasses',
+    rarity: 'epic',
+    icon: './icons/luzzu_eye.jpg',
+    source: 'quest',
+    unlockHint: 'Complete 6 Faċendi quests',
+    description: 'Harbour-gold framed aviators etched with the protective Eye of Osiris.',
+    visual: { slot: 'glasses', style: 'gold_shades', primaryColor: 0xdfaf39, accentColor: 0x317c9c },
+  },
+  cos_quest_festa_sash: {
+    id: 'cos_quest_festa_sash',
+    name: 'Festa Patron Velvet Sash',
+    malteseName: 'Faxxa tal-Festa',
+    category: 'cosmetic',
+    slot: 'jewelry',
+    rarity: 'epic',
+    icon: './icons/festa_murtali.svg',
+    source: 'quest',
+    unlockHint: 'Complete 12 Faċendi quests',
+    description: 'Regal crimson & euro-gold ceremonial ribbon worn at village band marches.',
+    visual: { slot: 'jewelry', style: 'velvet_sash', primaryColor: 0xa44735, accentColor: 0xdfaf39 },
+  },
+  cos_quest_festa_blazer: {
+    id: 'cos_quest_festa_blazer',
+    name: 'Festa Ceremonial Blazer',
+    malteseName: 'Ġlekk tal-Kažin',
+    category: 'cosmetic',
+    slot: 'outfit',
+    rarity: 'epic',
+    icon: './icons/terranova_tag.png',
+    source: 'quest',
+    unlockHint: 'Complete 20 Faċendi quests',
+    description: 'Crisp navy band-club tailored jacket with golden cuff braid and pocket crest.',
+    visual: { slot: 'outfit', style: 'sindku_suit', primaryColor: 0x1d3b5c, accentColor: 0xdfaf39 },
+  },
+  cos_quest_bcrs_jetpack: {
+    id: 'cos_quest_bcrs_jetpack',
+    name: 'BCRS Platinum Collector Pack',
+    malteseName: 'Barżakketta tal-BCRS',
+    category: 'cosmetic',
+    slot: 'backpack',
+    rarity: 'legendary',
+    icon: './icons/bcrs_pass.svg',
+    source: 'quest',
+    unlockHint: 'Complete 30 Faċendi quests',
+    description: 'High-capacity chilled recycler rig humming with pristine €0.10 bottle vibes.',
+    visual: { slot: 'backpack', style: 'kinnie_cooler', primaryColor: 0x317c9c, accentColor: 0xdfaf39 },
+  },
+  cos_quest_sovereign_crown: {
+    id: 'cos_quest_sovereign_crown',
+    name: 'Grand Master’s Sovereign Crown',
+    malteseName: 'Kuruna tal-Gran Mastru',
+    category: 'cosmetic',
+    slot: 'hat',
+    rarity: 'legendary',
+    icon: './icons/maltese_cross.jpg',
+    source: 'quest',
+    unlockHint: 'Complete 45 Faċendi quests',
+    description: 'Ornate crimson & bullion crown of the undisputed champion of Malta’s streets.',
+    visual: { slot: 'hat', style: 'crown', primaryColor: 0xf6d365, accentColor: 0xa44735 },
   },
 };
 

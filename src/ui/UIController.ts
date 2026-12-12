@@ -54,12 +54,15 @@ import {
   type GambleSubTab,
   type ShopSubTab,
 } from './ShopGambleUI';
+import { countClaimableQuests } from '../game/QuestSystem';
+import { renderQuestsTab, resetQuestsUiState } from './QuestsUI';
 import { randomSeedCode } from '../utils/rng';
 import { GameEngine } from '../game/GameEngine';
 
 type MenuTab =
   | 'play'
   | 'coop'
+  | 'quests'
   | 'shop'
   | 'gamble'
   | 'inventory'
@@ -260,12 +263,15 @@ export class UIController {
 
     if (state === 'TITLE') {
       this.renderTitleScreen();
+      this.attachBottomLeftEuroCounter();
       attachHelpButton(this.uiRoot);
     } else if (state === 'MENU') {
       this.renderMenuScreen(prevMenuScroll);
+      this.attachBottomLeftEuroCounter();
       attachHelpButton(this.uiRoot);
     } else if (state === 'MAP_SELECT') {
       this.renderMapSelectScreen();
+      this.attachBottomLeftEuroCounter();
       attachHelpButton(this.uiRoot);
     } else if (state === 'ZOOMING') {
       this.renderZoomOverlay();
@@ -294,6 +300,21 @@ export class UIController {
     } else if (state === 'GAME_OVER') {
       this.renderSummaryModal(false);
     }
+  }
+
+  private attachBottomLeftEuroCounter(): void {
+    const pill = document.createElement('div');
+    pill.id = 'menu-euro-counter';
+    pill.className = 'bottom-left-euro-pill ui-interactive';
+    pill.title = 'Your persistent Euro balance';
+    pill.innerHTML = `
+      <img class="hud-euro-icon" src="./icons/euro_coin.jpg" alt="Euro" />
+      <div class="bottom-left-euro-meta">
+        <span class="bottom-left-euro-label">Euro</span>
+        <strong class="bottom-left-euro-val">€${this.engine.saveData.stipendju}</strong>
+      </div>
+    `;
+    this.uiRoot.appendChild(pill);
   }
 
   private renderTitleScreen(): void {
@@ -364,6 +385,7 @@ export class UIController {
       (e) => !e.drawn && this.engine.saveData.totalRuns >= e.eligibleAfterRunCount
     ).length;
     const gambleCount = unscratchedCount + pendingDrawsCount;
+    const questClaimable = countClaimableQuests(this.engine.saveData);
 
     panel.innerHTML = `
       <div class="menu-header">
@@ -374,12 +396,13 @@ export class UIController {
         <div class="tab-bar">
           <button class="tab-btn ${this.menuTab === 'play' ? 'active' : ''}" data-tab="play">Play</button>
           <button class="tab-btn ${this.menuTab === 'coop' ? 'active' : ''}" data-tab="coop">${this.esc(coopLabel)}</button>
+          <button class="tab-btn ${this.menuTab === 'quests' ? 'active' : ''}" data-tab="quests">Faċendi${questClaimable > 0 ? ` (${questClaimable})` : ''}</button>
           <button class="tab-btn ${this.menuTab === 'shop' ? 'active' : ''}" data-tab="shop">Shop</button>
           <button class="tab-btn ${this.menuTab === 'gamble' ? 'active' : ''}" data-tab="gamble">Gamble${gambleCount > 0 ? ` (${gambleCount})` : ''}</button>
           <button class="tab-btn ${this.menuTab === 'inventory' ? 'active' : ''}" data-tab="inventory">Inventory</button>
           <button class="tab-btn ${this.menuTab === 'cooking' ? 'active' : ''}" data-tab="cooking">Cooking</button>
           <button class="tab-btn ${this.menuTab === 'customise' ? 'active' : ''}" data-tab="customise">Customise</button>
-          <button class="tab-btn ${this.menuTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">Stipendju (${this.engine.saveData.stipendju})</button>
+          <button class="tab-btn ${this.menuTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">Level Up</button>
           <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Codex</button>
           <button class="tab-btn ${this.menuTab === 'unlocks' ? 'active' : ''}" data-tab="unlocks">Unlocks</button>
           <button class="tab-btn ${this.menuTab === 'stats' ? 'active' : ''}" data-tab="stats">Stats</button>
@@ -414,6 +437,7 @@ export class UIController {
     };
     if (this.menuTab === 'play') this.renderPlaySetupTab(body);
     else if (this.menuTab === 'coop') this.renderCoopTab(body);
+    else if (this.menuTab === 'quests') renderQuestsTab(body, this.engine);
     else if (this.menuTab === 'shop') {
       renderShopTab(
         body,
@@ -967,6 +991,7 @@ export class UIController {
       this.resetConfirmPending = false;
       resetShopGambleUiState();
       resetCustomiseUiState();
+      resetQuestsUiState();
       this.engine.resetSaveFromScratch();
     });
   }

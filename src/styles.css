@@ -2907,6 +2907,59 @@ body.is-touch .hud-bottom {
   transform: translateY(-1px);
 }
 
+.bottom-left-euro-pill {
+  position: fixed;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  left: calc(14px + env(safe-area-inset-left, 0px));
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 8px;
+  border-radius: 999px;
+  background: rgba(12, 26, 44, 0.92);
+  border: 2px solid var(--gold);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(8px);
+}
+
+.bottom-left-euro-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+.bottom-left-euro-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--limestone);
+}
+
+.bottom-left-euro-val {
+  font-size: 16px;
+  font-weight: 900;
+  color: #ffd94a;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px), (orientation: landscape) and (max-height: 540px) {
+  .bottom-left-euro-pill {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    padding: 4px 10px 4px 5px;
+    gap: 6px;
+  }
+  .bottom-left-euro-val {
+    font-size: 13px;
+  }
+  .menu-footer,
+  .map-info-card {
+    padding-left: 108px !important;
+  }
+}
+
 @media (max-width: 780px) {
   .tab-bar {
     flex-wrap: nowrap;

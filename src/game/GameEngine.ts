@@ -51,6 +51,7 @@ import { MultiplayerManager } from '../net/MultiplayerManager';
 import { ClientMirror } from '../net/ClientMirror';
 import { consumePreRunDishForRun, restoreActiveMealBuff } from './CookingSystem';
 import { getClassCustomisation } from './EconomySystem';
+import { recordRunQuestProgress } from './QuestSystem';
 import { RunState } from './RunState';
 import { CombatSystem } from './CombatSystem';
 import { WaveDirector } from './WaveDirector';
@@ -144,6 +145,10 @@ export class GameEngine {
   private pendingTouchDash = false;
   private pendingTouchSkill = false;
   private lastPinchDist: number | null = null;
+  private dioramaDragActive = false;
+  private dioramaLastX = 0;
+  private dioramaDragDist = 0;
+  private dioramaAngularVel = 0;
   private mouseNdc = new THREE.Vector2(0, 0);
   private mouseFiring = false;
   private raycaster = new THREE.Raycaster();
@@ -260,7 +265,7 @@ export class GameEngine {
     this.warmRimLight.position.set(55, 22, -75);
     this.scene.add(this.warmRimLight);
 
-    this.playerNightLight = new THREE.PointLight(0xffcf7a, 0, 22, 1.6);
+    this.playerNightLight = new THREE.PointLight(0xffd78c, 0, 28, 1.4);
     this.playerNightLight.position.set(0, 5.5, 0);
     this.scene.add(this.playerNightLight);
 
@@ -278,7 +283,7 @@ export class GameEngine {
       aldo_moro: new AldoMoroArena(),
       rahal_gdid: new RahalGdidArena(),
     };
-    void AssetRegistry.getInstance().preloadCore();
+    void AssetRegistry.getInstance().preloadAll();
     for (const arena of Object.values(this.arenas)) {
       arena.root.visible = false;
       this.scene.add(arena.root);
@@ -615,17 +620,17 @@ export class GameEngine {
     document.body.classList.toggle('night-mode', isNight);
     this.activeArena.setNightMode(isNight);
     if (isNight) {
-      // Readable moonlight night aesthetic with lit buildings, lamps & player flashlight cones
-      this.scene.background = new THREE.Color(0x0c172b);
-      this.scene.fog = new THREE.Fog(0x0f1c33, 30, 82);
-      this.hemiLight.intensity = 0.48;
-      this.hemiLight.color.setHex(0x6b8ec9);
-      this.hemiLight.groundColor.setHex(0x223048);
-      this.sunLight.intensity = 0.56;
-      this.sunLight.color.setHex(0x9cbcf2);
-      this.warmRimLight.intensity = 0.25;
-      this.playerNightLight.intensity = 4.2;
-      this.renderer.toneMappingExposure = 1.02;
+      // Crisp moonlit Mediterranean night: clear visibility across the arena + lit lamps & flashlights
+      this.scene.background = new THREE.Color(0x11203b);
+      this.scene.fog = new THREE.Fog(0x132442, 44, 128);
+      this.hemiLight.intensity = 0.78;
+      this.hemiLight.color.setHex(0x88aef0);
+      this.hemiLight.groundColor.setHex(0x2f4362);
+      this.sunLight.intensity = 0.95;
+      this.sunLight.color.setHex(0xb8d5ff);
+      this.warmRimLight.intensity = 0.48;
+      this.playerNightLight.intensity = 5.5;
+      this.renderer.toneMappingExposure = 1.15;
     } else {
       this.scene.background = new THREE.Color(0x6cb8eb);
       this.scene.fog = new THREE.Fog(0xb5dbf2, 72, 235);
@@ -657,16 +662,16 @@ export class GameEngine {
     this.clientMirror.clear();
 
     if (isNight) {
-      this.scene.background = new THREE.Color(0x0b1526);
-      this.scene.fog = new THREE.Fog(0x0d182d, 95, 500);
-      this.hemiLight.intensity = 0.52;
-      this.hemiLight.color.setHex(0x6b8ec9);
-      this.hemiLight.groundColor.setHex(0x20324a);
-      this.sunLight.intensity = 0.55;
-      this.sunLight.color.setHex(0x9cbcf2);
-      this.warmRimLight.intensity = 0.28;
+      this.scene.background = new THREE.Color(0x10213d);
+      this.scene.fog = new THREE.Fog(0x132647, 115, 560);
+      this.hemiLight.intensity = 0.86;
+      this.hemiLight.color.setHex(0x8db6ff);
+      this.hemiLight.groundColor.setHex(0x324766);
+      this.sunLight.intensity = 1.08;
+      this.sunLight.color.setHex(0xc2dcff);
+      this.warmRimLight.intensity = 0.58;
       this.playerNightLight.intensity = 0;
-      this.renderer.toneMappingExposure = 1.0;
+      this.renderer.toneMappingExposure = 1.18;
     } else {
       this.scene.background = new THREE.Color(0xcce7f7);
       this.scene.fog = new THREE.Fog(0xd0e9f7, 95, 500);
@@ -1701,6 +1706,16 @@ export class GameEngine {
       avgDps: mine.avgDps,
     });
     this.saveData.runHistory = this.saveData.runHistory.slice(0, 15);
+    const totalPickupsThisRun = Object.values(this.run.pickupsCollected).reduce((a, b) => a + b, 0);
+    recordRunQuestProgress(this.saveData, {
+      kills: this.run.kills,
+      bossKills: this.run.bossKills,
+      victory,
+      nightMode: this.run.nightMode,
+      eurosCollected: this.run.eurosCollectedTotal,
+      pickupsCollected: totalPickupsThisRun,
+      damageDealt: mine.totalDamageDealt,
+    });
     this.saveData = clearCheckpoint(this.saveData, true);
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
@@ -1733,8 +1748,18 @@ export class GameEngine {
     AssetRegistry.getInstance().updateMixers(dt);
 
     if (this.state === 'TITLE' || this.state === 'MENU' || this.state === 'MAP_SELECT') {
-      const rotSpd = this.state === 'TITLE' ? 0.085 : this.state === 'MAP_SELECT' ? 0.015 : 0.04;
-      this.maltaDiorama.update(dt, rotSpd);
+      const autoRotSpd = this.dioramaDragActive
+        ? 0
+        : this.state === 'TITLE'
+          ? 0.085
+          : this.state === 'MAP_SELECT'
+            ? 0.015
+            : 0.04;
+      if (!this.dioramaDragActive && Math.abs(this.dioramaAngularVel) > 0.0005) {
+        this.maltaDiorama.rotateManual(this.dioramaAngularVel * dt);
+        this.dioramaAngularVel *= Math.pow(0.06, dt);
+      }
+      this.maltaDiorama.update(dt, autoRotSpd);
       this.titleSwayTime += dt;
 
       const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -2434,9 +2459,28 @@ export class GameEngine {
       this.keys.delete(e.code);
     });
 
+    const isDioramaDragTarget = (target: EventTarget | null): boolean => {
+      if (this.state !== 'TITLE' && this.state !== 'MENU' && this.state !== 'MAP_SELECT') return false;
+      const el = target as HTMLElement | null;
+      if (!el) return true;
+      if (el.closest('.menu-panel, .map-info-card, .help-modal-overlay, .scratch-modal-overlay, .modal-box, button, input, a, .pill-badge, .help-fab, .bottom-left-euro-pill')) {
+        return false;
+      }
+      return true;
+    };
+
     window.addEventListener('mousemove', (e) => {
       this.mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      if (this.dioramaDragActive) {
+        const dx = e.clientX - this.dioramaLastX;
+        this.dioramaLastX = e.clientX;
+        this.dioramaDragDist += Math.abs(dx);
+        const deltaYaw = dx * 0.0055;
+        this.maltaDiorama.rotateManual(deltaYaw);
+        this.dioramaAngularVel = deltaYaw / 0.016;
+        return;
+      }
       if (this.state === 'MAP_SELECT') {
         this.updateMapBeaconHover(e.clientX, e.clientY);
       }
@@ -2444,16 +2488,14 @@ export class GameEngine {
 
     window.addEventListener('mousedown', (e) => {
       this.sound.unlock();
-      if ((e.target as HTMLElement)?.closest('.ui-interactive')) return;
-
-      if (this.state === 'MAP_SELECT' && e.button === 0) {
-        const hit = this.updateMapBeaconHover(e.clientX, e.clientY);
-        if (hit) {
-          this.sound.playMenuClick();
-          this.setSelectedMap(hit);
-        }
+      if (e.button === 0 && isDioramaDragTarget(e.target)) {
+        this.dioramaDragActive = true;
+        this.dioramaLastX = e.clientX;
+        this.dioramaDragDist = 0;
+        this.dioramaAngularVel = 0;
         return;
       }
+      if ((e.target as HTMLElement)?.closest('.ui-interactive')) return;
 
       if (this.state !== 'PLAYING' || !this.run) return;
 
@@ -2469,7 +2511,20 @@ export class GameEngine {
     });
 
     window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.mouseFiring = false;
+      if (e.button === 0) {
+        this.mouseFiring = false;
+        if (this.dioramaDragActive) {
+          const wasClick = this.dioramaDragDist <= 6;
+          this.dioramaDragActive = false;
+          if (wasClick && this.state === 'MAP_SELECT') {
+            const hit = this.updateMapBeaconHover(e.clientX, e.clientY);
+            if (hit) {
+              this.sound.playMenuClick();
+              this.setSelectedMap(hit);
+            }
+          }
+        }
+      }
     });
 
     window.addEventListener('contextmenu', (e) => {
@@ -2502,12 +2557,11 @@ export class GameEngine {
         if (e.touches.length >= 2) {
           e.preventDefault();
         }
-        if (this.state === 'MAP_SELECT' && e.touches.length === 1 && !(e.target as HTMLElement)?.closest('.ui-interactive')) {
-          const hit = this.updateMapBeaconHover(e.touches[0].clientX, e.touches[0].clientY);
-          if (hit) {
-            this.sound.playMenuClick();
-            this.setSelectedMap(hit);
-          }
+        if (e.touches.length === 1 && isDioramaDragTarget(e.target)) {
+          this.dioramaDragActive = true;
+          this.dioramaLastX = e.touches[0].clientX;
+          this.dioramaDragDist = 0;
+          this.dioramaAngularVel = 0;
           return;
         }
         if (e.touches.length === 2 && this.state === 'PLAYING') {
@@ -2532,6 +2586,16 @@ export class GameEngine {
         if (e.touches.length >= 2) {
           e.preventDefault();
         }
+        if (e.touches.length === 1 && this.dioramaDragActive) {
+          const tx = e.touches[0].clientX;
+          const dx = tx - this.dioramaLastX;
+          this.dioramaLastX = tx;
+          this.dioramaDragDist += Math.abs(dx);
+          const deltaYaw = dx * 0.0065;
+          this.maltaDiorama.rotateManual(deltaYaw);
+          this.dioramaAngularVel = deltaYaw / 0.016;
+          return;
+        }
         if (e.touches.length === 2 && this.state === 'PLAYING') {
           const t0Interactive = (e.touches[0].target as HTMLElement | null)?.closest('.ui-interactive');
           const t1Interactive = (e.touches[1].target as HTMLElement | null)?.closest('.ui-interactive');
@@ -2551,6 +2615,20 @@ export class GameEngine {
     );
 
     const resetPinch = (e: TouchEvent) => {
+      if (e.touches.length === 0 && this.dioramaDragActive) {
+        const wasTap = this.dioramaDragDist <= 8;
+        this.dioramaDragActive = false;
+        if (wasTap && this.state === 'MAP_SELECT' && e.changedTouches.length > 0) {
+          const hit = this.updateMapBeaconHover(
+            e.changedTouches[0].clientX,
+            e.changedTouches[0].clientY
+          );
+          if (hit) {
+            this.sound.playMenuClick();
+            this.setSelectedMap(hit);
+          }
+        }
+      }
       if (e.touches.length < 2) {
         this.lastPinchDist = null;
       }

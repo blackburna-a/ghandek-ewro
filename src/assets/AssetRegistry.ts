@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { harmonizeMaterial } from '../data/artDirection';
 
 export interface AssetSpec {
@@ -42,6 +43,18 @@ const ASSET_MANIFEST: Record<string, AssetSpec> = {
 };
 
 const CORE_PRELOAD_KEYS = ['car_sedan', 'car_taxi', 'car_van', 'car_hatchback', 'animal_horse'];
+const ALL_PROP_PRELOAD_KEYS = [
+  'car_sedan',
+  'car_hatchback',
+  'car_taxi',
+  'car_van',
+  'car_truck',
+  'car_suv',
+  'animal_horse',
+  'street_lamp',
+  'nature_tree_1',
+  'nature_bush_1',
+];
 
 export class AssetRegistry {
   private static instance: AssetRegistry | null = null;
@@ -69,6 +82,21 @@ export class AssetRegistry {
 
   async preloadCore(): Promise<void> {
     await Promise.allSettled(CORE_PRELOAD_KEYS.map((k) => this.loadAsset(k)));
+  }
+
+  async preloadAll(): Promise<void> {
+    await Promise.allSettled(ALL_PROP_PRELOAD_KEYS.map((k) => this.loadAsset(k)));
+  }
+
+  whenLoaded(key: string, onReady: () => void): void {
+    if (this.loaded.has(key)) {
+      onReady();
+      return;
+    }
+    if (this.failedKeys.has(key)) return;
+    void this.loadAsset(key).then((gltf) => {
+      if (gltf) onReady();
+    });
   }
 
   async preloadKeys(keys: string[]): Promise<void> {
@@ -132,23 +160,28 @@ export class AssetRegistry {
     if (!gltf) return null;
 
     const root = new THREE.Group();
-    const cloned = gltf.scene.clone(true);
+    const cloned = SkeletonUtils.clone(gltf.scene);
     const norm = this.unitScales.get(key) ?? 1;
     const s = norm * (options.scale ?? 1);
     cloned.scale.setScalar(s);
 
-    // Seat cleanly at y = 0
+    // Center X/Z and seat cleanly at y = 0
     cloned.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(cloned);
-    if (Number.isFinite(box.min.y)) {
-      cloned.position.y -= box.min.y;
-    }
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    if (Number.isFinite(center.x)) cloned.position.x -= center.x;
+    if (Number.isFinite(center.z)) cloned.position.z -= center.z;
+    if (Number.isFinite(box.min.y)) cloned.position.y -= box.min.y;
 
     cloned.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) {
         mesh.castShadow = options.castShadow ?? false;
         mesh.receiveShadow = options.receiveShadow ?? true;
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          mesh.frustumCulled = false;
+        }
         if (options.colorOverride !== undefined || options.emissiveHint !== undefined) {
           if (Array.isArray(mesh.material)) {
             mesh.material = mesh.material.map((m) =>

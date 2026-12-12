@@ -12,6 +12,7 @@ import {
 } from '../data/items';
 import { saveProgress } from '../utils/storage';
 import { getInventoryQty } from './EconomySystem';
+import { recordQuestEvent } from './QuestSystem';
 
 function scaleDishBonuses(baseBuffs: EquipmentStatBonus, mult: number): EquipmentStatBonus {
   const scaled: EquipmentStatBonus = {};
@@ -92,6 +93,7 @@ export function cookDish(
   const dishKey = makeInventoryKey(dishId, quality);
   const newQty = getDishInventoryQty(save, dishId, quality) + 1;
   save.inventory[dishKey] = newQty;
+  recordQuestEvent(save, 'dishes_cooked', 1);
   saveProgress(save);
   return { ok: true, newQty, dish: recipe };
 }

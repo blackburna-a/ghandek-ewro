@@ -494,6 +494,34 @@ export interface ActiveMealBuff {
   bonuses: EquipmentStatBonus;
 }
 
+export type QuestCadence = 'daily' | 'weekly' | 'monthly';
+
+export type QuestMetric =
+  | 'kills'
+  | 'boss_kills'
+  | 'runs_completed'
+  | 'victories'
+  | 'night_runs'
+  | 'euros_collected'
+  | 'pickups_collected'
+  | 'damage_dealt'
+  | 'dishes_cooked'
+  | 'scratch_scratched';
+
+export interface QuestPeriodBucket {
+  periodKey: string;
+  progress: Record<string, number>;
+  claimedIds: string[];
+}
+
+export interface QuestsSaveState {
+  daily: QuestPeriodBucket;
+  weekly: QuestPeriodBucket;
+  monthly: QuestPeriodBucket;
+  totalCompleted: number;
+  claimedMilestones: number[];
+}
+
 export interface RunCheckpoint {
   checkpointId: string;
   createdAt: number;
@@ -546,6 +574,7 @@ export interface SaveData {
   selectedPreRunDish: { dishId: string; quality: IngredientQuality } | null;
   defeatedBosses: BeggarType[];
   activeCheckpoint: RunCheckpoint | null;
+  quests: QuestsSaveState;
 }
 
 export interface CircleCollider {

@@ -19,7 +19,7 @@ export interface ParkedCarOptions {
   nightMode?: boolean;
   hasHeadlights?: boolean;
   hasHazards?: boolean;
-  variant?: 'car_sedan' | 'car_hatchback' | 'car_taxi' | 'car_van' | 'car_suv';
+  variant?: 'car_sedan' | 'car_hatchback' | 'car_taxi' | 'car_van' | 'car_suv' | 'car_truck';
 }
 
 export interface MalteseBuildingOptions {
@@ -496,35 +496,89 @@ export function createMalteseBuilding(options: MalteseBuildingOptions = {}): Mal
   return { group: g, windowMats, setNightMode };
 }
 
-const CAR_VARIANTS: readonly ('car_sedan' | 'car_hatchback' | 'car_taxi' | 'car_van' | 'car_suv')[] = [
+const CAR_VARIANTS: readonly ('car_sedan' | 'car_hatchback' | 'car_taxi' | 'car_van' | 'car_suv' | 'car_truck')[] = [
   'car_sedan',
   'car_hatchback',
   'car_suv',
   'car_van',
   'car_taxi',
+  'car_truck',
 ];
 
+function disposeFallbackGroup(group: THREE.Group): void {
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.geometry && !mesh.geometry.userData.shared) {
+      mesh.geometry.dispose();
+    }
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (mat && !mat.userData.shared) {
+        mat.dispose();
+      }
+    }
+  });
+}
+
 /**
- * Parked Maltese car mesh: tries preloaded CC0 Kenney Car GLB first, falling back cleanly
- * to stylized rounded Mediterranean car geometry. Supports optional night headlights & blinking hazards.
+ * Parked Maltese car mesh: tries preloaded CC0 Kenney Car GLB first (and hot-swaps once loaded),
+ * falling back cleanly to stylized rounded Mediterranean car geometry. Supports optional night headlights & blinking hazards.
  */
 export function createParkedCarMesh(bodyColor: number, options: ParkedCarOptions = {}): THREE.Group {
   const g = new THREE.Group();
   const variant =
     options.variant ?? CAR_VARIANTS[Math.abs(bodyColor) % CAR_VARIANTS.length];
 
-  const glbClone = AssetRegistry.getInstance().cloneSync(variant, {
-    colorOverride: bodyColor,
-    castShadow: true,
-    receiveShadow: true,
-  });
-
   let halfW = 0.95;
   let frontZ = 2.08;
   let rearZ = -2.08;
   let lightY = 0.56;
 
-  if (glbClone) {
+  const hazardMeshes: THREE.Mesh[] = [];
+  const headlightMeshes: THREE.Mesh[] = [];
+  const headlightBeams: THREE.Mesh[] = [];
+  const initialNight = Boolean(options.nightMode);
+
+  const repositionLightAttachments = () => {
+    const xSigns = [-1, 1];
+    for (let i = 0; i < headlightMeshes.length; i++) {
+      const sx = xSigns[i % 2] * halfW * 0.72;
+      headlightMeshes[i].position.set(sx, lightY, frontZ + 0.03);
+      if (headlightBeams[i]) {
+        headlightBeams[i].position.set(sx, 0.035, frontZ + 2.3);
+      }
+    }
+    const hzOffsets: [number, number][] = [
+      [-halfW * 0.84, frontZ + 0.02],
+      [halfW * 0.84, frontZ + 0.02],
+      [-halfW * 0.84, rearZ - 0.02],
+      [halfW * 0.84, rearZ - 0.02],
+    ];
+    for (let i = 0; i < hazardMeshes.length && i < hzOffsets.length; i++) {
+      hazardMeshes[i].position.set(hzOffsets[i][0], lightY + 0.04, hzOffsets[i][1]);
+    }
+  };
+
+  let fallbackGroup: THREE.Group | null = null;
+  let glbMounted = false;
+
+  const tryMountGlb = (): boolean => {
+    if (glbMounted) return true;
+    const glbClone = AssetRegistry.getInstance().cloneSync(variant, {
+      colorOverride: variant === 'car_taxi' ? undefined : bodyColor,
+      castShadow: true,
+      receiveShadow: true,
+    });
+    if (!glbClone) return false;
+
+    glbMounted = true;
+    if (fallbackGroup) {
+      g.remove(fallbackGroup);
+      disposeFallbackGroup(fallbackGroup);
+      fallbackGroup = null;
+    }
+
     // Ensure long axis is aligned along Z and scale fits collision footprint (~2.0 x 4.1)
     glbClone.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(glbClone);
@@ -536,8 +590,8 @@ export function createParkedCarMesh(bodyColor: number, options: ParkedCarOptions
       box.setFromObject(glbClone);
       box.getSize(size);
     }
-    const targetLen = variant === 'car_van' ? 4.25 : 4.05;
-    const scaleFix = size.z > 0.05 ? Math.min(1.4, targetLen / size.z) : 1;
+    const targetLen = variant === 'car_van' || variant === 'car_truck' ? 4.25 : 4.05;
+    const scaleFix = size.z > 0.05 ? Math.min(1.45, targetLen / size.z) : 1;
     glbClone.scale.multiplyScalar(scaleFix);
     glbClone.updateMatrixWorld(true);
 
@@ -556,8 +610,12 @@ export function createParkedCarMesh(bodyColor: number, options: ParkedCarOptions
     lightY = Math.max(0.45, finalSize.y * 0.34);
 
     g.add(glbClone);
-  } else {
-    // Upgraded rounded Mediterranean car fallback geometry
+    repositionLightAttachments();
+    return true;
+  };
+
+  if (!tryMountGlb()) {
+    fallbackGroup = new THREE.Group();
     const bodyMat = createStylizedMaterial({ color: bodyColor, roughness: 0.36, metalness: 0.22 });
 
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.66, 4.08), bodyMat);
@@ -583,7 +641,7 @@ export function createParkedCarMesh(bodyColor: number, options: ParkedCarOptions
     const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, 0.05), SHARED_MATS.plate);
     frontPlate.position.set(0, 0.46, 2.13);
 
-    g.add(chassis, hood, cabin, roof, bumperF, bumperR, frontPlate);
+    fallbackGroup.add(chassis, hood, cabin, roof, bumperF, bumperR, frontPlate);
 
     for (const [wx, wz] of [
       [-0.94, 1.25],
@@ -593,14 +651,13 @@ export function createParkedCarMesh(bodyColor: number, options: ParkedCarOptions
     ]) {
       const w = new THREE.Mesh(SHARED_GEOS.carWheel, SHARED_MATS.wheel);
       w.position.set(wx, 0.32, wz);
-      g.add(w);
+      fallbackGroup.add(w);
     }
+    g.add(fallbackGroup);
+    AssetRegistry.getInstance().whenLoaded(variant, () => {
+      tryMountGlb();
+    });
   }
-
-  const hazardMeshes: THREE.Mesh[] = [];
-  const headlightMeshes: THREE.Mesh[] = [];
-  const headlightBeams: THREE.Mesh[] = [];
-  const initialNight = Boolean(options.nightMode);
 
   if (options.hasHeadlights) {
     for (const sx of [-halfW * 0.72, halfW * 0.72]) {
@@ -679,36 +736,53 @@ export function createTreeMesh(withPlanter = true, scale = 1.0): THREE.Group {
     g.add(planter);
   }
 
-  const glbTree = AssetRegistry.getInstance().cloneSync('nature_tree_1', {
-    castShadow: true,
-    receiveShadow: true,
-  });
-  if (glbTree) {
+  let treeFallback: THREE.Group | null = null;
+  let treeMounted = false;
+  const tryMountTree = (): boolean => {
+    if (treeMounted) return true;
+    const glbTree = AssetRegistry.getInstance().cloneSync('nature_tree_1', {
+      castShadow: true,
+      receiveShadow: true,
+    });
+    if (!glbTree) return false;
+    treeMounted = true;
+    if (treeFallback) {
+      g.remove(treeFallback);
+      disposeFallbackGroup(treeFallback);
+      treeFallback = null;
+    }
     glbTree.position.y = withPlanter ? 0.68 : 0;
     g.add(glbTree);
-    return g;
-  }
+    return true;
+  };
 
-  const trunk = new THREE.Mesh(SHARED_GEOS.treeTrunk, SHARED_MATS.trunk);
-  trunk.position.y = withPlanter ? 1.45 : 1.1;
-  trunk.castShadow = true;
-  g.add(trunk);
+  if (!tryMountTree()) {
+    treeFallback = new THREE.Group();
+    const trunk = new THREE.Mesh(SHARED_GEOS.treeTrunk, SHARED_MATS.trunk);
+    trunk.position.y = withPlanter ? 1.45 : 1.1;
+    trunk.castShadow = true;
+    treeFallback.add(trunk);
 
-  const baseY = withPlanter ? 2.8 : 2.5;
-  for (const [px, py, pz, r, useA] of [
-    [0, baseY, 0, 1.55, true],
-    [-0.85, baseY - 0.15, 0.45, 1.05, false],
-    [0.85, baseY - 0.1, -0.35, 1.1, false],
-    [0.15, baseY + 0.7, 0.2, 1.0, true],
-    [0.0, baseY - 0.25, -0.75, 0.95, true],
-  ] as [number, number, number, number, boolean][]) {
-    const canopy = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(r, 1),
-      useA ? SHARED_MATS.oliveLeafA : SHARED_MATS.oliveLeafB
-    );
-    canopy.position.set(px, py, pz);
-    canopy.castShadow = true;
-    g.add(canopy);
+    const baseY = withPlanter ? 2.8 : 2.5;
+    for (const [px, py, pz, r, useA] of [
+      [0, baseY, 0, 1.55, true],
+      [-0.85, baseY - 0.15, 0.45, 1.05, false],
+      [0.85, baseY - 0.1, -0.35, 1.1, false],
+      [0.15, baseY + 0.7, 0.2, 1.0, true],
+      [0.0, baseY - 0.25, -0.75, 0.95, true],
+    ] as [number, number, number, number, boolean][]) {
+      const canopy = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(r, 1),
+        useA ? SHARED_MATS.oliveLeafA : SHARED_MATS.oliveLeafB
+      );
+      canopy.position.set(px, py, pz);
+      canopy.castShadow = true;
+      treeFallback.add(canopy);
+    }
+    g.add(treeFallback);
+    AssetRegistry.getInstance().whenLoaded('nature_tree_1', () => {
+      tryMountTree();
+    });
   }
   return g;
 }
@@ -820,6 +894,7 @@ export function createKioskWithCashier(
  */
 export function createStreetLampMesh(nightMode = false): StreetLampHandle {
   const g = new THREE.Group();
+  let currentNight = nightMode;
   let bulbMat = createStylizedMaterial({
     color: 0xfff0b8,
     emissive: PALETTE.NIGHT_LAMP,
@@ -827,12 +902,28 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
     roughness: 0.3,
   });
 
-  const glbLamp = AssetRegistry.getInstance().cloneSync('street_lamp', {
-    castShadow: true,
-    receiveShadow: true,
-  });
+  let fallbackLampGroup: THREE.Group | null = null;
+  let glbLampMounted = false;
 
-  if (glbLamp) {
+  const lightPool = new THREE.Mesh(SHARED_GEOS.lampPoolDisc, SHARED_MATS.lampPool);
+  lightPool.position.y = 0.03;
+  lightPool.visible = nightMode;
+  g.add(lightPool);
+
+  const tryMountLamp = (): boolean => {
+    if (glbLampMounted) return true;
+    const glbLamp = AssetRegistry.getInstance().cloneSync('street_lamp', {
+      castShadow: true,
+      receiveShadow: true,
+    });
+    if (!glbLamp) return false;
+    glbLampMounted = true;
+    if (fallbackLampGroup) {
+      g.remove(fallbackLampGroup);
+      disposeFallbackGroup(fallbackLampGroup);
+      fallbackLampGroup = null;
+    }
+
     let foundLightMat: THREE.MeshStandardMaterial | null = null;
     glbLamp.traverse((obj) => {
       const m = obj as THREE.Mesh;
@@ -843,7 +934,7 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
           if (mat instanceof THREE.MeshStandardMaterial && /light/i.test(mat.name)) {
             const cloned = mat.clone();
             cloned.emissive.setHex(PALETTE.NIGHT_LAMP);
-            cloned.emissiveIntensity = nightMode ? 2.6 : 0.15;
+            cloned.emissiveIntensity = currentNight ? 2.6 : 0.15;
             if (Array.isArray(m.material)) m.material[idx] = cloned;
             else m.material = cloned;
             foundLightMat = cloned;
@@ -853,13 +944,18 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
     });
     if (foundLightMat) {
       bulbMat = foundLightMat;
+      g.userData.bulbMat = bulbMat;
     } else {
       const bulb = new THREE.Mesh(SHARED_GEOS.lampBulb, bulbMat);
       bulb.position.y = 4.55;
       g.add(bulb);
     }
     g.add(glbLamp);
-  } else {
+    return true;
+  };
+
+  if (!tryMountLamp()) {
+    fallbackLampGroup = new THREE.Group();
     const base = new THREE.Mesh(SHARED_GEOS.lampBase, SHARED_MATS.lampPole);
     base.position.y = 0.36;
     const pole = new THREE.Mesh(SHARED_GEOS.lampPole, SHARED_MATS.lampPole);
@@ -868,17 +964,17 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
     crown.position.y = 4.95;
     const bulb = new THREE.Mesh(SHARED_GEOS.lampBulb, bulbMat);
     bulb.position.y = 4.72;
-    g.add(base, pole, crown, bulb);
+    fallbackLampGroup.add(base, pole, crown, bulb);
+    g.add(fallbackLampGroup);
+    AssetRegistry.getInstance().whenLoaded('street_lamp', () => {
+      tryMountLamp();
+    });
   }
-
-  const lightPool = new THREE.Mesh(SHARED_GEOS.lampPoolDisc, SHARED_MATS.lampPool);
-  lightPool.position.y = 0.03;
-  lightPool.visible = nightMode;
-  g.add(lightPool);
 
   g.userData.lightPool = lightPool;
   g.userData.bulbMat = bulbMat;
   g.userData.setNightMode = (enabled: boolean) => {
+    currentNight = enabled;
     bulbMat.emissiveIntensity = enabled ? 2.6 : 0.15;
     lightPool.visible = enabled;
   };

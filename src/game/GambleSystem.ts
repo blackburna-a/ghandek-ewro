@@ -14,6 +14,7 @@ import {
 } from '../data/items';
 import { saveProgress } from '../utils/storage';
 import { grantGear, ownsGear } from './EconomySystem';
+import { recordQuestEvent } from './QuestSystem';
 
 const MAX_UNSCRATCHED_CARDS = 50;
 const MAX_STORED_CARDS = 65;
@@ -233,6 +234,7 @@ export function createRolledScratchCard(
 
   save.scratchCards.push(instance);
   pruneScratchCards(save);
+  recordQuestEvent(save, 'scratch_scratched', 1);
   saveProgress(save);
   return instance;
 }
@@ -355,6 +357,7 @@ export function claimScratchCard(save: SaveData, instanceId: string): ClaimScrat
   }
 
   pruneScratchCards(save);
+  recordQuestEvent(save, 'scratch_scratched', 1);
   saveProgress(save);
 
   const won = card.outcomeKind !== 'loss';

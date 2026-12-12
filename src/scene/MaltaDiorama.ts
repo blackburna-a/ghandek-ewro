@@ -3,6 +3,7 @@ import type { MapId } from '../types';
 import { PALETTE } from '../data/artDirection';
 import { MAP_CONFIGS } from '../data/maps';
 import {
+  getMediterraneanNightSkyTexture,
   getMediterraneanSkyTexture,
   getSeaSparkleTexture,
   getSunGlintTexture,
@@ -21,6 +22,7 @@ interface MapBeaconRef {
 interface BoatRef {
   group: THREE.Group;
   wake: THREE.Mesh;
+  lanternMat?: THREE.MeshBasicMaterial;
   baseY: number;
   phase: number;
   radiusX: number;
@@ -28,6 +30,36 @@ interface BoatRef {
   orbitSpeed: number;
   centerX: number;
   centerZ: number;
+}
+
+interface PlaneContrailPuff {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+}
+
+interface FireworkSpark {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+interface DioramaFirework {
+  rocketMesh: THREE.Mesh;
+  rocketMat: THREE.MeshBasicMaterial;
+  sparks: FireworkSpark[];
+  originX: number;
+  originY: number;
+  originZ: number;
+  peakY: number;
+  age: number;
+  ascentDur: number;
+  burstDur: number;
+  exploded: boolean;
+  colorHex: number;
 }
 
 interface BirdRef {
@@ -119,7 +151,18 @@ export class MaltaDiorama {
   private sunGlintMesh!: THREE.Mesh;
   private sicilyMat!: THREE.MeshStandardMaterial;
   private etnaSnowMat!: THREE.MeshStandardMaterial;
+  private italyMat!: THREE.MeshStandardMaterial;
   private africaMat!: THREE.MeshStandardMaterial;
+  private etnaCraterGlow!: THREE.Mesh;
+  private readonly distantNightLightsGroup = new THREE.Group();
+  private planeGroup!: THREE.Group;
+  private planeStrobeMesh!: THREE.Mesh;
+  private planeStrobeMat!: THREE.MeshBasicMaterial;
+  private readonly planeContrails: PlaneContrailPuff[] = [];
+  private planeX = 32;
+  private planeContrailTimer = 0;
+  private readonly fireworks: DioramaFirework[] = [];
+  private fireworkSpawnTimer = 0.6;
   private readonly cloudMats: { mat: THREE.MeshStandardMaterial; warmTint: boolean; baseOpacity: number }[] = [];
   private readonly cityLightsGroup = new THREE.Group();
   private readonly cityLightHalos: { mesh: THREE.Mesh; baseScale: number; phase: number }[] = [];
@@ -136,6 +179,8 @@ export class MaltaDiorama {
     this.buildMapBeacons();
     this.buildFoliage();
     this.buildBoatsAndBirds();
+    this.buildAirliner();
+    this.buildFireworksPool();
     this.buildClouds();
     this.root.add(this.islandGroup);
   }
@@ -365,55 +410,109 @@ export class MaltaDiorama {
   }
 
   /**
-   * Distant horizon landmass silhouettes (Sicily + Mt. Etna to the North, Tunisia / North Africa to the SW)
-   * framing Malta smoothly in the central Mediterranean sea.
+   * Distant horizon landmass silhouettes (Sicily + Mt. Etna & Tip of Italy / Calabria to the North,
+   * Tunisia / North Africa to the SW) framing Malta cleanly in the central Mediterranean sea.
    */
   private buildDistantCountries(): void {
     this.sicilyMat = new THREE.MeshStandardMaterial({
-      color: 0x7b98aa,
-      roughness: 0.92,
+      color: 0x6f8fa4,
+      roughness: 0.9,
       flatShading: false,
     });
     this.etnaSnowMat = new THREE.MeshStandardMaterial({
-      color: 0xdbe9f2,
-      roughness: 0.78,
+      color: 0xeaf4fa,
+      roughness: 0.72,
+    });
+    this.italyMat = new THREE.MeshStandardMaterial({
+      color: 0x67859a,
+      roughness: 0.9,
+      flatShading: false,
     });
     this.africaMat = new THREE.MeshStandardMaterial({
       color: 0x9aa4a0,
       roughness: 0.95,
     });
 
-    // Sicily coastline arc to the North-Northeast (distance ~285..340)
+    const backdropGroup = new THREE.Group();
+
+    // Sicily coastline arc across the North-Northwest backdrop (clearly visible behind Malta)
     const sicilyGroup = new THREE.Group();
     const ridgeSpecs: [number, number, number, number, number][] = [
-      [-110, -310, 48, 8.5, 22],
-      [-55, -295, 52, 11.0, 26],
-      [5, -290, 56, 13.5, 28],
-      [62, -298, 50, 10.5, 24],
-      [118, -318, 46, 8.0, 20],
+      [-48, -76, 16, 4.4, 9],
+      [-34, -71, 18, 5.8, 10],
+      [-18, -68, 19, 6.8, 11],
+      [-2, -69, 17, 6.2, 10],
+      [13, -72, 16, 5.4, 9],
+      [25, -76, 13, 4.2, 8],
     ];
     for (const [rx, rz, rw, rh, rd] of ridgeSpecs) {
-      const m = new THREE.Mesh(new THREE.ConeGeometry(rw, rh * 1.4, 7), this.sicilyMat);
+      const m = new THREE.Mesh(new THREE.ConeGeometry(rw, rh * 1.45, 7), this.sicilyMat);
       m.scale.set(1.0, 1.0, rd / rw);
       m.position.set(rx, SEA_LEVEL + rh * 0.38, rz);
       sicilyGroup.add(m);
     }
 
-    // Iconic Mount Etna silhouette rising faintly on the distant Sicilian horizon
-    const etnaBody = new THREE.Mesh(new THREE.ConeGeometry(34, 24, 9), this.sicilyMat);
-    etnaBody.position.set(34, SEA_LEVEL + 11.5, -315);
-    const etnaCap = new THREE.Mesh(new THREE.ConeGeometry(10.5, 7.5, 9), this.etnaSnowMat);
-    etnaCap.position.set(34, SEA_LEVEL + 20.2, -315);
-    sicilyGroup.add(etnaBody, etnaCap);
-    this.islandGroup.add(sicilyGroup);
+    // Mount Etna rising above eastern Sicily with snow cap & warm night volcanic glow
+    const etnaBody = new THREE.Mesh(new THREE.ConeGeometry(12.5, 11.8, 9), this.sicilyMat);
+    etnaBody.position.set(9, SEA_LEVEL + 5.2, -77);
+    const etnaCap = new THREE.Mesh(new THREE.ConeGeometry(4.2, 3.8, 9), this.etnaSnowMat);
+    etnaCap.position.set(9, SEA_LEVEL + 9.4, -77);
+    this.etnaCraterGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(1.1, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff6b2b, transparent: true, opacity: 0.88 })
+    );
+    this.etnaCraterGlow.position.set(9, SEA_LEVEL + 11.2, -77);
+    this.etnaCraterGlow.visible = false;
+    sicilyGroup.add(etnaBody, etnaCap, this.etnaCraterGlow);
+    backdropGroup.add(sicilyGroup);
+
+    // Tip of Italy (Calabria boot toe + Aspromonte ridge) across the Strait of Messina to the NE
+    const italyGroup = new THREE.Group();
+    const calabriaSpecs: [number, number, number, number, number][] = [
+      [39, -82, 12, 4.2, 7.5],
+      [50, -86, 14, 6.0, 8.5],
+      [62, -91, 15, 7.4, 9.0],
+      [74, -97, 16, 6.6, 8.5],
+    ];
+    for (const [ix, iz, iw, ih, id] of calabriaSpecs) {
+      const m = new THREE.Mesh(new THREE.ConeGeometry(iw, ih * 1.45, 7), this.italyMat);
+      m.scale.set(1.0, 1.0, id / iw);
+      m.position.set(ix, SEA_LEVEL + ih * 0.36, iz);
+      italyGroup.add(m);
+    }
+    backdropGroup.add(italyGroup);
+
+    // Coastal night city lights along Sicily & Calabria coastlines
+    const lightGeo = new THREE.SphereGeometry(0.24, 6, 5);
+    const lightMatAmber = new THREE.MeshBasicMaterial({ color: 0xffd37a });
+    const lightMatGold = new THREE.MeshBasicMaterial({ color: 0xffe9a6 });
+    const coastalTowns: [number, number, number, number][] = [
+      [-32, -62, 10, 6], // Agrigento / Licata
+      [-10, -59, 8, 5],  // Ragusa / Marina
+      [14, -62, 12, 8],  // Syracuse / Catania coast
+      [25, -67, 8, 6],   // Messina
+      [40, -73, 9, 6],   // Reggio Calabria
+      [56, -77, 10, 5],  // Southern Calabria coast
+    ];
+    for (const [cx, cz, spread, cnt] of coastalTowns) {
+      for (let i = 0; i < cnt; i++) {
+        const t = cnt > 1 ? i / (cnt - 1) - 0.5 : 0;
+        const b = new THREE.Mesh(lightGeo, i % 2 === 0 ? lightMatAmber : lightMatGold);
+        b.position.set(cx + t * spread, SEA_LEVEL + 0.55 + (i % 3) * 0.22, cz + Math.sin(i * 1.9) * 1.4);
+        this.distantNightLightsGroup.add(b);
+      }
+    }
+    this.distantNightLightsGroup.visible = false;
+    backdropGroup.add(this.distantNightLightsGroup);
+    this.root.add(backdropGroup);
 
     // Distant Tunisian / North African Atlas coast silhouette to the South-Southwest
     const tunisiaGroup = new THREE.Group();
     for (const [tx, tz, tr, th] of [
-      [-235, 210, 58, 7.2],
-      [-185, 260, 66, 8.5],
-      [-125, 295, 54, 6.8],
-      [-270, 150, 48, 6.0],
+      [-165, 130, 38, 6.2],
+      [-130, 155, 42, 7.2],
+      [-90, 175, 34, 5.6],
+      [-190, 95, 32, 5.0],
     ] as [number, number, number, number][]) {
       const dune = new THREE.Mesh(new THREE.ConeGeometry(tr, th * 1.3, 8), this.africaMat);
       dune.scale.set(1.1, 1.0, 0.45);
@@ -1222,18 +1321,27 @@ export class MaltaDiorama {
   }
 
   private buildBoatsAndBirds(): void {
-    const spots: { cx: number; cz: number; rx: number; rz: number; yacht: boolean; speed: number }[] = [
-      { cx: 4.5, cz: -0.9, rx: 0.75, rz: 0.48, yacht: false, speed: 0.34 }, // Grand Harbour Luzzu
-      { cx: 2.2, cz: -2.8, rx: 0.65, rz: 0.45, yacht: true, speed: -0.28 }, // Marsamxett yacht
-      { cx: 7.4, cz: 2.6, rx: 1.0, rz: 0.75, yacht: true, speed: 0.25 }, // Marsaxlokk bay yacht
-      { cx: -7.0, cz: -4.6, rx: 1.1, rz: 0.7, yacht: false, speed: 0.3 }, // North coast Luzzu
-      { cx: -11.4, cz: -4.4, rx: 0.85, rz: 0.55, yacht: false, speed: 0.38 }, // Gozo channel ferry Luzzu
-      { cx: -13.2, cz: -2.5, rx: 0.7, rz: 0.55, yacht: true, speed: -0.32 }, // Blue Lagoon yacht
+    const spots: { cx: number; cz: number; rx: number; rz: number; kind: 'luzzu' | 'yacht' | 'ferry'; speed: number }[] = [
+      // Grand Harbour & Marsamxett Harbour traffic
+      { cx: 3.45, cz: -1.15, rx: 0.48, rz: 0.34, kind: 'luzzu', speed: 0.42 }, // Grand Harbour Inner Luzzu
+      { cx: 4.35, cz: -0.75, rx: 0.65, rz: 0.42, kind: 'ferry', speed: -0.34 }, // Three Cities–Valletta Ferry
+      { cx: 3.85, cz: -2.05, rx: 0.58, rz: 0.45, kind: 'luzzu', speed: 0.38 }, // Valletta Breakwater Luzzu
+      { cx: 2.25, cz: -2.45, rx: 0.52, rz: 0.36, kind: 'ferry', speed: 0.45 }, // Sliema–Valletta Ferry
+      { cx: 1.85, cz: -3.15, rx: 0.72, rz: 0.48, kind: 'yacht', speed: -0.32 }, // Marsamxett / Manoel Yacht
+      { cx: 2.95, cz: -3.25, rx: 0.65, rz: 0.42, kind: 'luzzu', speed: 0.36 }, // Sliema Creek Luzzu
+      { cx: 5.35, cz: -1.55, rx: 0.85, rz: 0.52, kind: 'yacht', speed: -0.27 }, // Outside Grand Harbour Cruiser
+      // Coastal & Gozo Channel boats
+      { cx: 7.4, cz: 2.6, rx: 1.0, rz: 0.75, kind: 'yacht', speed: 0.25 }, // Marsaxlokk bay yacht
+      { cx: 6.2, cz: 3.1, rx: 0.7, rz: 0.5, kind: 'luzzu', speed: -0.35 }, // Marsaxlokk Luzzu
+      { cx: -7.0, cz: -4.6, rx: 1.1, rz: 0.7, kind: 'luzzu', speed: 0.3 }, // North coast Luzzu
+      { cx: -11.4, cz: -4.4, rx: 0.95, rz: 0.6, kind: 'ferry', speed: 0.38 }, // Gozo Channel Ferry
+      { cx: -13.2, cz: -2.5, rx: 0.7, rz: 0.55, kind: 'yacht', speed: -0.32 }, // Blue Lagoon yacht
     ];
 
     const blueMat = new THREE.MeshStandardMaterial({ color: PALETTE.HARBOUR_BLUE, roughness: 0.5 });
     const yellowMat = new THREE.MeshStandardMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.5 });
     const redMat = new THREE.MeshStandardMaterial({ color: PALETTE.TERRACOTTA, roughness: 0.5 });
+    const ferryMat = new THREE.MeshStandardMaterial({ color: PALETTE.BALCONY_GREEN, roughness: 0.48 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf9fafb, roughness: 0.45 });
     const wakeMat = new THREE.MeshBasicMaterial({
       color: 0xeaf9ff,
@@ -1246,7 +1354,7 @@ export class MaltaDiorama {
       const sp = spots[i];
       const boat = new THREE.Group();
 
-      if (sp.yacht) {
+      if (sp.kind === 'yacht') {
         const hull = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.52, 8), whiteMat);
         hull.rotation.z = -Math.PI / 2;
         hull.scale.set(1, 1, 0.55);
@@ -1254,6 +1362,13 @@ export class MaltaDiorama {
         sail.scale.set(0.15, 1, 1);
         sail.position.set(-0.02, 0.24, 0);
         boat.add(hull, sail);
+      } else if (sp.kind === 'ferry') {
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.2), whiteMat);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.04, 0.21), ferryMat);
+        stripe.position.y = -0.01;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.16), whiteMat);
+        deck.position.set(-0.02, 0.1, 0);
+        boat.add(hull, stripe, deck);
       } else {
         const hull = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.48, 8), blueMat);
         hull.rotation.z = -Math.PI / 2;
@@ -1264,6 +1379,14 @@ export class MaltaDiorama {
         cabin.position.set(-0.02, 0.09, 0);
         boat.add(hull, trim, cabin);
       }
+
+      const lanternMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xffdf7a : 0xfff3c4,
+      });
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 5), lanternMat);
+      lantern.position.set(0.06, sp.kind === 'yacht' ? 0.44 : 0.18, 0);
+      lantern.visible = this.nightMode;
+      boat.add(lantern);
 
       const wake = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.72, 4), wakeMat);
       wake.rotation.z = Math.PI / 2;
@@ -1276,6 +1399,7 @@ export class MaltaDiorama {
       this.boats.push({
         group: boat,
         wake,
+        lanternMat,
         baseY: SEA_LEVEL + 0.09,
         phase: i * 1.25,
         radiusX: sp.rx,
@@ -1351,6 +1475,175 @@ export class MaltaDiorama {
     return g;
   }
 
+  private buildAirliner(): void {
+    this.planeGroup = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf7f9fc, roughness: 0.35, metalness: 0.15 });
+    const redTailMat = new THREE.MeshStandardMaterial({ color: 0xd94f45, roughness: 0.4 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xdfaf39, metalness: 0.5, roughness: 0.3 });
+    const darkWingMat = new THREE.MeshStandardMaterial({ color: 0x4b5c72, roughness: 0.45 });
+
+    // Nose points along -X (right to left flight)
+    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.55, 12), bodyMat);
+    fuselage.rotation.z = Math.PI / 2;
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.42, 12), bodyMat);
+    nose.rotation.z = Math.PI / 2;
+    nose.position.x = -0.98;
+    const tailCone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.42, 12), redTailMat);
+    tailCone.rotation.z = -Math.PI / 2;
+    tailCone.position.x = 0.96;
+
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.05), redTailMat);
+    tailFin.position.set(0.74, 0.24, 0);
+    tailFin.rotation.z = -0.28;
+    const crossAccent = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.065), goldMat);
+    crossAccent.position.set(0.74, 0.25, 0);
+
+    const mainWing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 2.05), bodyMat);
+    mainWing.position.set(-0.08, -0.02, 0);
+    const tailPlane = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.72), redTailMat);
+    tailPlane.position.set(0.75, 0.04, 0);
+
+    const engL = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.34, 8), darkWingMat);
+    engL.rotation.z = Math.PI / 2;
+    engL.position.set(-0.14, -0.09, 0.48);
+    const engR = engL.clone();
+    engR.position.z = -0.48;
+
+    const navGreen = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 6, 5),
+      new THREE.MeshBasicMaterial({ color: 0x3ef29b })
+    );
+    navGreen.position.set(-0.08, 0.01, -1.03);
+    const navRed = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 6, 5),
+      new THREE.MeshBasicMaterial({ color: 0xff4545 })
+    );
+    navRed.position.set(-0.08, 0.01, 1.03);
+
+    this.planeStrobeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.planeStrobeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), this.planeStrobeMat);
+    this.planeStrobeMesh.position.set(0.72, 0.48, 0);
+
+    this.planeGroup.add(
+      fuselage,
+      nose,
+      tailCone,
+      tailFin,
+      crossAccent,
+      mainWing,
+      tailPlane,
+      engL,
+      engR,
+      navGreen,
+      navRed,
+      this.planeStrobeMesh
+    );
+    this.planeGroup.scale.setScalar(1.15);
+    this.planeX = 32;
+    this.planeGroup.position.set(this.planeX, 5.1, -3.5);
+    this.root.add(this.planeGroup);
+
+    const puffGeo = new THREE.SphereGeometry(0.14, 7, 6);
+    for (let i = 0; i < 20; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf4f9ff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(puffGeo, mat);
+      mesh.visible = false;
+      this.root.add(mesh);
+      this.planeContrails.push({ mesh, mat, age: 99, maxAge: 2.8 });
+    }
+  }
+
+  private buildFireworksPool(): void {
+    const rocketGeo = new THREE.SphereGeometry(0.09, 6, 5);
+    const sparkGeo = new THREE.SphereGeometry(0.075, 6, 5);
+    const sparkColors = [0xffd94a, 0xff5a52, 0x57d4ff, 0x4cc9a7, 0xff85e1];
+    const sparksPerBurst = 16;
+
+    for (let f = 0; f < 5; f++) {
+      const rocketMat = new THREE.MeshBasicMaterial({ color: 0xffe49c, transparent: true, opacity: 1 });
+      const rocketMesh = new THREE.Mesh(rocketGeo, rocketMat);
+      rocketMesh.visible = false;
+      this.islandGroup.add(rocketMesh);
+
+      const sparks: FireworkSpark[] = [];
+      for (let s = 0; s < sparksPerBurst; s++) {
+        const phi = Math.acos(1 - (2 * (s + 0.5)) / sparksPerBurst);
+        const theta = Math.PI * (1 + Math.sqrt(5)) * s;
+        const speed = 1.65 + (s % 3) * 0.42;
+        const mat = new THREE.MeshBasicMaterial({
+          color: sparkColors[(f + s) % sparkColors.length],
+          transparent: true,
+          opacity: 1,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(sparkGeo, mat);
+        mesh.visible = false;
+        this.islandGroup.add(mesh);
+        sparks.push({
+          mesh,
+          mat,
+          vx: Math.sin(phi) * Math.cos(theta) * speed,
+          vy: Math.cos(phi) * speed,
+          vz: Math.sin(phi) * Math.sin(theta) * speed,
+        });
+      }
+
+      this.fireworks.push({
+        rocketMesh,
+        rocketMat,
+        sparks,
+        originX: 0,
+        originY: 0,
+        originZ: 0,
+        peakY: 3.5,
+        age: 99,
+        ascentDur: 0.72,
+        burstDur: 1.5,
+        exploded: false,
+        colorHex: sparkColors[f % sparkColors.length],
+      });
+    }
+  }
+
+  private launchNextFirework(): void {
+    const slot = this.fireworks.find((fw) => fw.age >= fw.ascentDur + fw.burstDur);
+    if (!slot) return;
+
+    const launchSites: [number, number][] = [
+      [2.5, -1.5],  // Valletta
+      [3.35, -0.4], // Three Cities
+      [1.8, -2.2],  // Sliema
+      [-3.3, 1.3],  // Mdina
+      [-15.2, -5.5], // Gozo Cittadella
+    ];
+    const site = launchSites[Math.floor(Math.random() * launchSites.length)];
+    const jitterX = (Math.random() - 0.5) * 0.8;
+    const jitterZ = (Math.random() - 0.5) * 0.7;
+    const palette = [0xffd94a, 0xff5a52, 0x57d4ff, 0x4cc9a7, 0xff85e1];
+    const burstColor = palette[Math.floor(Math.random() * palette.length)];
+
+    slot.originX = site[0] + jitterX;
+    slot.originZ = site[1] + jitterZ;
+    slot.originY = Math.max(0.25, this.sampleIslandHeight(slot.originX, slot.originZ));
+    slot.peakY = slot.originY + 2.5 + Math.random() * 1.4;
+    slot.age = 0;
+    slot.exploded = false;
+    slot.colorHex = burstColor;
+
+    slot.rocketMesh.position.set(slot.originX, slot.originY, slot.originZ);
+    slot.rocketMesh.visible = true;
+    slot.rocketMat.opacity = 1;
+    for (const sp of slot.sparks) {
+      sp.mesh.visible = false;
+      sp.mat.color.setHex(burstColor);
+    }
+  }
+
   private buildClouds(): void {
     // Near drifting mid-sky Mediterranean clouds
     const localLayout: [number, number, number, number][] = [
@@ -1403,19 +1696,21 @@ export class MaltaDiorama {
   setNightMode(enabled: boolean): void {
     this.nightMode = enabled;
     if (enabled) {
-      this.skyDomeMat.map = null;
-      this.skyDomeMat.color.setHex(PALETTE.NIGHT_SKY);
-      this.seaMat.color.setHex(0x284366);
-      this.sicilyMat.color.setHex(0x1f2d42);
-      this.etnaSnowMat.color.setHex(0x3f5370);
-      this.africaMat.color.setHex(0x202a3b);
-      (this.sunGlintMesh.material as THREE.MeshBasicMaterial).color.setHex(0x9ec0f2);
+      this.skyDomeMat.map = getMediterraneanNightSkyTexture();
+      this.skyDomeMat.color.setHex(0xffffff);
+      this.seaMat.color.setHex(0x4674ab);
+      this.sicilyMat.color.setHex(0x2c4263);
+      this.italyMat.color.setHex(0x283c59);
+      this.etnaSnowMat.color.setHex(0x5b7396);
+      this.africaMat.color.setHex(0x28364d);
+      (this.sunGlintMesh.material as THREE.MeshBasicMaterial).color.setHex(0xb4d0ff);
     } else {
       this.skyDomeMat.map = getMediterraneanSkyTexture();
       this.skyDomeMat.color.setHex(0xffffff);
       this.seaMat.color.setHex(0xffffff);
-      this.sicilyMat.color.setHex(0x7b98aa);
-      this.etnaSnowMat.color.setHex(0xdbe9f2);
+      this.sicilyMat.color.setHex(0x6f8fa4);
+      this.italyMat.color.setHex(0x67859a);
+      this.etnaSnowMat.color.setHex(0xeaf4fa);
       this.africaMat.color.setHex(0x9aa4a0);
       (this.sunGlintMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffeeb8);
     }
@@ -1427,11 +1722,26 @@ export class MaltaDiorama {
     this.moonCore.visible = enabled;
     this.starsPoints.visible = enabled;
     this.cityLightsGroup.visible = enabled;
+    this.distantNightLightsGroup.visible = enabled;
+    this.etnaCraterGlow.visible = enabled;
+
+    for (const b of this.boats) {
+      if (b.lanternMat) {
+        const mesh = b.wake.parent?.children.find(
+          (c) => (c as THREE.Mesh).material === b.lanternMat
+        );
+        if (mesh) mesh.visible = enabled;
+      }
+    }
 
     for (const c of this.cloudMats) {
-      c.mat.color.setHex(enabled ? 0x1a2840 : c.warmTint ? 0xfff5e4 : 0xffffff);
-      c.mat.opacity = enabled ? c.baseOpacity * 0.42 : c.baseOpacity;
+      c.mat.color.setHex(enabled ? 0x263b5e : c.warmTint ? 0xfff5e4 : 0xffffff);
+      c.mat.opacity = enabled ? c.baseOpacity * 0.48 : c.baseOpacity;
     }
+  }
+
+  rotateManual(deltaYaw: number): void {
+    this.islandGroup.rotation.y += deltaYaw;
   }
 
   getTritonWorldPosition(target = new THREE.Vector3()): THREE.Vector3 {
@@ -1461,7 +1771,7 @@ export class MaltaDiorama {
     this.seaTex.offset.x = (this.elapsed * 0.012) % 1;
     this.seaTex.offset.y = (this.elapsed * 0.008) % 1;
     (this.sunGlintMesh.material as THREE.MeshBasicMaterial).opacity =
-      (this.nightMode ? 0.14 : 0.3) + Math.sin(this.elapsed * 1.6) * 0.04;
+      (this.nightMode ? 0.28 : 0.3) + Math.sin(this.elapsed * 1.6) * 0.04;
 
     if (this.nightMode && this.starsPoints.visible) {
       const colorAttr = this.starsPoints.geometry.getAttribute('color') as THREE.BufferAttribute;
@@ -1571,6 +1881,93 @@ export class MaltaDiorama {
         c.group.position.x += c.speed * dt;
         if (c.group.position.x > c.limit) {
           c.group.position.x = -c.limit;
+        }
+      }
+    }
+
+    // Airliner cruising right to left (+X -> -X) across Malta sky
+    if (this.planeGroup) {
+      this.planeX -= 3.9 * dt;
+      if (this.planeX < -36) {
+        this.planeX = 36;
+        for (const p of this.planeContrails) {
+          p.mesh.visible = false;
+          p.age = 99;
+        }
+      }
+      const planeY = 5.15 + Math.sin(this.elapsed * 0.85) * 0.16;
+      const planeZ = -3.4 + Math.cos(this.elapsed * 0.45) * 0.35;
+      this.planeGroup.position.set(this.planeX, planeY, planeZ);
+      this.planeGroup.rotation.x = Math.sin(this.elapsed * 1.1) * 0.04;
+      const strobeOn = Math.sin(this.elapsed * 9.5) > 0.45;
+      this.planeStrobeMesh.visible = strobeOn;
+
+      this.planeContrailTimer -= dt;
+      if (this.planeContrailTimer <= 0) {
+        this.planeContrailTimer = 0.14;
+        const free = this.planeContrails.find((p) => !p.mesh.visible || p.age >= p.maxAge);
+        if (free) {
+          free.age = 0;
+          free.mesh.visible = true;
+          free.mesh.position.set(this.planeX + 1.1, planeY - 0.02, planeZ);
+          free.mesh.scale.setScalar(0.6);
+          free.mat.opacity = this.nightMode ? 0.28 : 0.45;
+        }
+      }
+      for (const p of this.planeContrails) {
+        if (!p.mesh.visible) continue;
+        p.age += dt;
+        if (p.age >= p.maxAge) {
+          p.mesh.visible = false;
+          continue;
+        }
+        const t = p.age / p.maxAge;
+        p.mesh.scale.setScalar(0.6 + t * 2.1);
+        p.mat.opacity = (1 - t) * (this.nightMode ? 0.28 : 0.42);
+      }
+    }
+
+    // Looping Festa fireworks above Malta
+    this.fireworkSpawnTimer -= dt;
+    if (this.fireworkSpawnTimer <= 0) {
+      this.fireworkSpawnTimer = this.nightMode ? 1.15 : 1.95;
+      this.launchNextFirework();
+    }
+    for (const fw of this.fireworks) {
+      if (fw.age >= fw.ascentDur + fw.burstDur) continue;
+      fw.age += dt;
+      if (fw.age < fw.ascentDur) {
+        const u = fw.age / fw.ascentDur;
+        const ease = 1 - Math.pow(1 - u, 2);
+        fw.rocketMesh.position.set(
+          fw.originX,
+          fw.originY + (fw.peakY - fw.originY) * ease,
+          fw.originZ
+        );
+        fw.rocketMat.opacity = 1 - u * 0.2;
+      } else {
+        if (!fw.exploded) {
+          fw.exploded = true;
+          fw.rocketMesh.visible = false;
+          for (const sp of fw.sparks) {
+            sp.mesh.visible = true;
+            sp.mesh.position.set(fw.originX, fw.peakY, fw.originZ);
+            sp.mat.opacity = 1;
+          }
+        }
+        const bt = fw.age - fw.ascentDur;
+        const norm = Math.min(1, bt / fw.burstDur);
+        if (bt >= fw.burstDur) {
+          for (const sp of fw.sparks) sp.mesh.visible = false;
+          continue;
+        }
+        for (const sp of fw.sparks) {
+          const sx = fw.originX + sp.vx * bt * (1 - norm * 0.28);
+          const sy = fw.peakY + sp.vy * bt - 0.85 * bt * bt;
+          const sz = fw.originZ + sp.vz * bt * (1 - norm * 0.28);
+          sp.mesh.position.set(sx, sy, sz);
+          sp.mesh.scale.setScalar(Math.max(0.25, 1.15 - norm * 0.85));
+          sp.mat.opacity = Math.max(0, 1 - norm * norm);
         }
       }
     }
