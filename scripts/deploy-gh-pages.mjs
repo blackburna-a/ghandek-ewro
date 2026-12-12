@@ -20,31 +20,52 @@ if (!remoteUrl) {
   throw new Error('Could not determine git remote "origin" URL.');
 }
 
+const gitDir = execSync('git rev-parse --absolute-git-dir', {
+  cwd: rootDir,
+  encoding: 'utf8',
+}).trim();
 const tmpDir = path.join(os.tmpdir(), `ghandek-ewro-pages-${Date.now()}`);
+const stageDir = path.join(tmpDir, 'site');
+const tmpIndex = path.join(tmpDir, 'index');
 const bundledGitSsh = 'C:/Program Files/Git/usr/bin/ssh.exe';
 const gitEnv = {
   ...process.env,
+  GIT_DIR: gitDir,
+  GIT_WORK_TREE: stageDir,
+  GIT_INDEX_FILE: tmpIndex,
   ...(process.platform === 'win32' && !process.env.GIT_SSH_COMMAND && fs.existsSync(bundledGitSsh)
     ? { GIT_SSH_COMMAND: `"${bundledGitSsh}"` }
     : {}),
 };
 
 try {
-  fs.mkdirSync(tmpDir, { recursive: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+  fs.cpSync(distDir, stageDir, { recursive: true });
+  fs.writeFileSync(path.join(stageDir, '.nojekyll'), '');
 
-  const runGit = (cmd, cwd = tmpDir) => execSync(cmd, { cwd, env: gitEnv, stdio: 'inherit' });
   const gitFlags = '-c pack.threads=1 -c core.compression=0 -c pack.compression=0';
 
-  runGit('git init');
-  runGit('git checkout -B gh-pages');
-  runGit(`git remote add origin "${remoteUrl}"`);
-
-  fs.cpSync(distDir, tmpDir, { recursive: true });
-  fs.writeFileSync(path.join(tmpDir, '.nojekyll'), '');
-
-  runGit('git add -A');
-  runGit(`git ${gitFlags} commit -m "Deploy dist to gh-pages"`);
-  runGit(`git ${gitFlags} push -f origin gh-pages`);
+  execSync(`git ${gitFlags} -c core.autocrlf=false add -f -A`, {
+    cwd: stageDir,
+    env: gitEnv,
+    stdio: 'inherit',
+  });
+  const treeSha = execSync(`git ${gitFlags} write-tree`, {
+    cwd: stageDir,
+    env: gitEnv,
+    encoding: 'utf8',
+  }).trim();
+  const commitSha = execSync(`git ${gitFlags} commit-tree ${treeSha} -m "Deploy dist to gh-pages"`, {
+    cwd: stageDir,
+    env: gitEnv,
+    encoding: 'utf8',
+  }).trim();
+  execSync(`git ${gitFlags} push -f origin ${commitSha}:refs/heads/gh-pages`, {
+    cwd: stageDir,
+    env: gitEnv,
+    stdio: 'inherit',
+  });
+  console.log(`Deployed ${commitSha} to gh-pages.`);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
