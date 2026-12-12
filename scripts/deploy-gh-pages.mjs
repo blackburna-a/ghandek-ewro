@@ -21,43 +21,30 @@ if (!remoteUrl) {
 }
 
 const tmpDir = path.join(os.tmpdir(), `ghandek-ewro-pages-${Date.now()}`);
+const bundledGitSsh = 'C:/Program Files/Git/usr/bin/ssh.exe';
+const gitEnv = {
+  ...process.env,
+  ...(process.platform === 'win32' && !process.env.GIT_SSH_COMMAND && fs.existsSync(bundledGitSsh)
+    ? { GIT_SSH_COMMAND: `"${bundledGitSsh}"` }
+    : {}),
+};
 
 try {
   fs.mkdirSync(tmpDir, { recursive: true });
 
-  const runGit = (cmd, cwd = tmpDir) => execSync(cmd, { cwd, stdio: 'inherit' });
+  const runGit = (cmd, cwd = tmpDir) => execSync(cmd, { cwd, env: gitEnv, stdio: 'inherit' });
   const gitFlags = '-c pack.threads=1 -c core.compression=0 -c pack.compression=0';
 
-  let clonedExisting = false;
-  try {
-    runGit(`git clone --depth 1 --branch gh-pages --single-branch "${remoteUrl}" "${tmpDir}"`, rootDir);
-    clonedExisting = true;
-  } catch {
-    clonedExisting = false;
-  }
-
-  if (clonedExisting) {
-    for (const entry of fs.readdirSync(tmpDir)) {
-      if (entry === '.git') continue;
-      fs.rmSync(path.join(tmpDir, entry), { recursive: true, force: true });
-    }
-  } else {
-    runGit('git init');
-    runGit('git checkout -B gh-pages');
-    runGit(`git remote add origin "${remoteUrl}"`);
-  }
+  runGit('git init');
+  runGit('git checkout -B gh-pages');
+  runGit(`git remote add origin "${remoteUrl}"`);
 
   fs.cpSync(distDir, tmpDir, { recursive: true });
   fs.writeFileSync(path.join(tmpDir, '.nojekyll'), '');
 
   runGit('git add -A');
-  const dirty = execSync('git status --porcelain', { cwd: tmpDir, encoding: 'utf8' }).trim();
-  if (!dirty) {
-    console.log('gh-pages is already up to date.');
-  } else {
-    runGit(`git ${gitFlags} commit -m "Deploy dist to gh-pages"`);
-    runGit(`git ${gitFlags} push ${clonedExisting ? 'origin gh-pages' : '-f origin gh-pages'}`);
-  }
+  runGit(`git ${gitFlags} commit -m "Deploy dist to gh-pages"`);
+  runGit(`git ${gitFlags} push -f origin gh-pages`);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
