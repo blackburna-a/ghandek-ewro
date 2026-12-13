@@ -9,9 +9,62 @@ export type GameState =
   | 'LEVEL_UP'
   | 'ROUTE_CHOICE'
   | 'SHOP'
+  | 'OZ_SOFRA'
+  | 'BOSS_CHEST'
   | 'PAUSED'
   | 'VICTORY'
   | 'GAME_OVER';
+
+export type MutatorId =
+  | 'rush_hour'
+  | 'inflation'
+  | 'double_boss'
+  | 'drought'
+  | 'elite_surge'
+  | 'glass_commuter';
+
+export type SetTagId = 'festa' | 'street_food' | 'harbour' | 'campus_tech' | 'brawler';
+
+export type EliteModifierId = 'enraged' | 'armoured' | 'siphoning' | 'volatile';
+
+export type WeatherEventKind = 'none' | 'fish_rain' | 'powercut';
+
+export type OzSofraDealId = 'extra_chili' | 'double_garlic' | 'mixed_grill' | 'mystery_wrap';
+
+export interface ClassMasteryEntry {
+  xp: number;
+  level: number;
+  useAltSpecial: boolean;
+}
+
+export interface DailyChallengeRecord {
+  dateKey: string;
+  completed: boolean;
+  bestScore: number;
+  bestKills: number;
+  bestDurationSec: number;
+}
+
+export interface BossChestReward {
+  kind: 'weapon' | 'relic' | 'euros' | 'ingredient' | 'scratch_card' | 'stipendju';
+  title: string;
+  subtitle: string;
+  icon: string;
+  rarity: UpgradeRarity;
+  amount?: number;
+}
+
+export interface AchievementDef {
+  id: string;
+  name: string;
+  malteseTitle: string;
+  description: string;
+  icon: string;
+  stipendjuReward: number;
+  gearRewardId?: string;
+  target: number;
+  getProgress: (save: SaveData) => number;
+}
 
 export type MapId = 'valletta' | 'rabat' | 'uom' | 'mcast_mosta' | 'aldo_moro' | 'rahal_gdid';
 
@@ -352,7 +405,11 @@ export type PickupBannerTheme =
   | 'brick'
   | 'fireworks'
   | 'gamble'
-  | 'ingredient';
+  | 'ingredient'
+  | 'oz_sofra'
+  | 'weather'
+  | 'chest'
+  | 'achievement';
 
 export interface PlayerCombatStats {
   id: string;
@@ -575,6 +632,16 @@ export interface SaveData {
   defeatedBosses: BeggarType[];
   activeCheckpoint: RunCheckpoint | null;
   quests: QuestsSaveState;
+  activeMutators: MutatorId[];
+  classMastery: Partial<Record<ClassId, ClassMasteryEntry>>;
+  unlockedAchievements: string[];
+  claimedAchievements: string[];
+  dailyBest: DailyChallengeRecord | null;
+  fishStormsSurvived: number;
+  ozSofraDealsTaken: number;
+  elitesKilled: number;
+  bossChestsOpened: number;
+  maxKillStreak: number;
 }
 
 export interface CircleCollider {
@@ -642,6 +709,8 @@ export interface BeggarEntity {
   walkPhase: number;
   visual: CharacterVisualHandle;
   lureTarget: { x: number; z: number } | null;
+  eliteMod?: EliteModifierId;
+  eliteRing?: THREE.Mesh;
 }
 
 export interface PlayerStats {
@@ -700,6 +769,13 @@ export type NetEvent =
   | { kind: 'shake'; amount: number }
   | { kind: 'pickupBanner'; title: string; subtitle: string; theme: PickupBannerTheme }
   | { kind: 'announcement'; title: string; subtitle: string }
+  | { kind: 'weather'; event: WeatherEventKind; duration: number; isNight: boolean }
+  | { kind: 'fish_drop'; x: number; z: number }
+  | { kind: 'oz_sofra_spawn'; x: number; z: number }
+  | { kind: 'oz_sofra_dismiss' }
+  | { kind: 'coop_callout'; x: number; y: number; z: number; text: string }
+  | { kind: 'grease_slick'; x: number; z: number }
+  | { kind: 'chain_lightning'; points: { x: number; z: number }[] }
   | {
       kind: 'sfx';
       sound:
@@ -757,6 +833,7 @@ export interface SnapshotBeggar {
   hp: number;
   maxHp: number;
   flash: boolean;
+  eliteMod?: EliteModifierId;
 }
 
 export interface SnapshotProjectile {
@@ -797,7 +874,8 @@ export interface SnapshotPickup {
     | 'brick'
     | 'fireworks_box'
     | 'lottery_ticket'
-    | 'ingredient';
+    | 'ingredient'
+    | 'boss_chest';
   x: number;
   y?: number;
   z: number;
@@ -812,7 +890,7 @@ export interface SnapshotVendor {
 
 export interface SnapshotHazard {
   id: number;
-  kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch';
+  kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch' | 'grease_slick';
   x: number;
   z: number;
   radius: number;
@@ -835,6 +913,11 @@ export interface WorldSnapshot {
   busReady: boolean;
   busDeparting: boolean;
   itemsMaxed?: boolean;
+  weatherEvent?: WeatherEventKind;
+  weatherTimer?: number;
+  ozSofra?: SnapshotVendor | null;
+  killStreak?: number;
+  festaFever?: boolean;
   players: SnapshotPlayer[];
   beggars: SnapshotBeggar[];
   projectiles: SnapshotProjectile[];
@@ -863,6 +946,7 @@ export type NetMessage =
       seed: string;
       mapId: MapId;
       nightMode: boolean;
+      mutators?: MutatorId[];
       members: LobbyMember[];
     }
   | {
@@ -871,6 +955,7 @@ export type NetMessage =
       difficulty: DifficultyId;
       mapId: MapId;
       nightMode: boolean;
+      mutators?: MutatorId[];
       members: LobbyMember[];
     }
   | { type: 'client_input'; input: ClientInputPacket }
@@ -886,6 +971,7 @@ export type NetMessage =
   | { type: 'shop_buy'; itemIndex: number }
   | { type: 'shop_buy_ack'; itemIndex: number; wallet: number }
   | { type: 'shop_done' }
+  | { type: 'coop_callout'; idx: number }
   | {
       type: 'run_ended';
       victory: boolean;

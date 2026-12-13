@@ -6,6 +6,7 @@ import type {
   CharacterVisualHandle,
   ClassId,
   ClientInputPacket,
+  EliteModifierId,
   LobbyMember,
   NetEvent,
   PickupBannerTheme,
@@ -14,12 +15,15 @@ import type {
   SnapshotVendor,
   UpgradeOption,
   WeaponId,
+  WeatherEventKind,
 } from '../types';
 import { BEGGARS, SHARED_BUS_PHRASES } from '../data/beggars';
 import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES, isWeaponUnlocked } from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
+import { COOP_CALLOUTS, ELITE_MODIFIERS } from '../data/roguelike';
 import { WEAPONS } from '../data/upgrades';
 import type { GameArena } from '../scene/ArenaTypes';
+import { createOzSofraStallMesh } from '../scene/ArenaProps';
 import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import { EffectsManager, applyObjectOpacity, buildTallinjaCardMesh } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
@@ -33,6 +37,9 @@ export interface CombatCallbacks {
   onLevelUp: () => void;
   onPostCapShop: () => void;
   onVendorInteract: () => void;
+  onOzSofraInteract: () => void;
+  onBossChestPickup: () => void;
+  onWeatherChanged: (kind: WeatherEventKind) => void;
   onAnnouncement: (title: string, subtitle: string) => void;
   onPickupBanner: (title: string, subtitle: string, theme: PickupBannerTheme) => void;
   onPlayerDied: () => void;
@@ -141,6 +148,21 @@ export class CombatSystem {
     mesh: THREE.Group;
   } | null = null;
   private vendorSpawnTimer = 60;
+  activeOzSofra: {
+    x: number;
+    z: number;
+    timeLeft: number;
+    speechTimer: number;
+    spinPhase: number;
+    mesh: THREE.Group;
+  } | null = null;
+  private ozSofraSpawnTimer = 78;
+  private nextRandomEventTimer = 68;
+  private eventRotationIndex = 0;
+  private fishDropTimer = 0;
+  private harbourWaveTimer = 4.5;
+  private attackFireCount = 0;
+  private brawlerRefreshTimer = 0;
   private activeStampedes: {
     cx: number;
     cz: number;
@@ -275,6 +297,13 @@ export class CombatSystem {
     this.weaponTimers.clear();
     this.orbitHitTimers.clear();
     this.vendorSpawnTimer = 55 + run.rng.range(0, 30);
+    this.ozSofraSpawnTimer = 74 + run.rng.range(0, 26);
+    this.nextRandomEventTimer = 62 + run.rng.range(0, 20);
+    this.eventRotationIndex = 0;
+    this.fishDropTimer = 0;
+    this.harbourWaveTimer = 4.5;
+    this.attackFireCount = 0;
+    this.brawlerRefreshTimer = 0;
 
     // Spawn remote co-op students in a clean ring around spawn (supports up to 8 total players)
     const remoteMembers = coopMembers.filter((m) => m.id !== hostId && !m.isHost);
@@ -386,6 +415,39 @@ export class CombatSystem {
     this.activeStampedes.length = 0;
     this.pendingApartments.length = 0;
     this.dismissVendor(false);
+    this.dismissOzSofra(false);
+    this.effects.setWeatherVisual('none', false);
+  }
+
+  getOzSofraSnapshot(): SnapshotVendor | null {
+    if (!this.activeOzSofra) return null;
+    return {
+      x: this.activeOzSofra.x,
+      z: this.activeOzSofra.z,
+      timeLeft: this.activeOzSofra.timeLeft,
+    };
+  }
+
+  dismissOzSofra(saidThanks = false): void {
+    if (!this.activeOzSofra) return;
+    if (saidThanks) {
+      this.emitSpeech(this.activeOzSofra.x, 2.6, this.activeOzSofra.z, 'Saħħa ħabib, igawdi l-kebab!', true, 2.2);
+      this.emitBurst(this.activeOzSofra.x, 1.0, this.activeOzSofra.z, 0xd94f45, 16, 6.0);
+    }
+    this.actorGroup.remove(this.activeOzSofra.mesh);
+    this.activeOzSofra = null;
+    this.emitNetEvent({ kind: 'oz_sofra_dismiss' });
+  }
+
+  broadcastCoopCallout(idx: number, senderName: string, posX?: number, posZ?: number): void {
+    const entry = COOP_CALLOUTS[idx];
+    if (!entry) return;
+    const x = posX ?? this.playerX;
+    const z = posZ ?? this.playerZ;
+    const text = `${senderName}: ${entry.text}`;
+    this.emitSpeech(x, 2.55, z, text, true, 2.5);
+    this.emitRing(x, z, entry.color, 0.7, 4.4, 0.42);
+    this.emitNetEvent({ kind: 'coop_callout', x, y: 2.55, z, text });
   }
 
   getVendorSnapshot(): SnapshotVendor | null {
@@ -673,15 +735,48 @@ export class CombatSystem {
       (1 + (run.waveNumber - 1) * 0.1) *
       (run.endlessMode ? Math.pow(1.26, endlessMins) * Math.pow(1.16, run.endlessWave) : 1);
     const visual = createBeggarMesh(type);
+    const isElite = !def.isBoss && run.elapsedSec >= 45 && run.rng.chance(0.11 * run.eliteChanceMult);
+    const eliteMod: EliteModifierId | undefined = isElite
+      ? run.rng.pick(['enraged', 'armoured', 'siphoning', 'volatile'] as const)
+      : undefined;
+    const eliteSpec = eliteMod ? ELITE_MODIFIERS[eliteMod] : null;
+    if (eliteSpec) {
+      visual.root.scale.setScalar(1.18);
+    }
     visual.root.position.set(x, 0, z);
     this.actorGroup.add(visual.root);
 
-    const maxHp = Math.max(1, Math.round(def.maxHp * diff.enemyHpMult * waveScale * coopMult * earlyPaceMult));
+    let eliteRing: THREE.Mesh | undefined;
+    if (eliteSpec) {
+      eliteRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.72, 0.98, 22),
+        new THREE.MeshBasicMaterial({
+          color: eliteSpec.ringColor,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.88,
+        })
+      );
+      eliteRing.rotation.x = -Math.PI / 2;
+      eliteRing.position.y = 0.06;
+      visual.root.add(eliteRing);
+    }
+
+    const maxHp = Math.max(
+      1,
+      Math.round(def.maxHp * diff.enemyHpMult * waveScale * coopMult * earlyPaceMult * (eliteSpec?.hpMult ?? 1))
+    );
     const speedBoost = run.endlessMode ? Math.min(2.15, 1 + endlessMins * 0.045) : 1;
     const speed =
-      def.speed * diff.enemySpeedMult * speedBoost * earlyPaceMult * (def.isBoss ? 1 : run.rng.range(0.93, 1.08));
+      def.speed *
+      diff.enemySpeedMult *
+      speedBoost *
+      earlyPaceMult *
+      run.enemySpeedMult *
+      (eliteSpec?.speedMult ?? 1) *
+      (def.isBoss ? 1 : run.rng.range(0.93, 1.08));
     const dmgScale = run.endlessMode ? Math.pow(1.16, endlessMins) * (1 + run.endlessWave * 0.16) : 1;
-    const damage = Math.round(def.contactDamage * diff.enemyDmgMult * dmgScale);
+    const damage = Math.round(def.contactDamage * diff.enemyDmgMult * dmgScale * (eliteSpec?.damageMult ?? 1));
 
     const entity: BeggarEntity = {
       id: this.nextBeggarId++,
@@ -708,6 +803,8 @@ export class CombatSystem {
       walkPhase: run.rng.range(0, Math.PI * 2),
       visual,
       lureTarget: null,
+      eliteMod,
+      eliteRing,
     };
 
     this.beggars.push(entity);
@@ -775,6 +872,160 @@ export class CombatSystem {
   ): void {
     const areaMult = isHost ? run.stats.areaMult : 1.0;
     const ownerId = isHost ? this.hostId : (peer?.id ?? this.hostId);
+    const useAlt = isHost && run.useAltSpecial;
+
+    if (useAlt) {
+      if (classId === 'ict') {
+        const nearby = this.beggars
+          .filter((b) => Math.hypot(b.x - sx, b.z - sz) <= 11.5)
+          .sort((a, b) => Math.hypot(a.x - sx, a.z - sz) - Math.hypot(b.x - sx, b.z - sz))
+          .slice(0, 8);
+        const pts: { x: number; z: number }[] = [{ x: sx, z: sz }];
+        for (const b of nearby) {
+          pts.push({ x: b.x, z: b.z });
+          b.slowTimer = Math.max(b.slowTimer, 2.2);
+          this.damageBeggar(b, 38 * dmgMult, 0, 0, run, true, ownerId, 'class_skill');
+        }
+        this.effects.spawnChainLightning(pts);
+        this.emitNetEvent({ kind: 'chain_lightning', points: pts });
+        this.emitShockDome(sx, sz, 0x62f5ff, 8.2 * areaMult, 0.45);
+        this.emitSpeech(sx, 2.4, sz, '⚡ DDOS SURGE!', true, 2.0);
+        this.callbacks.onCameraShake(0.55);
+        return;
+      } else if (classId === 'agriculture') {
+        const radius = 7.4 * areaMult;
+        this.emitSlash(sx, sz, facing, radius, 0x8de052, Math.PI * 2, 0.34);
+        this.emitShockDome(sx, sz, 0x62d94c, radius, 0.52);
+        this.emitRing(sx, sz, 0xf2c849, 0.9, radius * 1.15, 0.44);
+        const healed = run.heal(12);
+        this.emitFloatText(sx, 2.3, sz, `+${healed} Ħajja`, 'heal');
+        for (const b of [...this.beggars]) {
+          const dx = b.x - sx;
+          const dz = b.z - sz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= radius) {
+            this.damageBeggar(b, 46 * dmgMult, (dx / d) * 16, (dz / d) * 16, run, true, ownerId, 'class_skill');
+          }
+        }
+        this.callbacks.onCameraShake(0.65);
+        return;
+      } else if (classId === 'sports') {
+        const fx = Math.sin(facing);
+        const fz = Math.cos(facing);
+        const bx = sx + fx * 3.8;
+        const bz = sz + fz * 3.8;
+        this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.55);
+        this.emitSlash(sx, sz, facing, 9.2 * areaMult, 0xffe066, 1.4, 0.32);
+        this.emitShockDome(bx, bz, 0xffe066, 8.5 * areaMult, 0.48);
+        this.emitBurst(bx, 1.0, bz, 0xffe066, 24, 11.5);
+        this.emitSpeech(sx, 2.4, sz, '⚽ PENALTY THUNDERBOLT!', true, 1.9);
+        for (const b of [...this.beggars]) {
+          const dx = b.x - sx;
+          const dz = b.z - sz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          const dot = (dx / d) * fx + (dz / d) * fz;
+          if (d < 10.5 && (dot > 0.35 || d < 3.4)) {
+            this.damageBeggar(b, 62 * dmgMult, fx * 22, fz * 22, run, true, ownerId, 'class_skill');
+          }
+        }
+        this.callbacks.onCameraShake(0.75);
+        return;
+      } else if (classId === 'engineering') {
+        const nearby = this.beggars
+          .filter((b) => Math.hypot(b.x - sx, b.z - sz) <= 9.6)
+          .slice(0, 6);
+        const pts = [{ x: sx, z: sz }, ...nearby.map((b) => ({ x: b.x, z: b.z }))];
+        this.effects.spawnChainLightning(pts);
+        this.emitNetEvent({ kind: 'chain_lightning', points: pts });
+        this.emitPillar(sx, sz, 0xff9f2e, 1.6, 9.5, 0.55);
+        this.emitShockDome(sx, sz, 0x57d4ff, 9.2 * areaMult, 0.52);
+        for (const b of [...this.beggars]) {
+          const dx = b.x - sx;
+          const dz = b.z - sz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= 9.6) {
+            b.slowTimer = Math.max(b.slowTimer, 4.0);
+            this.damageBeggar(b, 48 * dmgMult, (dx / d) * 14, (dz / d) * 14, run, false, ownerId, 'class_skill');
+          }
+        }
+        this.callbacks.onCameraShake(0.72);
+        return;
+      } else if (classId === 'science') {
+        for (let k = 0; k < 3; k++) {
+          const ang = facing + (k - 1) * 1.1;
+          const px = sx + Math.sin(ang) * 3.8;
+          const pz = sz + Math.cos(ang) * 3.8;
+          this.effects.spawnHazardZone('flask_splash', px, pz, 4.2 * areaMult, 32 * dmgMult, 6.8, true, ownerId, 'class_skill');
+          this.emitBurst(px, 0.9, pz, 0x52f7a2, 14, 7.5);
+        }
+        this.emitSpeech(sx, 2.4, sz, '🧪 ACID BARRAGE!', true, 2.0);
+        this.callbacks.onCameraShake(0.58);
+        return;
+      } else if (classId === 'maritime') {
+        for (const side of [-1, 1]) {
+          const ang = facing + side * (Math.PI * 0.5);
+          const wx = sx + Math.sin(ang) * 4.5;
+          const wz = sz + Math.cos(ang) * 4.5;
+          this.emitShockDome(wx, wz, 0x3fc9f5, 6.2 * areaMult, 0.48);
+          this.emitRing(wx, wz, 0xf5c644, 0.8, 6.4, 0.4);
+          for (const b of [...this.beggars]) {
+            if (Math.hypot(b.x - wx, b.z - wz) <= 6.2) {
+              b.confuseTimer = Math.max(b.confuseTimer, 3.0);
+              this.damageBeggar(b, 44 * dmgMult, Math.sin(ang) * 18, Math.cos(ang) * 18, run, false, ownerId, 'class_skill');
+            }
+          }
+        }
+        this.callbacks.onCameraShake(0.76);
+        return;
+      } else if (classId === 'health') {
+        const healed = run.heal(55);
+        this.playerHitInvuln = Math.max(this.playerHitInvuln, 2.4);
+        this.emitFloatText(sx, 2.4, sz, `+${healed} ĦAJJA • ADRENALINE!`, 'heal');
+        for (const cp of this.coopPeers.values()) {
+          if (cp.downed) cp.reviveProgress = Math.min(1, cp.reviveProgress + 0.55);
+          else cp.hp = Math.min(cp.maxHp, cp.hp + 45);
+        }
+        this.emitShockDome(sx, sz, 0x4af29d, 8.8 * areaMult, 0.56);
+        this.emitRing(sx, sz, 0xff70a6, 0.9, 8.8, 0.44);
+        for (const b of [...this.beggars]) {
+          const dx = b.x - sx;
+          const dz = b.z - sz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= 8.4) {
+            this.damageBeggar(b, 40 * dmgMult, (dx / d) * 15, (dz / d) * 15, run, false, ownerId, 'class_skill');
+          }
+        }
+        this.callbacks.onCameraShake(0.55);
+        return;
+      } else if (classId === 'art') {
+        this.emitShockDome(sx, sz, 0xff70a6, 9.6 * areaMult, 0.55);
+        this.emitPillar(sx, sz, 0xc75cff, 1.4, 9.0, 0.48);
+        this.emitRing(sx, sz, 0xffe066, 0.8, 9.4, 0.42);
+        this.emitBurst(sx, 1.0, sz, 0xff70a6, 30, 10.5);
+        for (const b of [...this.beggars]) {
+          if (Math.hypot(b.x - sx, b.z - sz) <= 9.6) {
+            b.confuseTimer = Math.max(b.confuseTimer, 4.0);
+            this.damageBeggar(b, 44 * dmgMult, 0, 0, run, true, ownerId, 'class_skill');
+          }
+        }
+        this.callbacks.onCameraShake(0.65);
+        return;
+      } else {
+        this.effects.spawnDecoy(sx + 2.2, sz, 5.2, true);
+        this.effects.spawnDecoy(sx - 2.2, sz, 5.2, true);
+        run.addEuros(2);
+        this.emitFloatText(sx, 2.4, sz, '+€2 VIP TIP!', 'euro');
+        this.emitShockDome(sx, sz, 0xdfaf39, 8.8 * areaMult, 0.52);
+        for (const b of [...this.beggars]) {
+          if (Math.hypot(b.x - sx, b.z - sz) <= 8.8) {
+            b.confuseTimer = Math.max(b.confuseTimer, 3.0);
+            this.damageBeggar(b, 42 * dmgMult, 0, 0, run, false, ownerId, 'class_skill');
+          }
+        }
+        this.callbacks.onCameraShake(0.6);
+        return;
+      }
+    }
 
     if (classId === 'ict') {
       this.effects.spawnDecoy(sx, sz, 5.2, false);
@@ -1102,6 +1353,39 @@ export class CombatSystem {
     this.updatePickups(dt, run);
     this.updateSpectacleEffects(dt, run);
     this.updateVendorEvent(dt, run, obstacles);
+    this.updateOzSofraEvent(dt, run, obstacles);
+    this.updateRandomEvents(dt, run);
+
+    // Harbour 3pc Set Bonus: Tidal Shockwave pulse every 6s
+    if (!this.playerDowned && run.activeSetCounts.harbour >= 3) {
+      this.harbourWaveTimer -= dt;
+      if (this.harbourWaveTimer <= 0) {
+        this.harbourWaveTimer = 6.0;
+        this.emitShockDome(this.playerX, this.playerZ, 0x317c9c, 7.6, 0.45);
+        this.emitRing(this.playerX, this.playerZ, 0x72c5e8, 0.8, 7.8, 0.36);
+        for (const b of [...this.beggars]) {
+          const dx = b.x - this.playerX;
+          const dz = b.z - this.playerZ;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= 7.6) {
+            this.damageBeggar(b, 28 * run.stats.damageMult, (dx / d) * 16, (dz / d) * 16, run, false, this.hostId, 'set_harbour');
+          }
+        }
+      }
+    }
+
+    // Brawler 3pc Set Bonus: Moving momentum damage build-up
+    if (run.activeSetCounts.brawler >= 3) {
+      const targetMom = this.hostMoving ? Math.min(1, run.brawlerMomentum + dt * 0.48) : Math.max(0, run.brawlerMomentum - dt * 0.9);
+      if (Math.abs(targetMom - run.brawlerMomentum) > 0.001) {
+        run.brawlerMomentum = targetMom;
+        this.brawlerRefreshTimer -= dt;
+        if (this.brawlerRefreshTimer <= 0) {
+          this.brawlerRefreshTimer = 0.25;
+          run.recalculateStats(false);
+        }
+      }
+    }
   }
 
   private updateSpectacleEffects(dt: number, run: RunState): void {
@@ -1264,6 +1548,171 @@ export class CombatSystem {
     }
   }
 
+  private updateOzSofraEvent(
+    dt: number,
+    run: RunState,
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    if (!this.activeOzSofra) {
+      this.ozSofraSpawnTimer -= dt;
+      if (this.ozSofraSpawnTimer <= 0 && !this.getActiveBoss()) {
+        this.ozSofraSpawnTimer = 105 + run.rng.range(0, 45);
+        for (let tries = 0; tries < 14; tries++) {
+          const ang = run.rng.range(0, Math.PI * 2);
+          const dist = run.rng.range(9.5, 14.5);
+          const clamped = this.arena.constrainPoint(
+            this.playerX + Math.cos(ang) * dist,
+            this.playerZ + Math.sin(ang) * dist,
+            1.4,
+            run.zoneIndex
+          );
+          if (!this.pointHitsObstacle(clamped.x, clamped.z, obstacles)) {
+            const mesh = createOzSofraStallMesh();
+            mesh.position.set(clamped.x, 0, clamped.z);
+            this.actorGroup.add(mesh);
+            this.activeOzSofra = {
+              x: clamped.x,
+              z: clamped.z,
+              timeLeft: 48,
+              speechTimer: 3.5,
+              spinPhase: 0,
+              mesh,
+            };
+            this.sound.playLevelUp();
+            this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+            this.emitNetEvent({ kind: 'oz_sofra_spawn', x: clamped.x, z: clamped.z });
+            this.emitBurst(clamped.x, 1.2, clamped.z, 0xd94f45, 22, 7.5);
+            this.emitSpeech(clamped.x, 2.7, clamped.z, 'Boss! Oz Sofra Kebab — extra spicy?', true, 2.8);
+            this.callbacks.onAnnouncement(
+              '🥙 OZ SOFRA KEBAB OPENED!',
+              'High-risk, high-reward Turkish kebab pacts — walk up to the stall!'
+            );
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    const oz = this.activeOzSofra;
+    oz.timeLeft -= dt;
+    oz.spinPhase += dt * 1.8;
+    const spit = oz.mesh.getObjectByName('donerSpit');
+    if (spit) {
+      spit.rotation.y = oz.spinPhase;
+    }
+    oz.speechTimer -= dt;
+    if (oz.speechTimer <= 0) {
+      oz.speechTimer = 6.2;
+      const lines = [
+        'Oz Sofra open! Mix doner, extra garlic sauce!',
+        'Boss, you hungry? Double meat deal today!',
+        'Hot Lahmacun & Baklava — special power!',
+        'Strong kebab, strong commuter — come choose!',
+      ];
+      this.emitSpeech(oz.x, 2.7, oz.z, run.rng.pick(lines), true, 2.2);
+    }
+
+    if (oz.timeLeft <= 0) {
+      this.emitSpeech(oz.x, 2.6, oz.z, 'Grill closing now boss, see you!', false, 2.0);
+      this.dismissOzSofra(false);
+      return;
+    }
+
+    let touched = !this.playerDowned && Math.hypot(this.playerX - oz.x, this.playerZ - oz.z) < 2.7;
+    if (!touched) {
+      for (const p of this.coopPeers.values()) {
+        if (!p.downed && Math.hypot(p.x - oz.x, p.z - oz.z) < 2.7) {
+          touched = true;
+          break;
+        }
+      }
+    }
+    if (touched) {
+      this.callbacks.onOzSofraInteract();
+    }
+  }
+
+  private updateRandomEvents(dt: number, run: RunState): void {
+    if (run.weatherEvent !== 'none') {
+      run.weatherTimer = Math.max(0, run.weatherTimer - dt);
+      if (run.weatherEvent === 'fish_rain') {
+        this.fishDropTimer -= dt;
+        if (this.fishDropTimer <= 0) {
+          this.fishDropTimer = 0.55;
+          const targets = [{ x: this.playerX, z: this.playerZ }];
+          for (const cp of this.coopPeers.values()) {
+            if (!cp.downed) targets.push({ x: cp.x, z: cp.z });
+          }
+          const anchor = run.rng.pick(targets);
+          const pos = this.arena.constrainPoint(
+            anchor.x + run.rng.range(-12.5, 12.5),
+            anchor.z + run.rng.range(-10.5, 10.5),
+            0.8,
+            run.zoneIndex
+          );
+          const onImpact = (fx: number, fz: number): void => {
+            if (!this.playerDowned && Math.hypot(this.playerX - fx, this.playerZ - fz) < 1.45) {
+              this.damagePlayer(12, run);
+              this.emitFloatText(this.playerX, 2.5, this.playerZ, '🐟 LAMPPUKA HIT!', 'crit');
+            }
+            for (const cp of this.coopPeers.values()) {
+              if (!cp.downed && Math.hypot(cp.x - fx, cp.z - fz) < 1.45) {
+                this.damagePeer(cp, 12, false, run.nightMode);
+              }
+            }
+            for (const b of [...this.beggars]) {
+              const dx = b.x - fx;
+              const dz = b.z - fz;
+              const d = Math.hypot(dx, dz) || 0.01;
+              if (d <= 2.4 + b.radius) {
+                this.damageBeggar(b, 26 * run.stats.damageMult, (dx / d) * 10, (dz / d) * 10, run, false, this.hostId, 'pickups');
+              }
+            }
+          };
+          this.effects.spawnFallingFish(pos.x, pos.z, onImpact);
+          this.emitNetEvent({ kind: 'fish_drop', x: pos.x, z: pos.z });
+        }
+      }
+      if (run.weatherTimer <= 0) {
+        if (run.weatherEvent === 'fish_rain') {
+          run.fishStormsSurvivedInRun += 1;
+        }
+        run.weatherEvent = 'none';
+        run.recalculateStats(false);
+        this.effects.setWeatherVisual('none', run.nightMode);
+        this.emitNetEvent({ kind: 'weather', event: 'none', duration: 0, isNight: run.nightMode });
+        this.callbacks.onWeatherChanged('none');
+        this.callbacks.onAnnouncement('☀️ Skies Cleared!', 'Weather & Enemalta power restored across Malta!');
+      }
+      return;
+    }
+
+    this.nextRandomEventTimer -= dt;
+    if (this.nextRandomEventTimer <= 0 && !this.getActiveBoss()) {
+      const kind: WeatherEventKind = this.eventRotationIndex % 2 === 0 ? 'fish_rain' : 'powercut';
+      this.eventRotationIndex += 1;
+      run.weatherEvent = kind;
+      run.weatherTimer = kind === 'fish_rain' ? 22 : 24;
+      this.fishDropTimer = 0.7;
+      this.nextRandomEventTimer = 68 + run.rng.range(0, 22);
+      run.recalculateStats(false);
+      this.effects.setWeatherVisual(kind, run.nightMode);
+      this.emitNetEvent({ kind: 'weather', event: kind, duration: run.weatherTimer, isNight: run.nightMode });
+      this.callbacks.onWeatherChanged(kind);
+      if (kind === 'fish_rain') {
+        this.callbacks.onPickupBanner('🌧️🐟 TORRENTIAL XITA & ĦUT!', 'Fish falling from the sky! Dodge impacts!', 'weather');
+        this.callbacks.onAnnouncement('🌧️🐟 TORRENTIAL RAIN & FALLING FISH!', 'Dodge the sky rings — falling fish deal damage & flap on the floor!');
+      } else if (run.nightMode) {
+        this.callbacks.onPickupBanner('⚡🌑 ENEMALTA BLACKOUT!', 'All streetlights off! Rely on your torch cone!', 'weather');
+        this.callbacks.onAnnouncement('⚡🌑 ENEMALTA NIGHT BLACKOUT!', 'Every streetlamp & window just went dark — keep your torch sweeping!');
+      } else {
+        this.callbacks.onPickupBanner('⚡☀️ ENEMALTA POWERCUT!', 'Soaring heat! -22% Move Speed & Slower Attacks!', 'weather');
+        this.callbacks.onAnnouncement('⚡☀️ ENEMALTA POWERCUT — HEATWAVE!', 'ACs failed! Soaring heat visibly slows you & your attack rate!');
+      }
+    }
+  }
+
   private updateCoopPeers(
     dt: number,
     run: RunState,
@@ -1415,7 +1864,18 @@ export class CombatSystem {
           this.playerDowned = false;
           this.playerReviveProgress = 0;
           run.stats.hp = Math.round(run.stats.maxHp * 0.45);
-          this.playerHitInvuln = 1.5;
+          this.playerHitInvuln = 2.5;
+          this.sound.playLevelUp();
+          this.emitShockDome(this.playerX, this.playerZ, 0x3ef29b, 7.5, 0.48);
+          this.emitRing(this.playerX, this.playerZ, 0xffd94a, 0.8, 7.6, 0.42);
+          for (const b of [...this.beggars]) {
+            const dx = b.x - this.playerX;
+            const dz = b.z - this.playerZ;
+            const d = Math.hypot(dx, dz) || 0.01;
+            if (d <= 7.5) {
+              this.damageBeggar(b, 45 * run.stats.damageMult, (dx / d) * 18, (dz / d) * 18, run, true, this.hostId, 'pickups');
+            }
+          }
           this.emitSpeech(this.playerX, 2.3, this.playerZ, 'Grazzi ħi, it-82 ġejja!', true, 2.0);
         }
       } else {
@@ -1432,7 +1892,18 @@ export class CombatSystem {
           p.downed = false;
           p.reviveProgress = 0;
           p.hp = Math.round(p.maxHp * 0.45);
-          p.hitInvuln = 1.5;
+          p.hitInvuln = 2.5;
+          this.sound.playLevelUp();
+          this.emitShockDome(p.x, p.z, 0x3ef29b, 7.5, 0.48);
+          this.emitRing(p.x, p.z, 0xffd94a, 0.8, 7.6, 0.42);
+          for (const b of [...this.beggars]) {
+            const dx = b.x - p.x;
+            const dz = b.z - p.z;
+            const d = Math.hypot(dx, dz) || 0.01;
+            if (d <= 7.5) {
+              this.damageBeggar(b, 45 * run.stats.damageMult, (dx / d) * 18, (dz / d) * 18, run, true, p.id, 'pickups');
+            }
+          }
           this.emitSpeech(p.x, 2.3, p.z, 'Grazzi ħi, nimxu!', true, 2.0);
         }
       } else {
@@ -1538,6 +2009,25 @@ export class CombatSystem {
         evoBrush || evoKinnie || evoCoin || evoBat || evoSling || evoFlask || evoHook || evoHoe || evoFirework || evoPear;
       const cdScale = hasEvo ? 0.72 : 1.0;
       timers.set(wId, spec.cooldown * cooldownMult * cdScale);
+
+      // Campus Tech 3pc Set Bonus: Chain lightning every 8th weapon volley
+      if (ownerId === this.hostId && run.activeSetCounts.campus_tech >= 3) {
+        this.attackFireCount += 1;
+        if (this.attackFireCount % 8 === 0 && this.beggars.length > 0) {
+          const targets = this.beggars
+            .filter((b) => Math.hypot(b.x - ox, b.z - oz) <= 13)
+            .sort((a, b) => Math.hypot(a.x - ox, a.z - oz) - Math.hypot(b.x - ox, b.z - oz))
+            .slice(0, 4);
+          if (targets.length > 0) {
+            const pts = [{ x: ox, z: oz }, ...targets.map((t) => ({ x: t.x, z: t.z }))];
+            this.effects.spawnChainLightning(pts);
+            this.emitNetEvent({ kind: 'chain_lightning', points: pts });
+            for (const tb of targets) {
+              this.damageBeggar(tb, 24 * run.stats.damageMult, 0, 0, run, true, ownerId, 'set_campus_tech');
+            }
+          }
+        }
+      }
 
       const wpnRarityMult = allowEvos ? run.getWeaponEffectiveMult(wId) : 1.0;
       const dmg = spec.damage * damageMult * wpnRarityMult * (hasEvo ? 1.38 : 1);
@@ -2408,13 +2898,16 @@ export class CombatSystem {
       if (b.visual.bossRing) {
         b.visual.bossRing.rotation.z += dt * 1.6;
       }
+      if (b.eliteRing) {
+        b.eliteRing.rotation.z -= dt * 2.1;
+      }
 
       if (b.attackCooldown <= 0 && b.confuseTimer <= 0) {
         if (!this.playerDowned && Math.abs(b.y - this.playerY) < 1.85 && Math.hypot(b.x - this.playerX, b.z - this.playerZ) < b.radius + 0.56) {
           b.attackCooldown = 0.72;
-          this.damagePlayer(b.damage, run);
-          if (b.type === 'boss_two_euro' && run.euros > 0) {
-            const stolen = Math.min(run.euros, 2);
+          this.damagePlayer(b.damage, run, false, b.def.isBoss);
+          if ((b.type === 'boss_two_euro' || b.eliteMod === 'siphoning') && run.euros > 0) {
+            const stolen = Math.min(run.euros, b.type === 'boss_two_euro' ? 2 : 1);
             run.euros -= stolen;
             this.emitFloatText(this.playerX, this.playerY + 2.5, this.playerZ, `-€${stolen}!`, 'euro');
           }
@@ -2439,7 +2932,8 @@ export class CombatSystem {
     run: RunState,
     forceCrit: boolean,
     ownerId = this.hostId,
-    sourceKey = 'pickups'
+    sourceKey = 'pickups',
+    skipSetProc = false
   ): void {
     const flashlightMult = this.isInAttackerFlashlight(b, ownerId, run) ? 1.25 : 1.0;
     const isCrit = forceCrit || run.rng.chance(run.stats.critChance);
@@ -2457,7 +2951,21 @@ export class CombatSystem {
     b.hp -= dmg;
     b.hitFlashTimer = 0.1;
 
-    const kbResist = b.def.isBoss ? 0.06 : b.type === 'blocker' ? 0.45 : 1.0;
+    // Festa 3pc Set Bonus: Crits ignite a celebratory petard blast nearby
+    if (isCrit && !skipSetProc && ownerId === this.hostId && run.activeSetCounts.festa >= 3) {
+      this.emitRing(b.x, b.z, 0xdfaf39, 0.5, 3.8, 0.28);
+      this.emitBurst(b.x, b.y + 0.9, b.z, 0xd94f45, 7, 5.5);
+      const splashDmg = Math.max(4, Math.round(dmg * 0.45));
+      for (const other of [...this.beggars]) {
+        if (other.id === b.id) continue;
+        if (Math.hypot(other.x - b.x, other.z - b.z) <= 3.8 + other.radius) {
+          this.damageBeggar(other, splashDmg, 0, 0, run, false, ownerId, 'set_festa', true);
+        }
+      }
+    }
+
+    const baseKbResist = b.def.isBoss ? 0.06 : b.type === 'blocker' ? 0.45 : 1.0;
+    const kbResist = b.eliteMod === 'armoured' ? Math.min(baseKbResist, 0.25) : baseKbResist;
     b.knockVx += kx * kbResist;
     b.knockVz += kz * kbResist;
     if (b.def.isBoss) {
@@ -2492,6 +3000,13 @@ export class CombatSystem {
 
     run.kills += 1;
     run.score += b.def.scoreValue;
+    if (run.recordKillStreak()) {
+      this.sound.playLevelUp();
+      this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+      this.emitShockDome(this.playerX, this.playerZ, 0xdfaf39, 8.6, 0.52);
+      this.emitRing(this.playerX, this.playerZ, 0xffe066, 0.8, 9.0, 0.44);
+      this.callbacks.onAnnouncement('🔥 FESTA FEVER!', `Kill Streak ${run.killStreak}! 8s Rampage: +30% Dmg & +18% Speed!`);
+    }
     this.emitBurst(b.x, b.y + 1.0, b.z, b.def.accentColor, b.def.isBoss ? 22 : 9, 6.5);
 
     if (b.def.isBoss || run.rng.chance(0.24)) {
@@ -2499,18 +3014,46 @@ export class CombatSystem {
       this.emitSpeech(b.x, b.y + 2.0, b.z, quip, false, 1.6);
     }
 
+    if (b.eliteMod) {
+      run.elitesKilledInRun += 1;
+      const spec = ELITE_MODIFIERS[b.eliteMod];
+      this.emitRing(b.x, b.z, spec.ringColor, 0.7, 3.8, 0.36);
+      this.emitFloatText(b.x, b.y + 2.5, b.z, `★ ELITE ${spec.tag}!`, 'euro');
+      this.effects.spawnPickup('xp', b.x + 0.35, b.z - 0.35, b.def.xpValue * 2, b.y);
+      if (run.rng.chance(Math.min(1, 0.75 * run.euroDropMult))) {
+        this.effects.spawnPickup('euro', b.x - 0.45, b.z + 0.3, Math.max(1, b.def.euroAmount * 2), b.y);
+      }
+      if (run.rng.chance(0.35 * run.healDropMult)) {
+        this.effects.spawnPickup('pastizzi', b.x + 0.5, b.z + 0.4, 24, b.y);
+      } else if (run.rng.chance(0.18)) {
+        this.effects.spawnPickup('ingredient', b.x - 0.5, b.z - 0.4, 2, b.y);
+      }
+      if (b.eliteMod === 'volatile') {
+        this.emitShockDome(b.x, b.z, 0xf27d3b, 4.2, 0.38);
+        this.emitBurst(b.x, 1.0, b.z, 0xf27d3b, 20, 9.0);
+        for (const other of [...this.beggars]) {
+          if (Math.hypot(other.x - b.x, other.z - b.z) <= 4.2 + other.radius) {
+            this.damageBeggar(other, 35 * run.stats.damageMult, 0, 0, run, false, this.hostId, 'pickups', true);
+          }
+        }
+        if (!this.playerDowned && Math.hypot(this.playerX - b.x, this.playerZ - b.z) <= 2.6) {
+          this.damagePlayer(10, run);
+        }
+      }
+    }
+
     this.effects.spawnPickup('xp', b.x, b.z, b.def.xpValue, b.y);
     this.effects.coalesceXpPickups(45);
-    if (run.rng.chance(b.def.euroChance + run.stats.luck * 0.2)) {
+    if (run.rng.chance(Math.min(1, (b.def.euroChance + run.stats.luck * 0.2) * run.euroDropMult))) {
       this.effects.spawnPickup('euro', b.x + run.rng.range(-0.6, 0.6), b.z + run.rng.range(-0.6, 0.6), b.def.euroAmount, b.y);
       this.effects.coalesceEuroPickups(24);
     }
     const pMult = run.stats.powerupFreqMult ?? 1;
-    if (b.def.isBoss || run.rng.chance((0.02 + run.stats.luck * 0.04) * pMult)) {
+    if (b.def.isBoss || run.rng.chance((0.02 + run.stats.luck * 0.04) * pMult * run.healDropMult)) {
       this.effects.spawnPickup('pastizzi', b.x + 0.4, b.z - 0.4, 24, b.y);
     }
     const imqaretCount = this.effects.pickups.filter((pk) => pk.kind === 'imqaret').length;
-    if (imqaretCount < 1 && run.rng.chance((b.def.isBoss ? 0.05 : 0.0022 + run.stats.luck * 0.003) * pMult)) {
+    if (imqaretCount < 1 && run.rng.chance((b.def.isBoss ? 0.05 : 0.0022 + run.stats.luck * 0.003) * pMult * run.healDropMult)) {
       this.effects.spawnPickup('imqaret', b.x - 0.25, b.z + 0.5, 1, b.y);
     }
     const carrotCount = this.effects.pickups.filter((pk) => pk.kind === 'carrot').length;
@@ -2557,17 +3100,25 @@ export class CombatSystem {
           'Added to Character Customisation!'
         );
       }
+      this.effects.spawnPickup('boss_chest', b.x, b.z + 0.7, 1, b.y);
+      this.callbacks.onAnnouncement('🎁 BOSS CHEST DROPPED!', 'Pick up the golden chest for a multi-reward roulette!');
       this.callbacks.onCameraShake(0.5);
       this.callbacks.onBossDefeated(b.type);
     }
   }
 
-  private damagePlayer(rawDmg: number, run: RunState, ignoreInvuln = false): void {
+  private damagePlayer(rawDmg: number, run: RunState, ignoreInvuln = false, fromBoss = false): void {
     if (this.playerDowned) return;
     if (!ignoreInvuln && this.playerHitInvuln > 0) return;
     const nightMult = run.nightMode ? 2.0 : 1.0;
     const coopDmgMult = this.coopPeers.size > 0 ? 0.88 : 1.0;
-    const finalDmg = Math.max(ignoreInvuln ? 1 : 2, Math.round(rawDmg * nightMult * coopDmgMult - (ignoreInvuln ? 0 : run.stats.armor)));
+    const finalDmg = Math.max(
+      ignoreInvuln ? 1 : 2,
+      Math.round(rawDmg * nightMult * coopDmgMult * run.incomingDamageMult - (ignoreInvuln ? 0 : run.stats.armor))
+    );
+    if (fromBoss || this.getActiveBoss()) {
+      run.tookBossDamage = true;
+    }
     run.damageTaken += finalDmg;
     run.stats.hp = Math.max(0, run.stats.hp - finalDmg);
     if (!ignoreInvuln) this.playerHitInvuln = 0.55;
@@ -2753,7 +3304,21 @@ export class CombatSystem {
             nearest.peer.hp = nearest.peer.maxHp;
             this.emitFloatText(nearest.x, 2.4, nearest.z, '🍯 IMQARET! FULL ĦAJJA!', 'heal');
           }
+          if (nearest.kind === 'host' && run.activeSetCounts.street_food >= 3) {
+            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, 4.6, 24 * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
+            this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
+          }
           this.emitPickupBanner("🍯 IMQARET TA' MALTA!", 'FULL ĦAJJA RESTORED!', 'imqaret');
+        } else if (pk.kind === 'boss_chest') {
+          run.bossChestsOpenedInRun += 1;
+          this.sound.playLevelUp();
+          this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+          this.emitShockDome(nearest.x, nearest.z, 0xdfaf39, 7.2, 0.5);
+          this.emitRing(nearest.x, nearest.z, 0xffd94a, 0.8, 7.5, 0.45);
+          this.emitBurst(nearest.x, 1.2, nearest.z, 0xdfaf39, 28, 9.5);
+          this.emitShake(0.65);
+          this.emitFloatText(nearest.x, 2.5, nearest.z, '🎁 BOSS CHEST!', 'euro');
+          this.callbacks.onBossChestPickup();
         } else if (pk.kind === 'carrot') {
           this.sound.playHorseNeigh();
           this.emitNetEvent({ kind: 'sfx', sound: 'horseNeigh' });
@@ -2850,6 +3415,10 @@ export class CombatSystem {
             nearest.peer.hp = Math.min(nearest.peer.maxHp, nearest.peer.hp + pk.value);
             healedAmt = Math.round(nearest.peer.hp - before);
             this.emitFloatText(nearest.x, 2.2, nearest.z, `+${healedAmt} Ħajja`, 'heal');
+          }
+          if (nearest.kind === 'host' && run.activeSetCounts.street_food >= 3) {
+            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, 4.6, 24 * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
+            this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
           }
           this.emitPickupBanner('🥟 HOT PASTIZZ!', `+${Math.max(1, healedAmt)} Ħajja Restored`, 'heal');
         }

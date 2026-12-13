@@ -150,4 +150,59 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
       'In Night Mode, enemies inside your forward Flashlight cone (range 15.5, 28° half-angle) take 1.25× damage per attacker without co-op stacking.',
     summary: 'Governs enemy toughness across minutes, Endless waves, Co-op players, and Night Mode.',
   },
+  {
+    id: 'set_bonuses',
+    name: 'Item Set Bonuses (2pc & 3pc)',
+    malteseName: 'Settijiet ta’ Tagħmir',
+    category: 'Core Offense',
+    formula: '5 Families (Festa, Street Food, Harbour, Campus Tech, Brawler) unlock passive 2-piece stats & active 3-piece combat procs',
+    cap: 'Stacks cleanly alongside Evolutions across weapons & accessories in the same family',
+    interactions:
+      'Festa 3pc triggers crit petard blasts; Street Food 3pc spawns damaging grease slicks on food pickups; Harbour 3pc emits 6s tidal shockwaves; Campus Tech 3pc chains lightning every 8 attacks; Brawler 3pc builds up to +35% Damage while moving.',
+    summary: 'Drafting weapons and accessories from matching families unlocks mid-run synergy spikes.',
+  },
+  {
+    id: 'elite_modifiers',
+    name: 'Elite Enemy Modifiers',
+    malteseName: 'Għedewwa Elite',
+    category: 'World & Enemy Scaling',
+    formula: 'After 45s, ~11% of non-boss spawns (scaled by Xirokk Mutators) gain glowing colored rings & Elite traits',
+    cap: 'Enraged (red) • Armoured (blue, 0.25× knockback) • Siphoning (purple, steals €1) • Volatile (orange, explodes on death)',
+    interactions:
+      'Elites drop double XP, bonus Euros, and higher chances of Pastizzi & cooking ingredients.',
+    summary: 'Priority mid-wave threats with distinct colored ground rings and extra loot rewards.',
+  },
+  {
+    id: 'weather_events',
+    name: 'Fish Rain & Enemalta Powercuts',
+    malteseName: 'Tempests & Qtugħ tad-Dawl',
+    category: 'World & Enemy Scaling',
+    formula: 'Every ~68s, alternating storms strike: Torrential Rain + Falling Fish (22s) or Enemalta Powercut (24s)',
+    cap: 'Fish impact deals 12 DMG in 1.45m; Daytime Powercut gives -22% Speed & +18% CD; Night Blackout turns streetlamps off',
+    interactions:
+      'During a Night Powercut, city lights & lamp pools switch off while your directional flashlight cone stays illuminated. Surviving a Fish Rain counts toward Malta Medals!',
+    summary: 'Dynamic weather hazards that test positioning during both day heatwaves and night blackouts.',
+  },
+  {
+    id: 'oz_sofra_kebab',
+    name: 'Oz Sofra Kebab Risk-Reward Shop',
+    malteseName: 'Patti ta’ Oz Sofra',
+    category: 'Utility & Progression',
+    formula: 'Random mid-run Turkish kebab stall offering 4 permanent run Pacts (Strong Buff + Explicit Curse)',
+    cap: 'Each deal may be accepted once per run; expires after 48 seconds if ignored',
+    interactions:
+      'Trade Max HP, Move Speed, incoming damage vulnerability, or Heal Drop rate for major Damage, Cooldown, Speed, or Euro surges.',
+    summary: 'High-stakes kebab deals for aggressive builds willing to juggle sharp trade-offs.',
+  },
+  {
+    id: 'mutators_daily_mastery',
+    name: 'Xirokk Mutators, Mastery & Daily Challenge',
+    malteseName: 'Mutaturi, Esperjenza & Sfida tal-Ġurnata',
+    category: 'Utility & Progression',
+    formula: 'Up to 6 toggleable Xirokk Mutators (+Stipendju & +Luck) • 10 Mastery Levels per class • Daily UTC Seed Run (+60% 🎓)',
+    cap: 'Reaching Class Mastery Lv.5 unlocks an Alternate Special Skill selectable directly on your class card',
+    interactions:
+      'In Co-op, each unique course in the squad grants +5% XP Gain & +5% Damage Aura (up to +20%), reviving downed teammates triggers a knockback shockwave + 2.5s invuln, and keys 1–4 send Maltese callouts. Gamepads are auto-detected.',
+    summary: 'Meta progression layers, daily seeded competition, co-op teamwork rewards, and controller support.',
+  },
 ];

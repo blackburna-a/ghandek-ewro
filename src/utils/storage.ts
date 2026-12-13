@@ -2,11 +2,14 @@ import type {
   BeggarType,
   ClassCustomisation,
   ClassId,
+  ClassMasteryEntry,
+  DailyChallengeRecord,
   EvolutionId,
   IngredientQuality,
   LifetimeStats,
   MapId,
   MetaUpgradeId,
+  MutatorId,
   QuestPeriodBucket,
   QuestsSaveState,
   RelicId,
@@ -22,6 +25,7 @@ import { DIFFICULTIES, META_UPGRADES } from '../data/config';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import { createDefaultQuestsState, getPeriodKeys } from '../game/QuestSystem';
+import { getMasteryLevel, RUN_MUTATORS } from '../data/roguelike';
 import {
   GEAR_CATALOG,
   INGREDIENTS,
@@ -137,6 +141,16 @@ export function createDefaultSave(): SaveData {
     defeatedBosses: [],
     activeCheckpoint: null,
     quests: createDefaultQuestsState(),
+    activeMutators: [],
+    classMastery: {},
+    unlockedAchievements: [],
+    claimedAchievements: [],
+    dailyBest: null,
+    fishStormsSurvived: 0,
+    ozSofraDealsTaken: 0,
+    elitesKilled: 0,
+    bossChestsOpened: 0,
+    maxKillStreak: 0,
   };
 }
 
@@ -524,6 +538,80 @@ export function loadSave(): SaveData {
       defeatedBosses: sanitizeStringList(parsed.defeatedBosses) as BeggarType[],
       activeCheckpoint: sanitizeCheckpoint(parsed.activeCheckpoint),
       quests: sanitizeQuestsState(parsed.quests),
+      activeMutators: Array.isArray(parsed.activeMutators)
+        ? Array.from(
+            new Set(
+              parsed.activeMutators.filter(
+                (m): m is MutatorId => typeof m === 'string' && m in RUN_MUTATORS
+              )
+            )
+          )
+        : [],
+      classMastery: (() => {
+        const res: Partial<Record<ClassId, ClassMasteryEntry>> = {};
+        if (isPlainRecord(parsed.classMastery)) {
+          for (const cid of ALL_CLASS_IDS) {
+            const rawEntry = parsed.classMastery[cid];
+            if (isPlainRecord(rawEntry)) {
+              const xp =
+                typeof rawEntry.xp === 'number' && Number.isFinite(rawEntry.xp)
+                  ? Math.max(0, Math.floor(rawEntry.xp))
+                  : 0;
+              const lvl = getMasteryLevel(xp);
+              res[cid] = {
+                xp,
+                level: lvl,
+                useAltSpecial: lvl >= 5 && Boolean(rawEntry.useAltSpecial),
+              };
+            }
+          }
+        }
+        return res;
+      })(),
+      unlockedAchievements: sanitizeStringList(parsed.unlockedAchievements),
+      claimedAchievements: sanitizeStringList(parsed.claimedAchievements),
+      dailyBest: (() => {
+        if (!isPlainRecord(parsed.dailyBest) || typeof parsed.dailyBest.dateKey !== 'string') {
+          return null;
+        }
+        return {
+          dateKey: parsed.dailyBest.dateKey,
+          completed: Boolean(parsed.dailyBest.completed),
+          bestScore:
+            typeof parsed.dailyBest.bestScore === 'number' && Number.isFinite(parsed.dailyBest.bestScore)
+              ? Math.max(0, Math.floor(parsed.dailyBest.bestScore))
+              : 0,
+          bestKills:
+            typeof parsed.dailyBest.bestKills === 'number' && Number.isFinite(parsed.dailyBest.bestKills)
+              ? Math.max(0, Math.floor(parsed.dailyBest.bestKills))
+              : 0,
+          bestDurationSec:
+            typeof parsed.dailyBest.bestDurationSec === 'number' &&
+            Number.isFinite(parsed.dailyBest.bestDurationSec)
+              ? Math.max(0, parsed.dailyBest.bestDurationSec)
+              : 0,
+        } satisfies DailyChallengeRecord;
+      })(),
+      fishStormsSurvived:
+        typeof parsed.fishStormsSurvived === 'number' && Number.isFinite(parsed.fishStormsSurvived)
+          ? Math.max(0, Math.floor(parsed.fishStormsSurvived))
+          : 0,
+      ozSofraDealsTaken:
+        typeof parsed.ozSofraDealsTaken === 'number' && Number.isFinite(parsed.ozSofraDealsTaken)
+          ? Math.max(0, Math.floor(parsed.ozSofraDealsTaken))
+          : 0,
+      elitesKilled:
+        typeof parsed.elitesKilled === 'number' && Number.isFinite(parsed.elitesKilled)
+          ? Math.max(0, Math.floor(parsed.elitesKilled))
+          : 0,
+      bossChestsOpened:
+        typeof parsed.bossChestsOpened === 'number' && Number.isFinite(parsed.bossChestsOpened)
+          ? Math.max(0, Math.floor(parsed.bossChestsOpened))
+          : 0,
+      maxKillStreak:
+        typeof parsed.maxKillStreak === 'number' && Number.isFinite(parsed.maxKillStreak)
+          ? Math.max(0, Math.floor(parsed.maxKillStreak))
+          : 0,
     };
   } catch {
     return defaults;

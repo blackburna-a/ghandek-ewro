@@ -1393,3 +1393,71 @@ export function createRoadSign(label: string, accentColor: number = PALETTE.EURO
   g.add(pad, post, plate);
   return g;
 }
+
+/**
+ * Oz Sofra Turkish Kebab Shop risk-reward pact stall spawned mid-run with spinning doner spit,
+ * crimson & gold signboard, chef NPC, and glowing beacon ring.
+ */
+export function createOzSofraStallMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = createStylizedMaterial({ color: 0xa42828, roughness: 0.72 });
+  const goldMat = createStylizedMaterial({ color: PALETTE.EURO_GOLD, metalness: 0.55, roughness: 0.35 });
+  const steelMat = createStylizedMaterial({ color: 0xd0d8e0, metalness: 0.65, roughness: 0.3 });
+  const meatMat = createStylizedMaterial({ color: 0x7a3d20, roughness: 0.8 });
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.15, 2.5), bodyMat);
+  base.position.y = 0.58;
+  base.castShadow = true;
+  base.receiveShadow = true;
+
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(4.58, 0.14, 2.66), steelMat);
+  counter.position.y = 1.18;
+
+  for (const [px, pz] of [
+    [-2.05, -1.1],
+    [2.05, -1.1],
+    [-2.05, 1.1],
+    [2.05, 1.1],
+  ]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.9, 6), goldMat);
+    post.position.set(px, 2.1, pz);
+    g.add(post);
+  }
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(4.75, 0.28, 2.85), bodyMat);
+  roof.position.y = 3.05;
+  roof.castShadow = true;
+
+  const signMat = new THREE.MeshBasicMaterial({
+    map: getKioskBannerTexture('OZ SOFRA • KEBAB', '#a42828'),
+  });
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.78, 0.14), signMat);
+  sign.position.set(0, 3.55, 1.12);
+
+  // Vertical spinning doner kebab spit
+  const spitPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.15, 8), steelMat);
+  spitPole.position.set(-1.1, 1.85, -0.35);
+  const meatCone = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.18, 0.82, 10), meatMat);
+  meatCone.position.set(-1.1, 1.82, -0.35);
+  meatCone.name = 'donerSpit';
+
+  const chef = createSimpleNpcMesh(0xf4e9d4, 0x22262e, false);
+  chef.group.position.set(0.75, 0.25, -0.2);
+  g.add(chef.group);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(2.6, 3.05, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xffb338,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.name = 'ozRing';
+
+  g.add(base, counter, roof, sign, spitPole, meatCone, ring);
+  return g;
+}

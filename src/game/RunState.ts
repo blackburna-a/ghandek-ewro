@@ -5,13 +5,17 @@ import type {
   DifficultyId,
   EvolutionId,
   MapId,
+  MutatorId,
+  OzSofraDealId,
   PlayerStats,
   RelicId,
   RunSnapshotMutator,
   SaveData,
+  SetTagId,
   UpgradeOption,
   UpgradeRarity,
   WeaponId,
+  WeatherEventKind,
 } from '../types';
 import {
   BASE_PLAYER_STATS,
@@ -23,6 +27,11 @@ import {
   isRelicUnlocked,
   isWeaponUnlocked,
 } from '../data/config';
+import {
+  OZ_SOFRA_DEALS,
+  computeActiveSetCounts,
+  computeMutatorEffects,
+} from '../data/roguelike';
 import { MAP_CONFIGS } from '../data/maps';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import { SeededRNG } from '../utils/rng';
@@ -90,6 +99,42 @@ export class RunState implements RunSnapshotMutator {
 
   encounteredBeggars = new Set<BeggarType>();
 
+  readonly mutators: MutatorId[];
+  readonly isDailyChallenge: boolean;
+  readonly useAltSpecial: boolean;
+  readonly classMasteryLevel: number;
+  coopUniqueClasses = 1;
+
+  ozSofraDeals: OzSofraDealId[] = [];
+  weatherEvent: WeatherEventKind = 'none';
+  weatherTimer = 0;
+  fishStormsSurvivedInRun = 0;
+  elitesKilledInRun = 0;
+  bossChestsOpenedInRun = 0;
+  tookBossDamage = false;
+
+  killStreak = 0;
+  killStreakTimer = 0;
+  maxKillStreak = 0;
+  festaFeverTimer = 0;
+  nextFeverThreshold = 50;
+  brawlerMomentum = 0;
+
+  incomingDamageMult = 1;
+  euroDropMult = 1;
+  healDropMult = 1;
+  shopCostMult = 1;
+  enemySpeedMult = 1;
+  eliteChanceMult = 1;
+  doubleBossEnabled = false;
+  activeSetCounts: Record<SetTagId, number> = {
+    festa: 0,
+    street_food: 0,
+    harbour: 0,
+    campus_tech: 0,
+    brawler: 0,
+  };
+
   readonly saveData: SaveData;
   readonly activeMealBuff: ActiveMealBuff | null;
 
@@ -100,7 +145,14 @@ export class RunState implements RunSnapshotMutator {
     saveData: SaveData,
     mapId: MapId = 'valletta',
     nightMode = false,
-    mealBuff: ActiveMealBuff | null = null
+    mealBuff: ActiveMealBuff | null = null,
+    options?: {
+      mutators?: MutatorId[];
+      isDailyChallenge?: boolean;
+      useAltSpecial?: boolean;
+      classMasteryLevel?: number;
+      coopUniqueClasses?: number;
+    }
   ) {
     this.seed = seed;
     this.rng = new SeededRNG(seed);
@@ -110,6 +162,11 @@ export class RunState implements RunSnapshotMutator {
     this.nightMode = nightMode;
     this.saveData = saveData;
     this.activeMealBuff = mealBuff;
+    this.mutators = [...(options?.mutators ?? saveData.activeMutators ?? [])];
+    this.isDailyChallenge = Boolean(options?.isDailyChallenge);
+    this.useAltSpecial = Boolean(options?.useAltSpecial);
+    this.classMasteryLevel = Math.max(1, options?.classMasteryLevel ?? saveData.classMastery?.[classId]?.level ?? 1);
+    this.coopUniqueClasses = Math.max(1, options?.coopUniqueClasses ?? 1);
 
     const mapCfg = MAP_CONFIGS[mapId];
     if (mapCfg.endlessOnly) {
@@ -233,7 +290,53 @@ export class RunState implements RunSnapshotMutator {
       this.skateSpeedTimer = Math.max(0, this.skateSpeedTimer - dt);
       if (this.skateSpeedTimer === 0) changed = true;
     }
+    if (this.killStreak > 0) {
+      this.killStreakTimer -= dt;
+      if (this.killStreakTimer <= 0) {
+        this.killStreak = 0;
+        changed = true;
+      }
+    }
+    if (this.festaFeverTimer > 0) {
+      this.festaFeverTimer = Math.max(0, this.festaFeverTimer - dt);
+      if (this.festaFeverTimer === 0) changed = true;
+    }
     if (changed) {
+      this.recalculateStats(false);
+    }
+  }
+
+  recordKillStreak(): boolean {
+    const prevTier = Math.floor(this.killStreak / 25);
+    this.killStreak += 1;
+    this.killStreakTimer = 4.6;
+    if (this.killStreak > this.maxKillStreak) {
+      this.maxKillStreak = this.killStreak;
+    }
+    let triggeredFever = false;
+    if (this.killStreak >= this.nextFeverThreshold) {
+      this.festaFeverTimer = 8.0;
+      this.nextFeverThreshold += 75;
+      triggeredFever = true;
+    }
+    if (Math.floor(this.killStreak / 25) !== prevTier || triggeredFever) {
+      this.recalculateStats(false);
+    }
+    return triggeredFever;
+  }
+
+  applyOzSofraDeal(dealId: OzSofraDealId): boolean {
+    const deal = OZ_SOFRA_DEALS.find((d) => d.id === dealId);
+    if (!deal || this.ozSofraDeals.includes(dealId)) return false;
+    this.ozSofraDeals.push(dealId);
+    this.recalculateStats(false);
+    return true;
+  }
+
+  setCoopUniqueClasses(count: number): void {
+    const next = Math.max(1, count);
+    if (next !== this.coopUniqueClasses) {
+      this.coopUniqueClasses = next;
       this.recalculateStats(false);
     }
   }
@@ -468,6 +571,103 @@ export class RunState implements RunSnapshotMutator {
 
     this.activeSynergies = activeSyns;
 
+    // Set Bonuses (2pc & 3pc item family synergies)
+    this.activeSetCounts = computeActiveSetCounts(this.weapons.keys(), this.relics);
+    if (this.activeSetCounts.festa >= 2) {
+      critChance += 0.15;
+      areaMult += 0.12;
+      activeSyns.push('set_festa');
+    }
+    if (this.activeSetCounts.street_food >= 2) {
+      maxHp += 20;
+      hpRegen += 1.5;
+      activeSyns.push('set_street_food');
+    }
+    if (this.activeSetCounts.harbour >= 2) {
+      speedMult += 0.12;
+      armor += 1;
+      activeSyns.push('set_harbour');
+    }
+    if (this.activeSetCounts.campus_tech >= 2) {
+      cooldownMult *= 0.88;
+      pickupRadius *= 1.15;
+      activeSyns.push('set_campus_tech');
+    }
+    if (this.activeSetCounts.brawler >= 2) {
+      damageMult += 0.18;
+      speedMult += 0.1;
+      activeSyns.push('set_brawler');
+      if (this.activeSetCounts.brawler >= 3) {
+        damageMult += Math.min(0.35, this.brawlerMomentum * 0.35);
+      }
+    }
+
+    // Class Mastery Passive (+1.5% Damage & +1% Speed per Mastery Level above 1)
+    if (this.classMasteryLevel > 1) {
+      damageMult += (this.classMasteryLevel - 1) * 0.015;
+      speedMult += (this.classMasteryLevel - 1) * 0.01;
+    }
+
+    // Co-op Squad Course Diversity Aura (+5% Damage & XP per additional unique course)
+    if (this.coopUniqueClasses > 1) {
+      const extra = this.coopUniqueClasses - 1;
+      damageMult += extra * 0.05;
+      xpMult += extra * 0.05;
+    }
+
+    // Kill-Streak ("Genn!") & Festa Fever Buff
+    if (this.killStreak > 0) {
+      const streakTier = Math.min(4, Math.floor(this.killStreak / 25));
+      speedMult += streakTier * 0.04;
+      xpMult += streakTier * 0.05;
+    }
+    if (this.festaFeverTimer > 0) {
+      damageMult += 0.25;
+      speedMult += 0.15;
+      cooldownMult *= 0.86;
+    }
+
+    // Run Mutators (Xirokk Heat)
+    const mutFx = computeMutatorEffects(this.mutators);
+    this.enemySpeedMult = mutFx.enemySpeedMult;
+    this.shopCostMult = mutFx.shopCostMult;
+    this.doubleBossEnabled = mutFx.doubleBoss;
+    this.eliteChanceMult = mutFx.eliteChanceMult;
+    luck += mutFx.luckBonus;
+    damageMult += mutFx.bonusDamageMult;
+
+    let incomingDmgMult = mutFx.incomingDamageMult;
+    let euroDropMult = 1.0;
+    let healDropMult = mutFx.healMult;
+
+    // Oz Sofra Risk-Reward Kebab Pacts
+    for (const dealId of this.ozSofraDeals) {
+      const deal = OZ_SOFRA_DEALS.find((d) => d.id === dealId);
+      if (!deal) continue;
+      if (deal.damageDelta) damageMult += deal.damageDelta;
+      if (deal.speedDelta) speedMult += deal.speedDelta;
+      if (deal.cooldownMult) cooldownMult *= deal.cooldownMult;
+      if (deal.maxHpMult) maxHp = Math.max(30, maxHp * deal.maxHpMult);
+      if (deal.incomingDamageDelta) incomingDmgMult += deal.incomingDamageDelta;
+      if (deal.euroMultDelta) euroDropMult += deal.euroMultDelta;
+      if (deal.xpDelta) xpMult += deal.xpDelta;
+      if (deal.hpRegenMult !== undefined) hpRegen *= deal.hpRegenMult;
+      if (dealId === 'mystery_wrap') {
+        luck += 0.2;
+        healDropMult *= 0.5;
+      }
+    }
+
+    // Daytime Powercut Heatwave Debuff (noticeable overheat slowdown when daytime power fails)
+    if (this.weatherEvent === 'powercut' && !this.nightMode) {
+      speedMult *= 0.78;
+      cooldownMult *= 1.18;
+    }
+
+    this.incomingDamageMult = incomingDmgMult;
+    this.euroDropMult = euroDropMult;
+    this.healDropMult = healDropMult;
+
     const speed = Math.min(16.5, (BASE_PLAYER_STATS.speed + cls.speedBonus) * speedMult);
 
     this.stats.maxHp = Math.round(maxHp);
@@ -551,7 +751,7 @@ export class RunState implements RunSnapshotMutator {
 
   heal(amount: number): number {
     const before = this.stats.hp;
-    this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + amount);
+    this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + amount * this.healDropMult);
     return Math.round(this.stats.hp - before);
   }
 
@@ -567,7 +767,7 @@ export class RunState implements RunSnapshotMutator {
       (idLv > 0 ? 0.18 * (1 + (idLv - 1) * 0.34) : 0) +
       (festaLv > 0 ? 0.12 * (1 + (festaLv - 1) * 0.34) : 0);
     const mapMult = MAP_CONFIGS[this.mapId].coinDropMult;
-    this.euroFracAccum += amount * relicMult * mapMult;
+    this.euroFracAccum += amount * relicMult * mapMult * this.euroDropMult;
     const whole = Math.floor(this.euroFracAccum);
     if (whole > 0) {
       this.euroFracAccum -= whole;
@@ -824,12 +1024,14 @@ export class RunState implements RunSnapshotMutator {
     const diffMult = DIFFICULTIES[this.difficultyId].stipendjuMult;
     const nightMult = this.nightMode ? 1.5 : 1.0;
     const metaMult = 1 + (this.saveData.metaUpgrades.stipendju_bonus ?? 0) * META_UPGRADES.stipendju_bonus.perRankValue;
+    const mutMult = computeMutatorEffects(this.mutators).stipendjuMult;
+    const dailyBonus = this.isDailyChallenge && victory ? 220 : this.isDailyChallenge ? 45 : 0;
     const base =
       10 +
       Math.floor(this.kills * 0.4) +
       this.zoneIndex * 14 +
       (victory ? 35 : 0) +
       this.endlessWave * 8;
-    return Math.max(2, Math.round(base * diffMult * nightMult * metaMult * 0.2));
+    return Math.max(2, Math.round(base * diffMult * nightMult * metaMult * mutMult * 0.2) + dailyBonus);
   }
 }

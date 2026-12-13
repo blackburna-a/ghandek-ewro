@@ -342,6 +342,14 @@ export class WaveDirector {
       run.zoneIndex
     );
     this.combat.spawnBeggar(bossType, pos.x, pos.z, run);
-    this.callbacks.onAnnouncement(`BOSS: ${def.name}`, def.title);
+    if (run.doubleBossEnabled) {
+      const bPool = MAP_CONFIGS[run.mapId].bossPool;
+      const altBoss = bPool.find((b) => b !== bossType) ?? bossType;
+      const pos2 = this.arena.constrainPoint(pos.x + 3.4, pos.z - 2.6, 1.5, run.zoneIndex);
+      this.combat.spawnBeggar(altBoss, pos2.x, pos2.z, run);
+      this.callbacks.onAnnouncement(`DOUBLE BOSS: ${def.name}`, `${def.title} (+ Il-Panza Doppja companion!)`);
+    } else {
+      this.callbacks.onAnnouncement(`BOSS: ${def.name}`, def.title);
+    }
   }
 }

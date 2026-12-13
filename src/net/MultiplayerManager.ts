@@ -1,5 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
-import type { ClassCustomisation, ClassId, DifficultyId, LobbyMember, MapId, NetMessage, NetRole } from '../types';
+import type { ClassCustomisation, ClassId, DifficultyId, LobbyMember, MapId, MutatorId, NetMessage, NetRole } from '../types';
 
 const ROOM_PREFIX = 'ghandek-ewro-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -31,6 +31,7 @@ export class MultiplayerManager {
   hostSeed = '';
   hostMapId: MapId = 'valletta';
   hostNightMode = false;
+  hostMutators: MutatorId[] = [];
 
   private peer: Peer | null = null;
   private hostConnections = new Map<string, DataConnection>();
@@ -74,7 +75,8 @@ export class MultiplayerManager {
     seed: string,
     mapId: MapId = 'valletta',
     nightMode = false,
-    customisation?: ClassCustomisation
+    customisation?: ClassCustomisation,
+    mutators: MutatorId[] = []
   ): void {
     this.leaveRoom(false);
 
@@ -85,6 +87,7 @@ export class MultiplayerManager {
     this.hostSeed = seed;
     this.hostMapId = mapId;
     this.hostNightMode = nightMode;
+    this.hostMutators = [...mutators];
     this.role = 'host';
     this.isConnecting = true;
     this.roomCode = this.generateCode();
@@ -251,6 +254,7 @@ export class MultiplayerManager {
           this.hostSeed = msg.seed;
           this.hostMapId = msg.mapId ?? 'valletta';
           this.hostNightMode = Boolean(msg.nightMode);
+          this.hostMutators = Array.isArray(msg.mutators) ? [...msg.mutators] : [];
           this.callbacks.onLobbyUpdated();
         } else {
           this.callbacks.onMessage('host', msg);
@@ -286,13 +290,15 @@ export class MultiplayerManager {
     seed: string,
     mapId?: MapId,
     nightMode?: boolean,
-    silentLobbyCb = false
+    silentLobbyCb = false,
+    mutators?: MutatorId[]
   ): void {
     if (this.role !== 'host') return;
     this.hostDifficulty = difficulty;
     this.hostSeed = seed;
     if (mapId !== undefined) this.hostMapId = mapId;
     if (nightMode !== undefined) this.hostNightMode = nightMode;
+    if (mutators !== undefined) this.hostMutators = [...mutators];
     this.broadcastLobbyState();
     if (!silentLobbyCb) this.callbacks.onLobbyUpdated();
   }
@@ -334,6 +340,7 @@ export class MultiplayerManager {
       seed: this.hostSeed,
       mapId: this.hostMapId,
       nightMode: this.hostNightMode,
+      mutators: this.hostMutators,
       members: this.members,
     });
   }

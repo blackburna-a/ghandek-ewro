@@ -7,15 +7,19 @@ import type {
   GameState,
   MapId,
   MetaUpgradeId,
+  MutatorId,
   PickupBannerTheme,
   PlayerCombatStats,
   RelicId,
   RouteOption,
   ShopItem,
+  SetTagId,
   UpgradeOption,
   WeaponId,
 } from '../types';
-import { BEGGARS } from '../data/beggars';
+import {
+  BEGGARS,
+} from '../data/beggars';
 import {
   DIFFICULTIES,
   META_UPGRADES,
@@ -28,11 +32,28 @@ import {
   isWeaponUnlocked,
 } from '../data/config';
 import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
+import {
+  CLASS_ALT_SPECIALS,
+  COOP_CALLOUTS,
+  RUN_MUTATORS,
+  SET_BONUSES,
+  computeMutatorEffects,
+  getDailyChallengeSpec,
+  getMasteryProgress,
+} from '../data/roguelike';
 import { EVOLUTIONS, RELICS, SYNERGY_DEFS, WEAPONS } from '../data/upgrades';
 import { createBeggarMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import { getSelectedPreRunBuffPreview } from '../game/CookingSystem';
 import { getClassCustomisation } from '../game/EconomySystem';
+import { getClassMasteryEntry } from '../game/ProgressionSystem';
 import { QUALITY_META } from '../data/items';
+import {
+  countUnclaimedAchievements,
+  exportRunVictoryCardPng,
+  renderBossChestModal,
+  renderMedalsTab,
+  renderOzSofraModal,
+} from './AchievementsUI';
 import { attachHelpButton, closeHelpEncyclopaediaModal } from './HelpEncyclopaediaUI';
 import {
   renderCustomiseTab,
@@ -64,6 +85,7 @@ type MenuTab =
   | 'play'
   | 'coop'
   | 'quests'
+  | 'medals'
   | 'shop'
   | 'gamble'
   | 'inventory'
@@ -115,6 +137,7 @@ export class UIController {
   private hudDashText: HTMLSpanElement | null = null;
   private hudSkillText: HTMLSpanElement | null = null;
   private hudBuffsWrap: HTMLDivElement | null = null;
+  private hudWeatherBanner: HTMLDivElement | null = null;
   private hudTimerText: HTMLDivElement | null = null;
   private hudWaveText: HTMLDivElement | null = null;
   private hudBossWrap: HTMLDivElement | null = null;
@@ -359,6 +382,7 @@ export class UIController {
     this.hudDashText = null;
     this.hudSkillText = null;
     this.hudBuffsWrap = null;
+    this.hudWeatherBanner = null;
     this.hudTimerText = null;
     this.hudWaveText = null;
     this.hudBossWrap = null;
@@ -402,6 +426,23 @@ export class UIController {
       this.renderHud(false);
       this.updateHud();
       this.renderShopModal(this.engine.currentShopItems);
+    } else if (state === 'OZ_SOFRA') {
+      this.renderHud(false);
+      this.updateHud();
+      renderOzSofraModal(
+        this.uiRoot,
+        this.engine.run?.ozSofraDeals ?? [],
+        (dealId) => this.engine.pickOzSofraDeal(dealId),
+        () => this.engine.closeOzSofraModal()
+      );
+    } else if (state === 'BOSS_CHEST') {
+      this.renderHud(false);
+      this.updateHud();
+      renderBossChestModal(
+        this.uiRoot,
+        this.engine.currentBossChestRewards,
+        () => this.engine.closeBossChestModal()
+      );
     } else if (state === 'PAUSED') {
       this.renderHud(false);
       this.updateHud();
@@ -498,6 +539,7 @@ export class UIController {
     ).length;
     const gambleCount = unscratchedCount + pendingDrawsCount;
     const questClaimable = countClaimableQuests(this.engine.saveData);
+    const medalClaimable = countUnclaimedAchievements(this.engine.saveData);
 
     panel.innerHTML = `
       <div class="menu-header">
@@ -509,6 +551,7 @@ export class UIController {
           <button class="tab-btn ${this.menuTab === 'play' ? 'active' : ''}" data-tab="play">Play</button>
           <button class="tab-btn ${this.menuTab === 'coop' ? 'active' : ''}" data-tab="coop">${this.esc(coopLabel)}</button>
           <button class="tab-btn ${this.menuTab === 'quests' ? 'active' : ''}" data-tab="quests">Faċendi${questClaimable > 0 ? ` (${questClaimable})` : ''}</button>
+          <button class="tab-btn ${this.menuTab === 'medals' ? 'active' : ''}" data-tab="medals">🏅 Medals${medalClaimable > 0 ? ` (${medalClaimable})` : ''}</button>
           <button class="tab-btn ${this.menuTab === 'shop' ? 'active' : ''}" data-tab="shop">Shop</button>
           <button class="tab-btn ${this.menuTab === 'gamble' ? 'active' : ''}" data-tab="gamble">Gamble${gambleCount > 0 ? ` (${gambleCount})` : ''}</button>
           <button class="tab-btn ${this.menuTab === 'inventory' ? 'active' : ''}" data-tab="inventory">Inventory</button>
@@ -550,6 +593,7 @@ export class UIController {
     if (this.menuTab === 'play') this.renderPlaySetupTab(body);
     else if (this.menuTab === 'coop') this.renderCoopTab(body);
     else if (this.menuTab === 'quests') renderQuestsTab(body, this.engine);
+    else if (this.menuTab === 'medals') renderMedalsTab(body, this.engine, safeRerenderMenu);
     else if (this.menuTab === 'shop') {
       renderShopTab(
         body,
@@ -717,6 +761,16 @@ export class UIController {
           `;
         }
 
+        const mEntry = getClassMasteryEntry(this.engine.saveData, id);
+        const mProg = getMasteryProgress(mEntry.xp);
+        const altDef = CLASS_ALT_SPECIALS[id];
+        const altToggleHtml =
+          mEntry.level >= 5
+            ? `<button type="button" class="alt-special-toggle ${mEntry.useAltSpecial ? 'is-alt' : ''}" data-toggle-alt-special="${id}" title="${this.esc(altDef.desc)}">
+                ${mEntry.useAltSpecial ? `⚡ Alt Lv.5: ${this.esc(altDef.name)}` : `★ Std Special (Swap → ${this.esc(altDef.name)})`}
+              </button>`
+            : '';
+
         return `
           <div class="select-card ${sel}" data-class="${id}" data-unlocked="1" title="${this.esc(`${c.institute} — ${c.description}`)}">
             <div class="card-title-row">
@@ -725,8 +779,16 @@ export class UIController {
             </div>
             <div class="card-sub">${this.esc(c.subtitle)}</div>
             <div style="font-size:11px;color:#ffd94a;margin-top:2px">
-              Skill: <strong>${this.esc(c.activeName)}</strong>
+              Skill: <strong>${this.esc(mEntry.useAltSpecial ? altDef.name : c.activeName)}</strong>
             </div>
+            <div class="mastery-bar-wrap">
+              <div class="mastery-meta-row">
+                <span>Mastery Lv.${mEntry.level}/10</span>
+                <span>${mEntry.level >= 10 ? 'MAX' : `${Math.round(mProg.pct)}%`}</span>
+              </div>
+              <div class="mastery-track"><div class="mastery-fill" style="width:${mProg.pct}%"></div></div>
+            </div>
+            ${altToggleHtml}
           </div>
         `;
       })
@@ -760,9 +822,48 @@ export class UIController {
       </div>
     `;
 
+    const daily = getDailyChallengeSpec();
+    const dailyRec = this.engine.saveData.dailyBest?.dateKey === daily.dateKey ? this.engine.saveData.dailyBest : null;
+    const dailyCard = `
+      <div class="daily-challenge-card">
+        <div style="flex:1;min-width:220px">
+          <div class="card-title" style="font-size:15px">📅 Il-Vjaġġ tal-Ġurnata (${this.esc(daily.dateKey)})</div>
+          <div class="card-desc">Daily rotating Malta run with deterministic seed • <strong>+60% 🎓 Stipendju Bonus!</strong></div>
+          <div class="daily-badge-row">
+            <span class="daily-pill">📍 ${this.esc(MAP_CONFIGS[daily.mapId].name)}</span>
+            <span class="daily-pill">🎓 ${this.esc(STUDENT_CLASSES[daily.classId].name.replace(' Student', ''))}</span>
+            <span class="daily-pill">⚡ ${this.esc(DIFFICULTIES[daily.difficulty].name)}</span>
+            ${daily.nightMode ? '<span class="daily-pill">🌙 Night Mode</span>' : ''}
+            ${dailyRec ? `<span class="daily-pill" style="color:#4af29d">${dailyRec.completed ? '✓ Completed' : 'Best'}: ${dailyRec.bestScore.toLocaleString()}</span>` : ''}
+          </div>
+        </div>
+        <button class="btn-gold" id="btn-play-daily" ${isClient ? 'disabled' : ''}>Play Daily →</button>
+      </div>
+    `;
+
+    const activeMutators = isClient ? this.engine.net.hostMutators : this.engine.selectedMutators;
+    const mutFx = computeMutatorEffects(activeMutators);
+    const mutBonusPct = Math.round((mutFx.stipendjuMult - 1) * 100);
+    const mutCards = (Object.keys(RUN_MUTATORS) as MutatorId[])
+      .map((mid) => {
+        const m = RUN_MUTATORS[mid];
+        const on = activeMutators.includes(mid);
+        return `
+          <div class="mutator-card ${on ? 'selected' : ''}" data-mutator="${mid}" style="${isClient ? 'opacity:0.72;cursor:default' : ''}">
+            <div class="card-title-row">
+              <span class="card-title" style="font-size:13px">${m.icon} ${this.esc(m.name)}</span>
+              <span class="card-tag" style="color:${on ? '#ffd94a' : '#8da6bf'}">+${m.stipendjuBonusPct}% 🎓</span>
+            </div>
+            <div class="card-desc" style="margin-top:3px">${this.esc(m.description)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
     container.innerHTML = `
       ${checkpointBanner}
       ${mealBanner}
+      ${dailyCard}
       <div class="section-label">Difficulty ${isClient ? '(Host)' : ''}</div>
       <div class="grid-4">${diffCards}</div>
       <div class="select-card night-toggle-card ${activeNight ? 'selected' : ''}" id="card-night-toggle" style="margin-bottom:14px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;${isClient ? 'opacity:0.75;cursor:default' : ''}">
@@ -774,6 +875,8 @@ export class UIController {
       </div>
       <div class="section-label">MCAST Course</div>
       <div class="grid-3">${classCards}</div>
+      <div class="section-label" style="margin-top:14px">🔥 Xirokk Heat — Run Mutators ${mutBonusPct > 0 ? `(+${mutBonusPct}% 🎓 • +${Math.round(mutFx.luckBonus * 100)}% Luck)` : '(Optional Challenge)'}</div>
+      <div class="mutator-grid">${mutCards}</div>
     `;
 
     container.querySelector('#btn-resume-checkpoint')?.addEventListener('click', () => {
@@ -786,6 +889,9 @@ export class UIController {
       this.menuTab = 'cooking';
       this.menuScrollByTab.cooking = 0;
       this.renderState('MENU');
+    });
+    container.querySelector('#btn-play-daily')?.addEventListener('click', () => {
+      this.engine.startDailyChallenge();
     });
 
     if (!isClient) {
@@ -800,15 +906,28 @@ export class UIController {
         this.engine.sound.playMenuClick();
         this.engine.setNightMode(!this.engine.nightMode);
       });
+      container.querySelectorAll('[data-mutator]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const mid = (el as HTMLElement).dataset.mutator as MutatorId | undefined;
+          if (mid) this.engine.toggleMutator(mid);
+        });
+      });
     }
     container.querySelectorAll('[data-class]').forEach((el) => {
       el.addEventListener('click', (e) => {
-        if ((e.target as HTMLElement).closest('[data-unlock-class]')) return;
+        if ((e.target as HTMLElement).closest('[data-unlock-class], [data-toggle-alt-special]')) return;
         const card = el as HTMLElement;
         if (card.dataset.unlocked !== '1') return;
         this.engine.sound.playMenuClick();
         this.engine.setSelectedClass(card.dataset.class as ClassId);
         this.renderState('MENU');
+      });
+    });
+    container.querySelectorAll('[data-toggle-alt-special]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = (btn as HTMLElement).dataset.toggleAltSpecial as ClassId;
+        this.engine.toggleClassAltSpecial(cid);
       });
     });
     container.querySelectorAll('[data-unlock-class]').forEach((btn) => {
@@ -837,6 +956,14 @@ export class UIController {
         (id) =>
           `<button class="speed-pill-btn ${activeDiff === id ? 'active' : ''}" data-room-diff="${id}" ${isClient ? 'disabled' : ''}>${DIFFICULTIES[id].name}</button>`
       )
+      .join('');
+
+    const roomMutators = isClient ? net.hostMutators : this.engine.selectedMutators;
+    const roomMutBtns = (Object.keys(RUN_MUTATORS) as MutatorId[])
+      .map((mid) => {
+        const m = RUN_MUTATORS[mid];
+        return `<button class="speed-pill-btn ${roomMutators.includes(mid) ? 'active' : ''}" data-room-mutator="${mid}" ${isClient ? 'disabled' : ''}>${m.icon} ${this.esc(m.name)}</button>`;
+      })
       .join('');
 
     const classOpts = this.engine.saveData.unlockedClasses
@@ -929,6 +1056,8 @@ export class UIController {
         <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">${mapBtns}</div>
         <div class="card-sub" style="margin-top:6px">Difficulty</div>
         <div class="speed-pill-row" style="grid-template-columns:repeat(4,1fr)">${diffBtns}</div>
+        <div class="card-sub" style="margin-top:6px">Xirokk Mutators</div>
+        <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">${roomMutBtns}</div>
         <div class="card-sub" style="margin-top:6px">Your MCAST Course</div>
         <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(95px,1fr))">${classOpts}</div>
         <div class="coop-class-preview">
@@ -966,7 +1095,8 @@ export class UIController {
         this.engine.seedInput,
         this.engine.selectedMap,
         this.engine.nightMode,
-        getClassCustomisation(this.engine.saveData, this.engine.selectedClass)
+        getClassCustomisation(this.engine.saveData, this.engine.selectedClass),
+        this.engine.selectedMutators
       );
     });
 
@@ -1002,6 +1132,14 @@ export class UIController {
       if (isClient) return;
       this.engine.sound.playMenuClick();
       this.engine.setNightMode(!this.engine.nightMode);
+    });
+
+    container.querySelectorAll('[data-room-mutator]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isClient) return;
+        const mid = (btn as HTMLElement).dataset.roomMutator as MutatorId | undefined;
+        if (mid) this.engine.toggleMutator(mid);
+      });
     });
 
     container.querySelectorAll('[data-room-class]').forEach((btn) => {
@@ -1712,6 +1850,14 @@ export class UIController {
             <span class="stat-chip" id="hud-skill-txt">Skill (E): Ready</span>
           </div>
           <div class="hud-stat-chips" id="hud-buffs"></div>
+          ${
+            this.engine.net.role !== 'solo' || this.engine.combat.coopPeers.size > 0
+              ? `<div class="coop-callout-bar ui-interactive">${COOP_CALLOUTS.map(
+                  (c, idx) =>
+                    `<button type="button" class="coop-callout-btn" data-callout-idx="${idx}" title="Press ${c.key}">${c.key}: ${this.esc(c.label)}</button>`
+                ).join('')}</div>`
+              : ''
+          }
           <div class="coop-teammates" id="hud-mates"></div>
         </div>
 
@@ -1721,6 +1867,7 @@ export class UIController {
             <div class="hud-timer-box" id="hud-timer-txt">00:00</div>
             <div class="hud-timer-sub" id="hud-wave-txt">Next Boss in 02:00</div>
           </div>
+          <div class="hud-weather-banner" id="hud-weather-banner" style="display:none"></div>
           <div class="boss-bar-wrap" id="hud-boss-wrap" style="display:none">
             <div class="bar-row"><span id="hud-boss-name" style="color:#ffd94a">BOSS</span><span>Malta Threat</span></div>
             <div class="progress-track"><div class="progress-fill-boss" id="hud-boss-fill"></div></div>
@@ -1804,6 +1951,7 @@ export class UIController {
     this.hudDashText = hud.querySelector('#hud-dash-txt');
     this.hudSkillText = hud.querySelector('#hud-skill-txt');
     this.hudBuffsWrap = hud.querySelector('#hud-buffs');
+    this.hudWeatherBanner = hud.querySelector('#hud-weather-banner');
     this.hudTimerText = hud.querySelector('#hud-timer-txt');
     this.hudWaveText = hud.querySelector('#hud-wave-txt');
     this.hudBossWrap = hud.querySelector('#hud-boss-wrap');
@@ -1833,6 +1981,13 @@ export class UIController {
     });
     hud.querySelector('#btn-hud-pause')?.addEventListener('click', () => {
       this.engine.togglePause();
+    });
+    hud.querySelectorAll('[data-callout-idx]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number((btn as HTMLElement).dataset.calloutIdx ?? '0');
+        this.engine.sendCoopCallout(idx);
+      });
     });
     const minimapWrap = hud.querySelector('#hud-minimap-wrap');
     minimapWrap?.addEventListener('pointerdown', (e) => {
@@ -1895,10 +2050,46 @@ export class UIController {
       if (run.skateSpeedTimer > 0) {
         buffs += `<span class="stat-chip" style="color:#ffd94a">🛹 +55% SPD ${run.skateSpeedTimer.toFixed(1)}s</span>`;
       }
+      if (run.festaFeverTimer > 0) {
+        buffs += `<span class="stat-chip" style="color:#ffdf7a;border-color:#dfaf39">🎆 FESTA FEVER ${run.festaFeverTimer.toFixed(1)}s</span>`;
+      } else if (run.killStreak >= 5) {
+        buffs += `<span class="stat-chip" style="color:#ff9f43">🔥 Ġenn ×${run.killStreak}</span>`;
+      }
+      for (const [setId, cnt] of Object.entries(run.activeSetCounts) as [SetTagId, number][]) {
+        if (cnt >= 2) {
+          const sDef = SET_BONUSES[setId];
+          buffs += `<span class="stat-chip" style="color:${cnt >= 3 ? '#ffd94a' : sDef.color}" title="${this.esc(cnt >= 3 ? sDef.threePieceDesc : sDef.twoPieceDesc)}">★ ${this.esc(sDef.name)} (${cnt >= 3 ? '3pc' : '2pc'})</span>`;
+        }
+      }
+      if (run.ozSofraDeals.length > 0) {
+        buffs += `<span class="stat-chip" style="color:#ff948d">🥙 ${run.ozSofraDeals.length} Kebab Pact</span>`;
+      }
+      if (run.coopUniqueClasses > 1) {
+        buffs += `<span class="stat-chip" style="color:#7bf0e2">🎓 Squad +${(run.coopUniqueClasses - 1) * 5}%</span>`;
+      }
+      if (this.engine.gamepadConnected) {
+        buffs += `<span class="stat-chip" style="color:#c4e6ff">🎮 Pad</span>`;
+      }
       if (run.activeSynergies.length > 0) {
         buffs += `<span class="stat-chip" style="color:#4af29d">⚡ ${run.activeSynergies.length} Synergy</span>`;
       }
       this.hudBuffsWrap.innerHTML = buffs;
+    }
+
+    if (this.hudWeatherBanner) {
+      if (run.weatherEvent === 'fish_rain') {
+        this.hudWeatherBanner.style.display = 'inline-block';
+        this.hudWeatherBanner.className = 'hud-weather-banner is-fish';
+        this.hudWeatherBanner.textContent = `🌧️🐟 TORRENTIAL FISH RAIN • ${Math.max(0, Math.ceil(run.weatherTimer))}s`;
+      } else if (run.weatherEvent === 'powercut') {
+        this.hudWeatherBanner.style.display = 'inline-block';
+        this.hudWeatherBanner.className = `hud-weather-banner ${run.nightMode ? 'is-blackout' : 'is-heat'}`;
+        this.hudWeatherBanner.textContent = run.nightMode
+          ? `⚡🌑 ENEMALTA BLACKOUT • ${Math.max(0, Math.ceil(run.weatherTimer))}s`
+          : `⚡☀️ HEATWAVE POWERCUT (-22% SPD) • ${Math.max(0, Math.ceil(run.weatherTimer))}s`;
+      } else {
+        this.hudWeatherBanner.style.display = 'none';
+      }
     }
 
     if (this.hudDashText) {
@@ -2778,7 +2969,20 @@ export class UIController {
           ${switcherHtml}
           <div class="summary-dmg-scroll">${breakdownHtml}</div>
         </div>
+        ${
+          this.engine.lastRunMasteryReport || this.engine.lastRunNewAchievements.length > 0
+            ? `<div class="daily-badge-row" style="justify-content:center;margin-bottom:12px">
+                ${
+                  this.engine.lastRunMasteryReport
+                    ? `<span class="daily-pill" style="color:#ffd94a">🎓 ${this.esc(STUDENT_CLASSES[this.engine.lastRunMasteryReport.classId].name.replace(' Student', ''))} Mastery Lv.${this.engine.lastRunMasteryReport.levelAfter} (+${this.engine.lastRunMasteryReport.xpGained} XP)${this.engine.lastRunMasteryReport.unlockedAlt ? ' • ⭐ ALT SPECIAL UNLOCKED!' : ''}</span>`
+                    : ''
+                }
+                ${this.engine.lastRunNewAchievements.map((a) => `<span class="daily-pill" style="color:#4af29d;border-color:#4af29d">🏅 ${this.esc(a)}</span>`).join('')}
+              </div>`
+            : ''
+        }
         <div class="modal-footer">
+          <button class="btn-secondary" id="btn-save-run-card">📸 Save Card (PNG)</button>
           ${victory && !mapCfg.endlessOnly && this.engine.net.role !== 'client' ? `<button class="btn-gold" id="btn-endless">Endless Mode (L-Aħħar Linja) <span class="key-badge">E</span></button>` : ''}
           ${this.engine.net.role !== 'client' ? `<button class="btn-primary" id="btn-play-again">Play Again <span class="key-badge">Enter</span></button>` : ''}
           <button class="btn-secondary" id="btn-to-menu">Main Menu <span class="key-badge">Esc</span></button>
@@ -2791,6 +2995,27 @@ export class UIController {
       btn.addEventListener('click', () => {
         this.summarySelectedActorId = (btn as HTMLElement).dataset.sumActor ?? null;
         this.renderState(victory ? 'VICTORY' : 'GAME_OVER');
+      });
+    });
+    modal.querySelector('#btn-save-run-card')?.addEventListener('click', () => {
+      exportRunVictoryCardPng({
+        victory,
+        mapId: run?.mapId ?? this.engine.selectedMap,
+        difficultyId: run?.difficultyId ?? this.engine.selectedDifficulty,
+        classId: run?.classId ?? this.engine.selectedClass,
+        nightMode: Boolean(run?.nightMode ?? this.engine.nightMode),
+        isDaily: Boolean(run?.isDailyChallenge),
+        score: run?.score ?? 0,
+        kills: run?.kills ?? 0,
+        bossKills: run?.bossKills ?? 0,
+        durationSec,
+        stipendjuEarned: earned,
+        avgDps: activeStat.avgDps,
+        damageDealt: activeStat.totalDamageDealt,
+        damageTaken: activeStat.damageTaken,
+        mutators: run?.mutators ?? this.engine.selectedMutators,
+        seed: run?.seed ?? this.engine.seedInput,
+        playerName: activeStat.name,
       });
     });
     modal.querySelector('#btn-endless')?.addEventListener('click', () => {

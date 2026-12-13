@@ -7,9 +7,12 @@ import type {
   LobbyMember,
   PickupBannerTheme,
   SnapshotPlayer,
+  WeatherEventKind,
   WorldSnapshot,
 } from '../types';
 import type { GameArena } from '../scene/ArenaTypes';
+import { ELITE_MODIFIERS } from '../data/roguelike';
+import { createOzSofraStallMesh } from '../scene/ArenaProps';
 import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import {
   EffectsManager,
@@ -70,6 +73,7 @@ interface MirrorBeggar {
   targetFacing: number;
   flash: boolean;
   walkPhase: number;
+  eliteRing?: THREE.Mesh;
 }
 
 function shortestAngleLerp(current: number, target: number, alpha: number): number {
@@ -90,6 +94,7 @@ export class ClientMirror {
   private pickups = new Map<number, { mesh: THREE.Object3D; tx: number; ty: number; tz: number; bob: number; special: boolean }>();
   private hazards = new Map<number, THREE.Mesh>();
   private vendorMesh: THREE.Group | null = null;
+  private ozSofraMesh: THREE.Group | null = null;
   private memberCustomisations = new Map<string, ClassCustomisation>();
   private animElapsed = 0;
 
@@ -180,6 +185,12 @@ export class ClientMirror {
       disposeObject3D(this.vendorMesh);
       this.vendorMesh = null;
     }
+    if (this.ozSofraMesh) {
+      this.root.remove(this.ozSofraMesh);
+      disposeObject3D(this.ozSofraMesh);
+      this.ozSofraMesh = null;
+    }
+    this.effects.setWeatherVisual('none', false);
     this.latestSnapshot = null;
   }
 
@@ -187,7 +198,8 @@ export class ClientMirror {
     snap: WorldSnapshot,
     onAnnouncement: (t: string, s: string) => void,
     onShake?: (amount: number) => void,
-    onPickupBanner?: (title: string, subtitle: string, theme: PickupBannerTheme) => void
+    onPickupBanner?: (title: string, subtitle: string, theme: PickupBannerTheme) => void,
+    onWeatherChanged?: (event: WeatherEventKind, isNight: boolean) => void
   ): void {
     this.latestSnapshot = snap;
 
@@ -302,6 +314,23 @@ export class ClientMirror {
       let mb = this.beggars.get(sb.id);
       if (!mb) {
         const visual = createBeggarMesh(sb.type);
+        let eliteRing: THREE.Mesh | undefined;
+        if (sb.eliteMod) {
+          const spec = ELITE_MODIFIERS[sb.eliteMod];
+          visual.root.scale.setScalar(1.18);
+          eliteRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.72, 0.98, 22),
+            new THREE.MeshBasicMaterial({
+              color: spec.ringColor,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.88,
+            })
+          );
+          eliteRing.rotation.x = -Math.PI / 2;
+          eliteRing.position.y = 0.06;
+          visual.root.add(eliteRing);
+        }
         visual.root.position.set(sb.x, sb.y ?? 0, sb.z);
         this.root.add(visual.root);
         mb = {
@@ -320,6 +349,7 @@ export class ClientMirror {
           targetFacing: sb.facing,
           flash: sb.flash,
           walkPhase: 0,
+          eliteRing,
         };
         this.beggars.set(sb.id, mb);
       }
@@ -448,6 +478,18 @@ export class ClientMirror {
       this.vendorMesh = null;
     }
 
+    if (snap.ozSofra) {
+      if (!this.ozSofraMesh) {
+        this.ozSofraMesh = createOzSofraStallMesh();
+        this.root.add(this.ozSofraMesh);
+      }
+      this.ozSofraMesh.position.set(snap.ozSofra.x, 0, snap.ozSofra.z);
+    } else if (this.ozSofraMesh) {
+      this.root.remove(this.ozSofraMesh);
+      disposeObject3D(this.ozSofraMesh);
+      this.ozSofraMesh = null;
+    }
+
     for (const ev of snap.events) {
       if (ev.kind === 'speech') {
         this.effects.spawnSpeechBubble(ev.x, ev.y, ev.z, ev.text, ev.isStudent, ev.duration);
@@ -469,6 +511,29 @@ export class ClientMirror {
         this.effects.spawnApartmentDrop(ev.x, ev.z);
       } else if (ev.kind === 'festa_nuke') {
         this.effects.spawnFestaFireworksNuke(ev.x, ev.z);
+      } else if (ev.kind === 'weather') {
+        this.effects.setWeatherVisual(ev.event, ev.isNight);
+        onWeatherChanged?.(ev.event, ev.isNight);
+      } else if (ev.kind === 'fish_drop') {
+        this.effects.spawnFallingFish(ev.x, ev.z);
+      } else if (ev.kind === 'oz_sofra_spawn') {
+        if (!this.ozSofraMesh) {
+          this.ozSofraMesh = createOzSofraStallMesh();
+          this.root.add(this.ozSofraMesh);
+        }
+        this.ozSofraMesh.position.set(ev.x, 0, ev.z);
+      } else if (ev.kind === 'oz_sofra_dismiss') {
+        if (this.ozSofraMesh) {
+          this.root.remove(this.ozSofraMesh);
+          disposeObject3D(this.ozSofraMesh);
+          this.ozSofraMesh = null;
+        }
+      } else if (ev.kind === 'coop_callout') {
+        this.effects.spawnSpeechBubble(ev.x, ev.y, ev.z, ev.text, true, 2.5);
+      } else if (ev.kind === 'grease_slick') {
+        this.effects.spawnHazardZone('grease_slick', ev.x, ev.z, 4.6, 0, 6.5, true);
+      } else if (ev.kind === 'chain_lightning') {
+        this.effects.spawnChainLightning(ev.points);
       } else if (ev.kind === 'shake') {
         onShake?.(ev.amount);
       } else if (ev.kind === 'pickupBanner') {
@@ -693,6 +758,7 @@ export class ClientMirror {
       b.visual.leftLeg.rotation.x = swing;
       b.visual.rightLeg.rotation.x = -swing;
       if (b.visual.bossRing) b.visual.bossRing.rotation.z += dt * 1.6;
+      if (b.eliteRing) b.eliteRing.rotation.z -= dt * 2.1;
       for (let i = 0; i < b.visual.flashMaterials.length; i++) {
         b.visual.flashMaterials[i].emissive.setHex(b.flash ? 0xffffff : b.visual.baseEmissives[i]);
       }
@@ -728,6 +794,10 @@ export class ClientMirror {
         body.position.y = Math.sin(performance.now() * 0.003) * 0.06;
         body.rotation.y += dt * 0.4;
       }
+    }
+    if (this.ozSofraMesh) {
+      const spit = this.ozSofraMesh.getObjectByName('donerSpit');
+      if (spit) spit.rotation.y += dt * 1.8;
     }
   }
 }

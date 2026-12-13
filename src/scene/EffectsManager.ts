@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ArenaObstacle } from '../types';
+import type { ArenaObstacle, WeatherEventKind } from '../types';
 import { AssetRegistry } from '../assets/AssetRegistry';
 import { PALETTE } from '../data/artDirection';
 import { getBcrsTicketTexture } from '../utils/textures';
@@ -47,7 +47,7 @@ export interface ProjectileInstance {
 
 export interface HazardZone {
   id: number;
-  kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch';
+  kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch' | 'grease_slick';
   x: number;
   z: number;
   radius: number;
@@ -85,7 +85,8 @@ export type PickupKind =
   | 'brick'
   | 'fireworks_box'
   | 'lottery_ticket'
-  | 'ingredient';
+  | 'ingredient'
+  | 'boss_chest';
 
 export interface PickupInstance {
   id: number;
@@ -115,6 +116,7 @@ const SPECIAL_PICKUP_BEACON_COLORS: Record<Exclude<PickupKind, 'xp' | 'euro'>, n
   fireworks_box: 0xff4d6d,
   lottery_ticket: 0xffdf4a,
   ingredient: 0x4cc9a7,
+  boss_chest: 0xffd94a,
 };
 
 /**
@@ -323,6 +325,27 @@ export function buildPickupVisualMesh(
     );
     tomato.position.set(-0.1, 0.4, 0.05);
     propGroup.add(crate, herb, tomato);
+  } else if (kind === 'boss_chest') {
+    const chestWood = new THREE.MeshStandardMaterial({ color: 0x6b3a1c, roughness: 0.68 });
+    const chestGold = new THREE.MeshStandardMaterial({
+      color: PALETTE.EURO_GOLD,
+      emissive: 0x80560a,
+      emissiveIntensity: 0.45,
+      metalness: 0.65,
+      roughness: 0.3,
+    });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.42, 0.52), chestWood);
+    base.position.y = 0.05;
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.76, 8, 1, false, 0, Math.PI), chestWood);
+    lid.rotation.z = Math.PI / 2;
+    lid.position.y = 0.26;
+    const band1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.54, 0.56), chestGold);
+    band1.position.set(-0.22, 0.14, 0);
+    const band2 = band1.clone();
+    band2.position.x = 0.22;
+    const lock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.08), chestGold);
+    lock.position.set(0, 0.18, 0.28);
+    propGroup.add(base, lid, band1, band2, lock);
   } else {
     const m = new THREE.Mesh(
       shared?.pastizziGeo ?? new THREE.SphereGeometry(0.24, 12, 10),
@@ -847,6 +870,23 @@ export class EffectsManager {
   private readonly stampedes: KarozzinStampedeEffect[] = [];
   private readonly apartments: ApartmentDropEffect[] = [];
   private readonly festaNukes: FestaNukeEffect[] = [];
+  private readonly fallingFish: {
+    group: THREE.Group;
+    fishMesh: THREE.Group;
+    ring: THREE.Mesh;
+    x: number;
+    z: number;
+    elapsed: number;
+    fallDur: number;
+    flapDur: number;
+    impacted: boolean;
+    onImpact?: (x: number, z: number) => void;
+  }[] = [];
+  private readonly rainStreaks: THREE.Mesh[] = [];
+  private readonly heatWisps: THREE.Mesh[] = [];
+  private readonly lightningBolts: { line: THREE.Line; life: number; maxLife: number }[] = [];
+  private activeWeather: WeatherEventKind = 'none';
+  private weatherIsNight = false;
 
   private readonly sharedGeos = new Set<THREE.BufferGeometry>();
   private readonly sharedMats = new Set<THREE.Material>();
@@ -1017,6 +1057,20 @@ export class EffectsManager {
     this.apartments.length = 0;
     this.festaNukes.length = 0;
 
+    for (const f of this.fallingFish) {
+      this.root.remove(f.group);
+      disposeObject3D(f.group, this.sharedGeos, this.sharedMats);
+    }
+    this.fallingFish.length = 0;
+
+    for (const b of this.lightningBolts) {
+      this.root.remove(b.line);
+      b.line.geometry.dispose();
+      (b.line.material as THREE.Material).dispose();
+    }
+    this.lightningBolts.length = 0;
+    this.setWeatherVisual('none', false);
+
     for (const b of this.speechBubbles) b.el.remove();
     this.speechBubbles.length = 0;
 
@@ -1086,7 +1140,7 @@ export class EffectsManager {
   }
 
   spawnHazardZone(
-    kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch',
+    kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch' | 'grease_slick',
     x: number,
     z: number,
     radius: number,
@@ -1103,7 +1157,9 @@ export class EffectsManager {
           ? 0x3ef29b
           : kind === 'dirt_patch'
             ? 0x6b4423
-            : 0x8a9299;
+            : kind === 'grease_slick'
+              ? 0xe8a825
+              : 0x8a9299;
     const mesh = new THREE.Mesh(
       new THREE.CircleGeometry(radius, 32),
       new THREE.MeshBasicMaterial({
@@ -1802,6 +1858,103 @@ export class EffectsManager {
     });
   }
 
+  /** Activates or clears 3D torrential rain streaks or daytime heat haze wisps around the focus point. */
+  setWeatherVisual(kind: WeatherEventKind, isNight: boolean): void {
+    this.activeWeather = kind;
+    this.weatherIsNight = isNight;
+
+    const showRain = kind === 'fish_rain';
+    const showHeat = kind === 'powercut' && !isNight;
+
+    if (showRain && this.rainStreaks.length === 0) {
+      const geo = new THREE.BoxGeometry(0.055, 1.45, 0.055);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xaad8ff, transparent: true, opacity: 0.58 });
+      this.sharedGeos.add(geo);
+      this.sharedMats.add(mat);
+      for (let i = 0; i < 65; i++) {
+        const drop = new THREE.Mesh(geo, mat);
+        drop.position.set((Math.random() - 0.5) * 38, Math.random() * 18, (Math.random() - 0.5) * 32);
+        drop.rotation.z = 0.14;
+        this.root.add(drop);
+        this.rainStreaks.push(drop);
+      }
+    }
+    for (const r of this.rainStreaks) r.visible = showRain;
+
+    if (showHeat && this.heatWisps.length === 0) {
+      const geo = new THREE.SphereGeometry(0.32, 6, 5);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffa838, transparent: true, opacity: 0.24, depthWrite: false });
+      this.sharedGeos.add(geo);
+      this.sharedMats.add(mat);
+      for (let i = 0; i < 24; i++) {
+        const wisp = new THREE.Mesh(geo, mat);
+        wisp.position.set((Math.random() - 0.5) * 32, Math.random() * 5, (Math.random() - 0.5) * 28);
+        this.root.add(wisp);
+        this.heatWisps.push(wisp);
+      }
+    }
+    for (const w of this.heatWisps) w.visible = showHeat;
+  }
+
+  /** Drops a 3D Mediterranean fish from storm clouds that splashes on impact and flaps on the ground for 3.5s. */
+  spawnFallingFish(x: number, z: number, onImpact?: (fx: number, fz: number) => void): void {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1.15, 20),
+      new THREE.MeshBasicMaterial({ color: 0x57c8ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+
+    const fishMesh = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x7cb8e0, metalness: 0.35, roughness: 0.35, flatShading: true });
+    const bellyMat = new THREE.MeshStandardMaterial({ color: 0xe6f2fa, roughness: 0.45, flatShading: true });
+    const finMat = new THREE.MeshStandardMaterial({ color: 0x3b6d8c, roughness: 0.65, flatShading: true });
+
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.28, 7, 6), bodyMat);
+    body.scale.set(0.65, 0.72, 1.85);
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.55), bellyMat);
+    belly.position.set(0, -0.09, 0.05);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.36, 4), finMat);
+    tail.rotation.x = Math.PI / 2;
+    tail.scale.set(0.35, 1, 1);
+    tail.position.z = -0.62;
+    const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 4), finMat);
+    dorsal.position.set(0, 0.22, -0.05);
+    fishMesh.add(body, belly, tail, dorsal);
+    fishMesh.position.y = 22;
+    fishMesh.rotation.x = Math.PI * 0.45;
+    fishMesh.rotation.y = Math.random() * Math.PI * 2;
+
+    group.add(ring, fishMesh);
+    this.root.add(group);
+    this.fallingFish.push({
+      group,
+      fishMesh,
+      ring,
+      x,
+      z,
+      elapsed: 0,
+      fallDur: 0.85,
+      flapDur: 3.5,
+      impacted: false,
+      onImpact,
+    });
+  }
+
+  /** Spawns a glowing chain-lightning arc polyline for Campus Tech 3pc synergy. */
+  spawnChainLightning(points: { x: number; z: number }[]): void {
+    if (points.length < 2) return;
+    const pts = points.map((p) => new THREE.Vector3(p.x, 1.15, p.z));
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({ color: 0x57efff, transparent: true, opacity: 0.95 });
+    const line = new THREE.Line(geo, mat);
+    this.root.add(line);
+    this.lightningBolts.push({ line, life: 0.24, maxLife: 0.24 });
+  }
+
   /** Launches rapid Malta Festa firework volleys across the arena. */
   spawnFestaFireworksNuke(x: number, z: number): void {
     this.festaNukes.push({
@@ -2285,6 +2438,75 @@ export class EffectsManager {
       if (fn.elapsed >= fn.duration && fn.burstIndex >= 12) {
         this.festaNukes.splice(i, 1);
       }
+    }
+
+    // Update Falling Fish (Torrential Rain event) & Rain/Heat particle curtains
+    if (this.activeWeather === 'fish_rain') {
+      const fx = focusPos?.x ?? 0;
+      const fz = focusPos?.z ?? 0;
+      for (const drop of this.rainStreaks) {
+        drop.position.y -= dt * 36;
+        drop.position.x -= dt * 4.5;
+        if (drop.position.y < 0) {
+          drop.position.set(fx + (Math.random() - 0.5) * 36, 16 + Math.random() * 6, fz + (Math.random() - 0.5) * 30);
+        }
+      }
+    } else if (this.activeWeather === 'powercut' && !this.weatherIsNight) {
+      const fx = focusPos?.x ?? 0;
+      const fz = focusPos?.z ?? 0;
+      for (const wisp of this.heatWisps) {
+        wisp.position.y += dt * 2.4;
+        wisp.scale.setScalar(0.8 + Math.sin(wisp.position.y * 2) * 0.25);
+        if (wisp.position.y > 5.5) {
+          wisp.position.set(fx + (Math.random() - 0.5) * 32, 0.2, fz + (Math.random() - 0.5) * 26);
+        }
+      }
+    }
+
+    for (let i = this.fallingFish.length - 1; i >= 0; i--) {
+      const ff = this.fallingFish[i];
+      ff.elapsed += dt;
+      if (ff.elapsed >= ff.fallDur + ff.flapDur) {
+        this.root.remove(ff.group);
+        disposeObject3D(ff.group, this.sharedGeos, this.sharedMats);
+        this.fallingFish.splice(i, 1);
+        continue;
+      }
+      if (ff.elapsed < ff.fallDur) {
+        const u = ff.elapsed / ff.fallDur;
+        ff.fishMesh.position.y = 22 * (1 - u * u);
+        ff.ring.scale.setScalar(0.55 + u * 0.65);
+      } else {
+        if (!ff.impacted) {
+          ff.impacted = true;
+          ff.ring.visible = false;
+          this.spawnBurst(ff.x, 0.35, ff.z, 0x8cdbff, 8, 5.5, false);
+          this.spawnRing(ff.x, ff.z, 0x57c8ff, 0.3, 1.9, 0.32, false);
+          ff.onImpact?.(ff.x, ff.z);
+        }
+        const ft = ff.elapsed - ff.fallDur;
+        const hop = Math.abs(Math.sin(ft * 14));
+        ff.fishMesh.position.y = 0.16 + hop * 0.34;
+        ff.fishMesh.rotation.x = 0;
+        ff.fishMesh.rotation.z = Math.PI * 0.5 + Math.sin(ft * 22) * 0.55;
+        ff.fishMesh.rotation.y += dt * 4.2;
+        if (ft > ff.flapDur - 0.5) {
+          ff.fishMesh.scale.setScalar(Math.max(0.05, (ff.flapDur - ft) / 0.5));
+        }
+      }
+    }
+
+    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
+      const b = this.lightningBolts[i];
+      b.life -= dt;
+      if (b.life <= 0) {
+        this.root.remove(b.line);
+        b.line.geometry.dispose();
+        (b.line.material as THREE.Material).dispose();
+        this.lightningBolts.splice(i, 1);
+        continue;
+      }
+      (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, b.life / b.maxLife);
     }
 
     for (const pk of this.pickups) {
