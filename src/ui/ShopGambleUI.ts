@@ -1940,7 +1940,11 @@ export function openScratchCardModal(
     progressTextEl.textContent = '100% Revealed!';
 
     const res = claimScratchCard(engine.saveData, card.instanceId);
-    engine.notifySaveMutated();
+    engine.notifySaveMutated(true);
+    const euroCounterStrong = document.querySelector<HTMLElement>('#menu-euro-counter strong');
+    if (euroCounterStrong) {
+      euroCounterStrong.textContent = String(engine.saveData.stipendju);
+    }
 
     doneBtn.className = 'btn-gold';
     doneBtn.textContent = 'Done';
