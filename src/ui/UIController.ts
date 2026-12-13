@@ -430,6 +430,7 @@ export class UIController {
   }
 
   private renderTitleScreen(): void {
+    const expOn = Boolean(this.engine.saveData.experimentalModels);
     const wrap = document.createElement('div');
     wrap.className = 'title-screen';
     wrap.innerHTML = `
@@ -440,9 +441,18 @@ export class UIController {
           <span style="opacity:.6">•</span>
           <span>Best: ${this.engine.saveData.bestScore}</span>
         </div>
-        <button class="icon-btn ui-interactive" id="btn-title-mute">
-          ${this.engine.saveData.muted ? '🔇 Muted' : '🔊 Sound On'}
-        </button>
+        <div class="title-top-actions">
+          <button
+            class="icon-btn exp-models-btn ${expOn ? 'active' : ''} ui-interactive"
+            id="btn-title-exp-models"
+            title="Switch between Classic and Experimental rigged 3D character models"
+          >
+            ${expOn ? '🧪 3D Models: Experimental' : '🧪 3D Models: Classic'}
+          </button>
+          <button class="icon-btn ui-interactive" id="btn-title-mute">
+            ${this.engine.saveData.muted ? '🔇 Muted' : '🔊 Sound On'}
+          </button>
+        </div>
       </div>
 
       <div class="title-hero">
@@ -474,8 +484,50 @@ export class UIController {
         getClassCustomisation(this.engine.saveData, this.engine.selectedClass)
       );
     });
+    wrap.querySelector('#btn-title-exp-models')?.addEventListener('click', () => {
+      if (this.engine.saveData.experimentalModels) {
+        this.engine.setExperimentalModels(false);
+      } else {
+        this.openExperimentalModelsWarning();
+      }
+    });
     wrap.querySelector('#btn-title-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
+    });
+  }
+
+  private openExperimentalModelsWarning(): void {
+    const existing = this.uiRoot.querySelector('#experimental-models-modal');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'experimental-models-modal';
+    modal.className = 'exp-warning-modal ui-interactive';
+    modal.innerHTML = `
+      <div class="exp-warning-card">
+        <h3 class="exp-warning-title">⚠️ Experimental 3D Character Models</h3>
+        <p class="exp-warning-body">
+          This switches student characters to the new rigged 3D humanoid models (<code>BaseMan</code> / <code>BaseWoman</code>) with customisation and equipped gear mapped onto their skeletons.
+          <br /><br />
+          <strong>Warning:</strong> These models are experimental — there may be visual glitches, animation quirks, or accessory clipping bugs. You can toggle back to Classic models at any time from this screen.
+        </p>
+        <div class="exp-warning-actions">
+          <button class="btn-secondary" id="btn-exp-cancel">Cancel</button>
+          <button class="btn-gold" id="btn-exp-confirm">Enable Experimental Models</button>
+        </div>
+      </div>
+    `;
+    this.uiRoot.appendChild(modal);
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.remove();
+    });
+    modal.querySelector('#btn-exp-cancel')?.addEventListener('click', () => {
+      modal.remove();
+    });
+    modal.querySelector('#btn-exp-confirm')?.addEventListener('click', () => {
+      modal.remove();
+      this.engine.setExperimentalModels(true);
     });
   }
 

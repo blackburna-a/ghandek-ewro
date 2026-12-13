@@ -4,6 +4,7 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  createBushMesh,
   createMalteseBuilding,
   createParkedCarMesh,
   createPastryStallMesh,
@@ -11,6 +12,7 @@ import {
   createRoadSign,
   createSimpleNpcMesh,
   createStreetLampMesh,
+  createStreetSignProp,
   createTallinjaBusMesh,
   createTreeMesh,
   updateHazardBlinkers,
@@ -449,6 +451,40 @@ export class RabatSerkinArena implements GameArena {
         height: 4.5,
         blocksProjectiles: false,
       });
+    }
+
+    // No-Parking & Stop signs around Serkin car park bays + perimeter shrubs
+    for (const [sx, sz, yaw, kind] of [
+      [-21.5, -23.0, 0.35, 'no_parking'],
+      [18.5, -26.5, -0.35, 'no_parking'],
+      [37.5, 14.5, -Math.PI / 2, 'stop'],
+      [-28.5, 11.5, Math.PI / 2, 'stop'],
+    ] as [number, number, number, 'no_parking' | 'stop'][]) {
+      const sign = createStreetSignProp(kind, 1.0);
+      sign.position.set(sx, 0, sz);
+      sign.rotation.y = yaw;
+      this.root.add(sign);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: sx,
+        z: sz,
+        radius: 0.34,
+        label: kind === 'stop' ? 'Stop Sign' : 'No Parking Sign',
+        height: 2.4,
+        blocksProjectiles: false,
+      });
+    }
+
+    for (const [bx, bz, bs] of [
+      [-17.2, -30.5, 1.0],
+      [36.2, -16.5, 1.05],
+      [41.5, -4.5, 1.1],
+      [-31.2, 4.5, 1.0],
+      [37.2, 28.0, 1.1],
+    ] as [number, number, number][]) {
+      const bush = createBushMesh(bs);
+      bush.position.set(bx, 0, bz);
+      this.root.add(bush);
     }
 
     // Pastizzi & Imqaret street stalls around Pjazza Anton Agius curbs

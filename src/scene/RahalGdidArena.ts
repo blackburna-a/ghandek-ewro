@@ -4,11 +4,13 @@ import type { ArenaObstacle, MapId } from '../types';
 import { getAwningTexture, getLimestonePlazaTexture, getMalteseBuildingTexture, getTarmacTexture } from '../utils/textures';
 import {
   type AnimatedNpc,
+  createBushMesh,
   createKioskWithCashier,
   createPastryStallMesh,
   createPoliceBarrier,
   createSimpleNpcMesh,
   createStreetLampMesh,
+  createStreetSignProp,
   createTallinjaBusMesh,
   createTreeMesh,
 } from './ArenaProps';
@@ -436,6 +438,39 @@ export class RahalGdidArena implements GameArena {
         blocksProjectiles: true,
         label: 'Plaza Tree',
       });
+    }
+
+    // Paola square street signs & planter bushes
+    for (const [sx, sz, yaw, kind] of [
+      [-14.5, -24.5, 0.25, 'no_parking'],
+      [14.5, -22.5, -0.35, 'stop'],
+      [24.5, 22.0, Math.PI - 0.35, 'no_parking'],
+    ] as [number, number, number, 'no_parking' | 'stop'][]) {
+      const sign = createStreetSignProp(kind, 1.0);
+      sign.position.set(sx, 0, sz);
+      sign.rotation.y = yaw;
+      this.root.add(sign);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: sx,
+        z: sz,
+        radius: 0.34,
+        label: kind === 'stop' ? 'Stop Sign' : 'No Parking Sign',
+        height: 2.4,
+        blocksProjectiles: false,
+      });
+    }
+
+    for (const [bx, bz, bs] of [
+      [-28.8, -22.5, 1.05],
+      [-28.8, 6.2, 1.05],
+      [-28.8, 26.2, 1.05],
+      [30.0, -13.8, 1.05],
+      [30.0, 12.2, 1.05],
+    ] as [number, number, number][]) {
+      const bush = createBushMesh(bs);
+      bush.position.set(bx, 0, bz);
+      this.root.add(bush);
     }
 
     // Ornate Plaza & Campus Streetlamps + night ground pools

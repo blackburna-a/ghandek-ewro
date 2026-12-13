@@ -137,6 +137,7 @@ export function createDefaultSave(): SaveData {
     defeatedBosses: [],
     activeCheckpoint: null,
     quests: createDefaultQuestsState(),
+    experimentalModels: false,
   };
 }
 
@@ -524,6 +525,7 @@ export function loadSave(): SaveData {
       defeatedBosses: sanitizeStringList(parsed.defeatedBosses) as BeggarType[],
       activeCheckpoint: sanitizeCheckpoint(parsed.activeCheckpoint),
       quests: sanitizeQuestsState(parsed.quests),
+      experimentalModels: Boolean(parsed.experimentalModels),
     };
   } catch {
     return defaults;

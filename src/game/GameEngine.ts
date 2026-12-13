@@ -28,6 +28,7 @@ import {
 import { MAP_CONFIGS } from '../data/maps';
 import { buildKioskShopItems, buildVendorShopItems, RELICS, ROUTE_CHOICES, WEAPONS } from '../data/upgrades';
 import { AssetRegistry } from '../assets/AssetRegistry';
+import { setExperimentalCharacterModelsEnabled } from '../scene/CharacterMeshes';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
 import type { GameArena } from '../scene/ArenaTypes';
 import { VallettaArena } from '../scene/VallettaArena';
@@ -189,6 +190,10 @@ export class GameEngine {
     callbacks: EngineCallbacks
   ) {
     this.saveData = loadSave();
+    setExperimentalCharacterModelsEnabled(Boolean(this.saveData.experimentalModels));
+    if (this.saveData.experimentalModels) {
+      void AssetRegistry.getInstance().preloadKeys(['char_man_base', 'char_woman_base']);
+    }
     this.selectedMap = this.saveData.selectedMap ?? 'valletta';
     this.nightMode = Boolean(this.saveData.nightMode);
     this.callbacks = callbacks;
@@ -532,6 +537,22 @@ export class GameEngine {
     }
     saveProgress(this.saveData);
     this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, this.selectedMap, enabled);
+    this.callbacks.onSaveChanged();
+  }
+
+  setExperimentalModels(enabled: boolean): void {
+    this.saveData.experimentalModels = enabled;
+    setExperimentalCharacterModelsEnabled(enabled);
+    saveProgress(this.saveData);
+    if (enabled) {
+      void AssetRegistry.getInstance().preloadKeys(['char_man_base', 'char_woman_base']);
+    }
+    this.callbacks.onAnnouncement(
+      enabled ? 'Experimental 3D Models Enabled' : 'Classic 3D Models Restored',
+      enabled
+        ? 'Students now use rigged 3D characters — report any visual bugs!'
+        : 'Switched back to classic Mediterranean Mayhem student models.'
+    );
     this.callbacks.onSaveChanged();
   }
 
@@ -1167,6 +1188,7 @@ export class GameEngine {
     this.selectedClass = 'sports';
     this.selectedMap = 'valletta';
     this.nightMode = false;
+    setExperimentalCharacterModelsEnabled(Boolean(this.saveData.experimentalModels));
     document.body.classList.remove('night-mode');
     this.maltaDiorama.setNightMode(false);
     this.effects.setEffectOpacity(this.saveData.effectOpacity);
@@ -2231,6 +2253,7 @@ export class GameEngine {
         const walkSin = Math.sin(t2 * Math.PI * 6) * 0.4;
         this.combat.playerVisual.leftLeg.rotation.x = walkSin;
         this.combat.playerVisual.rightLeg.rotation.x = -walkSin;
+        this.combat.playerVisual.syncRig?.();
       }
 
       const highCam = new THREE.Vector3(sp.x, 38, sp.z - 22);
@@ -2247,6 +2270,7 @@ export class GameEngine {
         if (this.net.role !== 'client') {
           this.combat.playerVisual.leftLeg.rotation.x = 0;
           this.combat.playerVisual.rightLeg.rotation.x = 0;
+          this.combat.playerVisual.syncRig?.();
           this.waveDirector.announceZoneStart(this.run);
           this.effects.spawnSpeechBubble(
             this.combat.playerX,

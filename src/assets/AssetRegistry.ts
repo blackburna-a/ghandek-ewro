@@ -32,15 +32,29 @@ const ASSET_MANIFEST: Record<string, AssetSpec> = {
   // Animals (Quaternius Animals CC0)
   animal_horse: { key: 'animal_horse', url: './models/animals/Horse.glb', targetHeight: 2.0 },
 
-  // Street & Nature (Quaternius CC0)
+  // Street & Nature (Quaternius & Kenney CC0)
   street_lamp: { key: 'street_lamp', url: './models/street/StreetLight.glb', targetHeight: 4.8 },
+  sign_no_parking: { key: 'sign_no_parking', url: './models/street/Sign_NoParking.glb', targetHeight: 2.4 },
+  sign_stop: { key: 'sign_stop', url: './models/street/Sign_Stop.glb', targetHeight: 2.4 },
   nature_tree_1: { key: 'nature_tree_1', url: './models/nature/Tree_1.glb', targetHeight: 4.8 },
+  nature_tree_oak: { key: 'nature_tree_oak', url: './models/nature/Tree_Oak.glb', targetHeight: 5.0 },
+  nature_tree_palm: { key: 'nature_tree_palm', url: './models/nature/Tree_Palm.glb', targetHeight: 6.0 },
+  nature_tree_pine: { key: 'nature_tree_pine', url: './models/nature/Tree_Pine.glb', targetHeight: 5.4 },
+  nature_tree_detailed: { key: 'nature_tree_detailed', url: './models/nature/Tree_Detailed.glb', targetHeight: 4.9 },
   nature_bush_1: { key: 'nature_bush_1', url: './models/nature/Bush_1.glb', targetHeight: 1.2 },
 
   // Modular Character Base (Quaternius Modular CC0)
   char_man_base: { key: 'char_man_base', url: './models/characters/BaseMan.glb', targetHeight: 2.1 },
   char_woman_base: { key: 'char_woman_base', url: './models/characters/BaseWoman.glb', targetHeight: 2.05 },
 };
+
+export const TREE_ASSET_KEYS = [
+  'nature_tree_1',
+  'nature_tree_oak',
+  'nature_tree_palm',
+  'nature_tree_pine',
+  'nature_tree_detailed',
+] as const;
 
 const CORE_PRELOAD_KEYS = ['car_sedan', 'car_taxi', 'car_van', 'car_hatchback', 'animal_horse'];
 const ALL_PROP_PRELOAD_KEYS = [
@@ -52,7 +66,13 @@ const ALL_PROP_PRELOAD_KEYS = [
   'car_suv',
   'animal_horse',
   'street_lamp',
+  'sign_no_parking',
+  'sign_stop',
   'nature_tree_1',
+  'nature_tree_oak',
+  'nature_tree_palm',
+  'nature_tree_pine',
+  'nature_tree_detailed',
   'nature_bush_1',
 ];
 

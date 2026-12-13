@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AssetRegistry } from '../assets/AssetRegistry';
+import { AssetRegistry, TREE_ASSET_KEYS } from '../assets/AssetRegistry';
 import { PALETTE, createStylizedMaterial } from '../data/artDirection';
 import {
   getAwningTexture,
@@ -724,9 +724,19 @@ export function updateHazardBlinkers(hazardMeshes: readonly THREE.Mesh[], elapse
   }
 }
 
-export function createTreeMesh(withPlanter = true, scale = 1.0): THREE.Group {
+let treeVariantCounter = 0;
+
+export function createTreeMesh(
+  withPlanter = true,
+  scale = 1.0,
+  variant?: (typeof TREE_ASSET_KEYS)[number]
+): THREE.Group {
   const g = new THREE.Group();
   g.scale.setScalar(scale);
+
+  const idx = treeVariantCounter++;
+  const chosenKey = variant ?? TREE_ASSET_KEYS[idx % TREE_ASSET_KEYS.length];
+  const yaw = (idx * 1.6180339) % (Math.PI * 2);
 
   if (withPlanter) {
     const planter = new THREE.Mesh(SHARED_GEOS.treePlanter, SHARED_MATS.stonePlanter);
@@ -740,7 +750,7 @@ export function createTreeMesh(withPlanter = true, scale = 1.0): THREE.Group {
   let treeMounted = false;
   const tryMountTree = (): boolean => {
     if (treeMounted) return true;
-    const glbTree = AssetRegistry.getInstance().cloneSync('nature_tree_1', {
+    const glbTree = AssetRegistry.getInstance().cloneSync(chosenKey, {
       castShadow: true,
       receiveShadow: true,
     });
@@ -752,6 +762,7 @@ export function createTreeMesh(withPlanter = true, scale = 1.0): THREE.Group {
       treeFallback = null;
     }
     glbTree.position.y = withPlanter ? 0.68 : 0;
+    glbTree.rotation.y = yaw;
     g.add(glbTree);
     return true;
   };
@@ -780,8 +791,112 @@ export function createTreeMesh(withPlanter = true, scale = 1.0): THREE.Group {
       treeFallback.add(canopy);
     }
     g.add(treeFallback);
-    AssetRegistry.getInstance().whenLoaded('nature_tree_1', () => {
+    AssetRegistry.getInstance().whenLoaded(chosenKey, () => {
       tryMountTree();
+    });
+  }
+  return g;
+}
+
+let bushYawCounter = 0;
+
+/** Stylized low-poly Mediterranean shrub using Bush_1.glb with fallback. */
+export function createBushMesh(scale = 1.0): THREE.Group {
+  const g = new THREE.Group();
+  g.scale.setScalar(scale);
+  const yaw = ((bushYawCounter++) * 2.13) % (Math.PI * 2);
+
+  let fallback: THREE.Group | null = null;
+  let mounted = false;
+  const tryMount = (): boolean => {
+    if (mounted) return true;
+    const glb = AssetRegistry.getInstance().cloneSync('nature_bush_1', {
+      castShadow: true,
+      receiveShadow: true,
+    });
+    if (!glb) return false;
+    mounted = true;
+    if (fallback) {
+      g.remove(fallback);
+      disposeFallbackGroup(fallback);
+      fallback = null;
+    }
+    glb.rotation.y = yaw;
+    g.add(glb);
+    return true;
+  };
+
+  if (!tryMount()) {
+    fallback = new THREE.Group();
+    for (const [bx, by, bz, r, alt] of [
+      [0, 0.42, 0, 0.52, false],
+      [-0.32, 0.3, 0.2, 0.36, true],
+      [0.32, 0.32, -0.18, 0.38, false],
+    ] as [number, number, number, number, boolean][]) {
+      const puff = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(r, 1),
+        alt ? SHARED_MATS.oliveLeafB : SHARED_MATS.oliveLeafA
+      );
+      puff.position.set(bx, by, bz);
+      puff.castShadow = true;
+      fallback.add(puff);
+    }
+    g.add(fallback);
+    AssetRegistry.getInstance().whenLoaded('nature_bush_1', () => {
+      tryMount();
+    });
+  }
+  return g;
+}
+
+/** Maltese roadside regulatory street sign using Sign_NoParking.glb or Sign_Stop.glb. */
+export function createStreetSignProp(kind: 'no_parking' | 'stop', scale = 1.0): THREE.Group {
+  const key = kind === 'stop' ? 'sign_stop' : 'sign_no_parking';
+  const g = new THREE.Group();
+  g.scale.setScalar(scale);
+
+  let fallback: THREE.Group | null = null;
+  let mounted = false;
+  const tryMount = (): boolean => {
+    if (mounted) return true;
+    const glb = AssetRegistry.getInstance().cloneSync(key, {
+      castShadow: true,
+      receiveShadow: true,
+    });
+    if (!glb) return false;
+    mounted = true;
+    if (fallback) {
+      g.remove(fallback);
+      disposeFallbackGroup(fallback);
+      fallback = null;
+    }
+    g.add(glb);
+    return true;
+  };
+
+  if (!tryMount()) {
+    fallback = new THREE.Group();
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 2.2, 8), SHARED_MATS.steel);
+    post.position.y = 1.1;
+    post.castShadow = true;
+    const plateMat = createStylizedMaterial({
+      color: PALETTE.DANGER_RED,
+      roughness: 0.55,
+      shared: true,
+    });
+    const plate = new THREE.Mesh(
+      kind === 'stop'
+        ? new THREE.CylinderGeometry(0.32, 0.32, 0.05, 8)
+        : new THREE.CylinderGeometry(0.3, 0.3, 0.05, 16),
+      plateMat
+    );
+    plate.rotation.x = Math.PI / 2;
+    plate.position.y = 2.08;
+    plate.castShadow = true;
+    fallback.add(post, plate);
+    g.add(fallback);
+    AssetRegistry.getInstance().whenLoaded(key, () => {
+      tryMount();
     });
   }
   return g;

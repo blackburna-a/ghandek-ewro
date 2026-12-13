@@ -4,6 +4,7 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  createBushMesh,
   createMalteseBuilding,
   createParkedCarMesh,
   createPastryStallMesh,
@@ -11,6 +12,7 @@ import {
   createRoadSign,
   createSimpleNpcMesh,
   createStreetLampMesh,
+  createStreetSignProp,
   createTallinjaBusMesh,
   createTreeMesh,
   updateHazardBlinkers,
@@ -331,6 +333,41 @@ export class McastMostaArena implements GameArena {
         height: 4.5,
         blocksProjectiles: false,
       });
+    }
+
+    // Car park Stop / No-Parking signs + border bushes
+    for (const [sx, sz, yaw, kind] of [
+      [-13.5, 29.5, Math.PI - 0.3, 'stop'],
+      [13.5, 29.5, Math.PI + 0.3, 'no_parking'],
+      [-28.5, -16.5, 0.5, 'no_parking'],
+      [28.5, -16.5, -0.5, 'stop'],
+    ] as [number, number, number, 'no_parking' | 'stop'][]) {
+      const sign = createStreetSignProp(kind, 1.0);
+      sign.position.set(sx, 0, sz);
+      sign.rotation.y = yaw;
+      this.root.add(sign);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: sx,
+        z: sz,
+        radius: 0.34,
+        label: kind === 'stop' ? 'Stop Sign' : 'No Parking Sign',
+        height: 2.4,
+        blocksProjectiles: false,
+      });
+    }
+
+    for (const [bx, bz, bs] of [
+      [-32.5, -15.5, 1.05],
+      [32.5, -15.5, 1.05],
+      [-32.5, 8.5, 1.1],
+      [32.5, 8.5, 1.1],
+      [-27.8, 30.2, 1.0],
+      [27.8, 30.2, 1.0],
+    ] as [number, number, number][]) {
+      const bush = createBushMesh(bs);
+      bush.position.set(bx, 0, bz);
+      this.root.add(bush);
     }
 
     // Pastizzi & Imqaret stalls around MCAST Mosta parking lot edges

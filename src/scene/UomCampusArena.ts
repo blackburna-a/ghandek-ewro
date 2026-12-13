@@ -4,12 +4,14 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  createBushMesh,
   createMalteseBuilding,
   createParkedCarMesh,
   createPastryStallMesh,
   createPoliceBarrier,
   createRoadSign,
   createStreetLampMesh,
+  createStreetSignProp,
   createTallinjaBusMesh,
   createTreeMesh,
   updateHazardBlinkers,
@@ -264,6 +266,40 @@ export class UomCampusArena implements GameArena {
       height: 2.8,
       blocksProjectiles: false,
     });
+
+    // Msida Campus ring-road signs & quad perimeter bushes
+    for (const [sx, sz, yaw, kind] of [
+      [10.8, 25.5, -0.35, 'no_parking'],
+      [-23.5, 16.5, 0.55, 'stop'],
+      [23.5, 16.5, -0.55, 'no_parking'],
+    ] as [number, number, number, 'no_parking' | 'stop'][]) {
+      const sign = createStreetSignProp(kind, 1.0);
+      sign.position.set(sx, 0, sz);
+      sign.rotation.y = yaw;
+      this.root.add(sign);
+      this.staticObstacles.push({
+        kind: 'circle',
+        x: sx,
+        z: sz,
+        radius: 0.34,
+        label: kind === 'stop' ? 'Stop Sign' : 'No Parking Sign',
+        height: 2.4,
+        blocksProjectiles: false,
+      });
+    }
+
+    for (const [bx, bz, bs] of [
+      [-20.5, -18.5, 1.05],
+      [20.5, -18.5, 1.05],
+      [-24.2, 8.2, 1.1],
+      [24.2, 8.2, 1.1],
+      [-26.0, 22.8, 1.0],
+      [26.0, 22.8, 1.0],
+    ] as [number, number, number][]) {
+      const bush = createBushMesh(bs);
+      bush.position.set(bx, 0, bz);
+      this.root.add(bush);
+    }
 
     // Surrounding Msida / Tal-Qroqq Maltese townhouses & campus skyline silhouettes (eliminates void edges)
     const balconyPalette = [PALETTE.BALCONY_GREEN, PALETTE.TERRACOTTA, PALETTE.HARBOUR_BLUE];
