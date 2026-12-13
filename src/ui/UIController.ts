@@ -553,26 +553,25 @@ export class UIController {
         <div class="title-primary-stack ui-interactive">
           <button class="btn-primary" id="btn-title-play">PLAY <span class="key-badge">Enter</span></button>
           ${
+            phoneHidden
+              ? ''
+              : `<button type="button" class="phone-pullup-btn ui-interactive" id="btn-title-phone" title="Mowbajl (Tab)">
+            <span class="phone-pullup-notch" aria-hidden="true"></span>
+            <span class="phone-pullup-icon">📱</span>
+            <span class="phone-pullup-text">
+              <strong>Mowbajl</strong>
+              <small>Apps &amp; Gear</small>
+            </span>
+            ${totalNotifs > 0 ? `<span class="phone-pullup-badge">${totalNotifs}</span>` : ''}
+          </button>`
+          }
+          ${
             this.engine.joinRoomInput
               ? `<button class="btn-gold" id="btn-title-join-room">JOIN ROOM ${this.esc(this.engine.joinRoomInput)}</button>`
               : ''
           }
         </div>
       </div>
-
-      ${
-        phoneHidden
-          ? ''
-          : `<button type="button" class="phone-pullup-btn ui-interactive" id="btn-title-phone" title="Mowbajl (Tab)">
-        <span class="phone-pullup-notch" aria-hidden="true"></span>
-        <span class="phone-pullup-icon">📱</span>
-        <span class="phone-pullup-text">
-          <strong>Mowbajl</strong>
-          <small>Apps &amp; Gear</small>
-        </span>
-        ${totalNotifs > 0 ? `<span class="phone-pullup-badge">${totalNotifs}</span>` : ''}
-      </button>`
-      }
     `;
     this.uiRoot.appendChild(wrap);
 
