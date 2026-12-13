@@ -11,7 +11,6 @@ import type {
   HairStyleId,
 } from '../types';
 import { STUDENT_CLASSES } from '../data/config';
-import { AssetRegistry } from '../assets/AssetRegistry';
 import { createStylizedMaterial, disposeObject3D, PALETTE } from '../data/artDirection';
 import { createDefaultClassCustomisation, GEAR_CATALOG } from '../data/items';
 import { getWornFabricTexture } from '../utils/textures';
@@ -23,16 +22,6 @@ import { getWornFabricTexture } from '../utils/textures';
 const sharedGeoCache = new Map<string, THREE.BufferGeometry>();
 const sharedMatCache = new Map<string, THREE.MeshStandardMaterial>();
 const sharedBasicMatCache = new Map<string, THREE.MeshBasicMaterial>();
-
-let experimentalCharacterModels = false;
-
-export function setExperimentalCharacterModelsEnabled(enabled: boolean): void {
-  experimentalCharacterModels = enabled;
-}
-
-export function isExperimentalCharacterModelsEnabled(): boolean {
-  return experimentalCharacterModels;
-}
 
 function sharedGeo<T extends THREE.BufferGeometry>(key: string, factory: () => T): T {
   const existing = sharedGeoCache.get(key);
@@ -1405,414 +1394,6 @@ function buildStudentOutfitAndJewelry(
 // STUDENT CHARACTER BUILDER
 // ============================================================================
 
-function buildStudentAimIndicator(accentColor: number): THREE.Group {
-  const aimIndicator = new THREE.Group();
-  const aimMat = sharedBasicMat(`aimRing:${accentColor.toString(16)}`, () => {
-    return new THREE.MeshBasicMaterial({
-      color: accentColor,
-      transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
-    });
-  });
-  const aimArrowMat = sharedBasicMat(`aimArrow:${accentColor.toString(16)}`, () => {
-    return new THREE.MeshBasicMaterial({
-      color: accentColor,
-      transparent: true,
-      opacity: 0.9,
-    });
-  });
-  const aimRing = new THREE.Mesh(
-    sharedGeo('aimRing', () => new THREE.RingGeometry(0.68, 0.76, 24)),
-    aimMat
-  );
-  aimRing.rotation.x = -Math.PI / 2;
-  aimRing.position.y = 0.03;
-  const aimArrow = new THREE.Mesh(
-    sharedGeo('aimArrow', () => new THREE.ConeGeometry(0.16, 0.36, 10)),
-    aimArrowMat
-  );
-  aimArrow.rotation.x = Math.PI / 2;
-  aimArrow.position.set(0, 0.05, 0.9);
-  aimIndicator.add(aimRing, aimArrow);
-  return aimIndicator;
-}
-
-function buildStudentSkateboard(allowShadow: boolean): {
-  skateboardGroup: THREE.Group;
-  skateboardWheels: THREE.Object3D[];
-} {
-  const skateboardGroup = new THREE.Group();
-  skateboardGroup.visible = false;
-  const deckMat = getStdMat(0xe64833, { emissive: 0x5c140c, roughness: 0.4 });
-  const deck = makeMesh(
-    sharedGeo('skateDeck', () => new THREE.BoxGeometry(0.38, 0.06, 1.08)),
-    deckMat,
-    allowShadow
-  );
-  deck.position.y = 0.14;
-  const grip = makeMesh(
-    sharedGeo('skateGrip', () => new THREE.BoxGeometry(0.32, 0.02, 0.98)),
-    getStdMat(0x161a20, { roughness: 0.9 })
-  );
-  grip.position.y = 0.18;
-  const kickGeo = sharedGeo('skateKick', () => new THREE.BoxGeometry(0.36, 0.05, 0.2));
-  const nose = makeMesh(kickGeo, deckMat);
-  nose.position.set(0, 0.18, 0.58);
-  nose.rotation.x = -0.32;
-  const tail = makeMesh(kickGeo, deckMat);
-  tail.position.set(0, 0.18, -0.58);
-  tail.rotation.x = 0.32;
-
-  const axleGeo = sharedGeo('skateAxle', () => {
-    const g = new THREE.CylinderGeometry(0.028, 0.028, 0.36, 8);
-    g.rotateZ(Math.PI / 2);
-    return g;
-  });
-  const wheelGeo = sharedGeo('skateWheel', () => {
-    const g = new THREE.CylinderGeometry(0.078, 0.078, 0.055, 12);
-    g.rotateZ(Math.PI / 2);
-    return g;
-  });
-  const axleMat = getStdMat(0xc8d2de, { metalness: 0.75 });
-  const wheelMat = getStdMat(0x57d4ff, { emissive: 0x10556e, roughness: 0.28 });
-  const skateboardWheels: THREE.Object3D[] = [];
-  for (const wz of [-0.34, 0.34]) {
-    const axle = makeMesh(axleGeo, axleMat);
-    axle.position.set(0, 0.08, wz);
-    skateboardGroup.add(axle);
-    for (const wx of [-0.18, 0.18]) {
-      const wheel = makeMesh(wheelGeo, wheelMat);
-      wheel.position.set(wx, 0.08, wz);
-      skateboardGroup.add(wheel);
-      skateboardWheels.push(wheel);
-    }
-  }
-  skateboardGroup.add(deck, grip, nose, tail);
-  return { skateboardGroup, skateboardWheels };
-}
-
-function buildStudentCigarette(): { cigaretteGroup: THREE.Group; cigEmber: THREE.Mesh } {
-  const cigaretteGroup = new THREE.Group();
-  cigaretteGroup.visible = false;
-  const cigPaper = makeMesh(
-    sharedGeo('cigPaper', () => new THREE.CylinderGeometry(0.022, 0.022, 0.22, 8)),
-    getStdMat(0xf7f7f5, { roughness: 0.55 })
-  );
-  cigPaper.rotation.x = Math.PI / 2;
-  cigPaper.position.z = 0.11;
-  const cigFilter = makeMesh(
-    sharedGeo('cigFilter', () => new THREE.CylinderGeometry(0.024, 0.024, 0.075, 8)),
-    getStdMat(0xd99b43, { roughness: 0.68 })
-  );
-  cigFilter.rotation.x = Math.PI / 2;
-  cigFilter.position.z = 0.02;
-  const cigEmber = new THREE.Mesh(
-    sharedGeo('cigEmber', () => new THREE.SphereGeometry(0.032, 8, 8)),
-    sharedBasicMat('cigEmberMat', () => new THREE.MeshBasicMaterial({ color: 0xff5a1f }))
-  );
-  cigEmber.position.z = 0.225;
-  cigaretteGroup.add(cigPaper, cigFilter, cigEmber);
-  return { cigaretteGroup, cigEmber };
-}
-
-function attachClassOrSlotHeadgear(
-  targetHead: THREE.Group,
-  classId: ClassId,
-  cfg: (typeof STUDENT_CLASSES)[ClassId],
-  gearSpecs: Partial<Record<EquipSlot, CosmeticVisualSpec>>,
-  allowShadow: boolean
-): void {
-  const hatSpec = gearSpecs.hat;
-  if (hatSpec) {
-    buildHatAccessory(
-      targetHead,
-      hatSpec.style,
-      hatSpec.primaryColor,
-      hatSpec.accentColor ?? cfg.accentColor,
-      allowShadow
-    );
-  } else {
-    if (classId === 'ict') {
-      buildHatAccessory(targetHead, 'headphones', cfg.primaryColor, cfg.accentColor, allowShadow);
-    } else if (classId === 'art') {
-      buildHatAccessory(targetHead, 'beret', cfg.accentColor, cfg.primaryColor, allowShadow);
-    } else if (classId === 'sports') {
-      buildHatAccessory(targetHead, 'headband', cfg.primaryColor, cfg.accentColor, allowShadow);
-    } else if (classId === 'maritime') {
-      buildHatAccessory(targetHead, 'inspector_cap', 0xf7f5f0, 0x162436, allowShadow);
-    } else if (classId === 'agriculture') {
-      buildHatAccessory(targetHead, 'straw_hat', 0xe5c375, 0x5a7d32, allowShadow);
-    }
-  }
-
-  const glassesSpec = gearSpecs.glasses;
-  if (glassesSpec) {
-    buildGlassesAccessory(
-      targetHead,
-      glassesSpec.style,
-      glassesSpec.primaryColor,
-      glassesSpec.accentColor ?? cfg.accentColor
-    );
-  } else if (classId === 'science') {
-    buildGlassesAccessory(targetHead, 'goggles', cfg.primaryColor, cfg.accentColor);
-  }
-}
-
-interface DrivenBoneBinding {
-  bone: THREE.Object3D;
-  restQuat: THREE.Quaternion;
-  axisX: THREE.Vector3;
-  axisY: THREE.Vector3;
-  axisZ: THREE.Vector3;
-}
-
-function createExperimentalStudentMesh(
-  classId: ClassId,
-  cust: ClassCustomisation,
-  gearSpecs: Partial<Record<EquipSlot, CosmeticVisualSpec>>,
-  cfg: (typeof STUDENT_CLASSES)[ClassId],
-  allowShadow: boolean
-): CharacterVisualHandle | null {
-  const feminine =
-    cust.hairStyle === 'ponytail' || cust.hairStyle === 'wavy';
-  const modelKey = feminine ? 'char_woman_base' : 'char_man_base';
-  const glbModel = AssetRegistry.getInstance().cloneSync(modelKey, {
-    castShadow: allowShadow,
-    receiveShadow: allowShadow,
-  });
-  if (!glbModel) {
-    void AssetRegistry.getInstance().preloadKeys(['char_man_base', 'char_woman_base']);
-    return null;
-  }
-
-  const root = new THREE.Group();
-  const bodyGroup = new THREE.Group();
-  root.add(bodyGroup);
-  bodyGroup.add(glbModel);
-
-  const outfitPrimary = gearSpecs.outfit?.primaryColor ?? cfg.primaryColor;
-  const outfitAccent = gearSpecs.outfit?.accentColor ?? cfg.accentColor;
-  const shoePrimary = gearSpecs.footwear?.primaryColor ?? 0x242932;
-
-  const bones = new Map<string, THREE.Object3D>();
-  const flashMaterials: THREE.MeshStandardMaterial[] = [];
-
-  glbModel.traverse((obj) => {
-    if (obj.name) bones.set(obj.name, obj);
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.material) return;
-
-    const applyInstanceMat = (orig: THREE.Material): THREE.Material => {
-      const clonedMat = orig.clone();
-      clonedMat.userData.shared = false;
-      if (clonedMat instanceof THREE.MeshStandardMaterial) {
-        const matName = (clonedMat.name || '').toLowerCase();
-        const meshName = (mesh.name || '').toLowerCase();
-        if (matName.includes('skin')) {
-          clonedMat.color.setHex(cust.skinTone);
-        } else if (matName.includes('hair')) {
-          clonedMat.color.setHex(cust.hairColor);
-        } else if (meshName.includes('feet') || matName === 'brown') {
-          clonedMat.color.setHex(shoePrimary);
-        } else if (meshName.includes('legs')) {
-          clonedMat.color.setHex(matName === 'grey' ? 0x223346 : 0x283e56);
-        } else if (
-          matName === 'purple' ||
-          matName === 'orange' ||
-          (meshName.includes('body') && (matName === 'white' || matName === 'grey'))
-        ) {
-          clonedMat.color.setHex(outfitPrimary);
-        } else if (matName === 'lightblue') {
-          clonedMat.color.setHex(outfitAccent);
-        }
-        flashMaterials.push(clonedMat);
-      }
-      return clonedMat;
-    };
-
-    mesh.material = Array.isArray(mesh.material)
-      ? mesh.material.map(applyInstanceMat)
-      : applyInstanceMat(mesh.material);
-  });
-
-  // Compute bone axes & world-scale-compensated equipment sockets in rest pose
-  bodyGroup.updateMatrixWorld(true);
-
-  const createBoneSocket = (bone: THREE.Object3D): THREE.Group => {
-    const bs = new THREE.Vector3();
-    const bq = new THREE.Quaternion();
-    bone.getWorldScale(bs);
-    bone.getWorldQuaternion(bq);
-    const socket = new THREE.Group();
-    socket.scale.set(
-      1 / Math.max(0.0001, bs.x),
-      1 / Math.max(0.0001, bs.y),
-      1 / Math.max(0.0001, bs.z)
-    );
-    socket.quaternion.copy(bq).invert();
-    bone.add(socket);
-    return socket;
-  };
-
-  const makeBinding = (name: string): DrivenBoneBinding | null => {
-    const bone = bones.get(name);
-    if (!bone || !bone.parent) return null;
-    const pqInv = bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
-    return {
-      bone,
-      restQuat: bone.quaternion.clone(),
-      axisX: new THREE.Vector3(1, 0, 0).applyQuaternion(pqInv).normalize(),
-      axisY: new THREE.Vector3(0, 1, 0).applyQuaternion(pqInv).normalize(),
-      axisZ: new THREE.Vector3(0, 0, 1).applyQuaternion(pqInv).normalize(),
-    };
-  };
-
-  // Attach Hat, Glasses, and Cigarette onto the rigged Head bone
-  const { cigaretteGroup, cigEmber } = buildStudentCigarette();
-  const headBone = bones.get('Head');
-  if (headBone) {
-    const headSocket = createBoneSocket(headBone);
-
-    const hatMount = new THREE.Group();
-    hatMount.position.set(0, 0.08, 0.035);
-    hatMount.scale.setScalar(0.68);
-    if (gearSpecs.hat || classId === 'ict' || classId === 'art' || classId === 'sports' || classId === 'maritime' || classId === 'agriculture') {
-      const dummyGlassesOnly = { ...gearSpecs, glasses: undefined };
-      attachClassOrSlotHeadgear(hatMount, classId === 'science' ? 'business' : classId, cfg, dummyGlassesOnly, allowShadow);
-      headSocket.add(hatMount);
-    }
-
-    const glassesMount = new THREE.Group();
-    glassesMount.position.set(0, 0.085, -0.055);
-    glassesMount.scale.set(0.58, 0.65, 0.68);
-    if (gearSpecs.glasses) {
-      buildGlassesAccessory(
-        glassesMount,
-        gearSpecs.glasses.style,
-        gearSpecs.glasses.primaryColor,
-        gearSpecs.glasses.accentColor ?? cfg.accentColor
-      );
-      headSocket.add(glassesMount);
-    } else if (classId === 'science') {
-      buildGlassesAccessory(glassesMount, 'goggles', cfg.primaryColor, cfg.accentColor);
-      headSocket.add(glassesMount);
-    }
-
-    cigaretteGroup.position.set(0.04, 0.035, 0.145);
-    cigaretteGroup.rotation.set(0.18, 0.18, 0);
-    headSocket.add(cigaretteGroup);
-  } else {
-    cigaretteGroup.position.set(0.06, 1.5, 0.255);
-    cigaretteGroup.rotation.set(0.18, 0.18, 0);
-    bodyGroup.add(cigaretteGroup);
-  }
-
-  // Attach Outfit overlays, Jewelry & Backpack onto Chest bone
-  const chestBone = bones.get('Chest') ?? bones.get('Torso');
-  if (chestBone) {
-    const chestSocket = createBoneSocket(chestBone);
-    const chestInner = new THREE.Group();
-    chestInner.position.set(0, -1.36, 0.02);
-    buildStudentOutfitAndJewelry(chestInner, gearSpecs.outfit, gearSpecs.jewelry, cfg.accentColor);
-    buildStudentBackpack(chestInner, gearSpecs.backpack, cfg.accentColor, allowShadow);
-    chestSocket.add(chestInner);
-  }
-
-  // Attach Class Weapon onto rigged Right Hand bone
-  const handR = bones.get('Hand.R');
-  if (handR) {
-    const handSocket = createBoneSocket(handR);
-    const weaponMount = new THREE.Group();
-    weaponMount.position.set(0, 0.36, 0.02);
-    weaponMount.scale.setScalar(0.84);
-    attachClassWeaponProp(weaponMount, classId, allowShadow);
-    handSocket.add(weaponMount);
-  }
-
-  addGroundShadow(root, 0.64, 0.28);
-  const aimIndicator = buildStudentAimIndicator(cfg.accentColor);
-  root.add(aimIndicator);
-
-  const { skateboardGroup, skateboardWheels } = buildStudentSkateboard(allowShadow);
-  root.add(skateboardGroup);
-
-  // Proxy limb nodes driven by CombatSystem / ClientMirror / GameEngine; syncRig applies them onto bones
-  const leftLeg = new THREE.Group();
-  const rightLeg = new THREE.Group();
-  const leftArm = new THREE.Group();
-  const rightArm = new THREE.Group();
-
-  const bTorso = makeBinding('Torso');
-  const bUpperArmL = makeBinding('UpperArm.L');
-  const bLowerArmL = makeBinding('LowerArm.L');
-  const bUpperArmR = makeBinding('UpperArm.R');
-  const bLowerArmR = makeBinding('LowerArm.R');
-  const bUpperLegL = makeBinding('UpperLeg.L');
-  const bLowerLegL = makeBinding('LowerLeg.L');
-  const bUpperLegR = makeBinding('UpperLeg.R');
-  const bLowerLegR = makeBinding('LowerLeg.R');
-
-  const qTemp = new THREE.Quaternion();
-  const qRot = new THREE.Quaternion();
-  const applyBoneDelta = (
-    binding: DrivenBoneBinding | null,
-    rx: number,
-    ry: number,
-    rz: number
-  ): void => {
-    if (!binding) return;
-    qRot.identity();
-    if (rz !== 0) {
-      qTemp.setFromAxisAngle(binding.axisZ, rz);
-      qRot.premultiply(qTemp);
-    }
-    if (ry !== 0) {
-      qTemp.setFromAxisAngle(binding.axisY, ry);
-      qRot.premultiply(qTemp);
-    }
-    if (rx !== 0) {
-      qTemp.setFromAxisAngle(binding.axisX, rx);
-      qRot.premultiply(qTemp);
-    }
-    binding.bone.quaternion.copy(qRot).multiply(binding.restQuat);
-  };
-
-  const syncRig = (): void => {
-    // Lower T-pose arms down naturally along torso sides, then apply animation offsets
-    applyBoneDelta(bUpperArmL, leftArm.rotation.x, leftArm.rotation.y, -1.16 + leftArm.rotation.z);
-    applyBoneDelta(bUpperArmR, rightArm.rotation.x - leftArm.rotation.x * 0.45, rightArm.rotation.y, 1.16 + rightArm.rotation.z);
-    applyBoneDelta(bLowerArmL, 0, -0.26, 0);
-    applyBoneDelta(bLowerArmR, 0, 0.26, 0);
-
-    applyBoneDelta(bUpperLegL, leftLeg.rotation.x, 0, 0);
-    applyBoneDelta(bUpperLegR, rightLeg.rotation.x, 0, 0);
-    applyBoneDelta(bLowerLegL, Math.max(0, leftLeg.rotation.x) * 0.68, 0, 0);
-    applyBoneDelta(bLowerLegR, Math.max(0, rightLeg.rotation.x) * 0.68, 0, 0);
-    applyBoneDelta(bTorso, Math.abs(leftLeg.rotation.x) * 0.08, leftLeg.rotation.x * 0.14, 0);
-  };
-  syncRig();
-
-  const baseEmissives = flashMaterials.map((m) => m.emissive.getHex());
-
-  return {
-    root,
-    bodyGroup,
-    leftArm,
-    rightArm,
-    leftLeg,
-    rightLeg,
-    aimIndicator,
-    skateboardGroup,
-    skateboardWheels,
-    cigaretteGroup,
-    cigEmber,
-    flashMaterials,
-    baseEmissives,
-    syncRig,
-  };
-}
-
 /**
  * Mediterranean Mayhem organic stylized Maltese MCAST student with rounded CapsuleGeometry
  * torso & limbs, expressive SphereGeometry head, full hair/face customisation, dual-layer
@@ -1837,11 +1418,6 @@ export function createStudentMesh(
   const gearSpecs = resolveEffectiveGearSpecs(cust);
   const allowShadow = !isMobileViewport();
 
-  if (experimentalCharacterModels) {
-    const expHandle = createExperimentalStudentMesh(classId, cust, gearSpecs, cfg, allowShadow);
-    if (expHandle) return expHandle;
-  }
-
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -1862,7 +1438,36 @@ export function createStudentMesh(
 
   addGroundShadow(root, 0.64, 0.28);
 
-  const aimIndicator = buildStudentAimIndicator(cfg.accentColor);
+  // Aim indicator on ground
+  const aimIndicator = new THREE.Group();
+  const aimMat = sharedBasicMat(`aimRing:${cfg.accentColor.toString(16)}`, () => {
+    return new THREE.MeshBasicMaterial({
+      color: cfg.accentColor,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+    });
+  });
+  const aimArrowMat = sharedBasicMat(`aimArrow:${cfg.accentColor.toString(16)}`, () => {
+    return new THREE.MeshBasicMaterial({
+      color: cfg.accentColor,
+      transparent: true,
+      opacity: 0.9,
+    });
+  });
+  const aimRing = new THREE.Mesh(
+    sharedGeo('aimRing', () => new THREE.RingGeometry(0.68, 0.76, 24)),
+    aimMat
+  );
+  aimRing.rotation.x = -Math.PI / 2;
+  aimRing.position.y = 0.03;
+  const aimArrow = new THREE.Mesh(
+    sharedGeo('aimArrow', () => new THREE.ConeGeometry(0.16, 0.36, 10)),
+    aimArrowMat
+  );
+  aimArrow.rotation.x = Math.PI / 2;
+  aimArrow.position.set(0, 0.05, 0.9);
+  aimIndicator.add(aimRing, aimArrow);
   root.add(aimIndicator);
 
   // Legs (rounded CapsuleGeometry + Sphere/Box sneakers)
@@ -2013,13 +1618,79 @@ export function createStudentMesh(
   attachClassWeaponProp(rightArm, classId, allowShadow);
   bodyGroup.add(leftArm, rightArm);
 
-  const { skateboardGroup, skateboardWheels } = buildStudentSkateboard(allowShadow);
+  // Skateboard mesh attached at feet (hidden unless riding Skateboard buff)
+  const skateboardGroup = new THREE.Group();
+  skateboardGroup.visible = false;
+  const deckMat = getStdMat(0xe64833, { emissive: 0x5c140c, roughness: 0.4 });
+  const deck = makeMesh(
+    sharedGeo('skateDeck', () => new THREE.BoxGeometry(0.38, 0.06, 1.08)),
+    deckMat,
+    allowShadow
+  );
+  deck.position.y = 0.14;
+  const grip = makeMesh(
+    sharedGeo('skateGrip', () => new THREE.BoxGeometry(0.32, 0.02, 0.98)),
+    getStdMat(0x161a20, { roughness: 0.9 })
+  );
+  grip.position.y = 0.18;
+  const kickGeo = sharedGeo('skateKick', () => new THREE.BoxGeometry(0.36, 0.05, 0.2));
+  const nose = makeMesh(kickGeo, deckMat);
+  nose.position.set(0, 0.18, 0.58);
+  nose.rotation.x = -0.32;
+  const tail = makeMesh(kickGeo, deckMat);
+  tail.position.set(0, 0.18, -0.58);
+  tail.rotation.x = 0.32;
+
+  const axleGeo = sharedGeo('skateAxle', () => {
+    const g = new THREE.CylinderGeometry(0.028, 0.028, 0.36, 8);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  });
+  const wheelGeo = sharedGeo('skateWheel', () => {
+    const g = new THREE.CylinderGeometry(0.078, 0.078, 0.055, 12);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  });
+  const axleMat = getStdMat(0xc8d2de, { metalness: 0.75 });
+  const wheelMat = getStdMat(0x57d4ff, { emissive: 0x10556e, roughness: 0.28 });
+  const skateboardWheels: THREE.Object3D[] = [];
+  for (const wz of [-0.34, 0.34]) {
+    const axle = makeMesh(axleGeo, axleMat);
+    axle.position.set(0, 0.08, wz);
+    skateboardGroup.add(axle);
+    for (const wx of [-0.18, 0.18]) {
+      const wheel = makeMesh(wheelGeo, wheelMat);
+      wheel.position.set(wx, 0.08, wz);
+      skateboardGroup.add(wheel);
+      skateboardWheels.push(wheel);
+    }
+  }
+  skateboardGroup.add(deck, grip, nose, tail);
   root.add(skateboardGroup);
 
   // Lit Cigarette prop near mouth (hidden unless Smoking buff active)
-  const { cigaretteGroup, cigEmber } = buildStudentCigarette();
+  const cigaretteGroup = new THREE.Group();
   cigaretteGroup.position.set(0.06, 1.5, 0.255);
   cigaretteGroup.rotation.set(0.18, 0.18, 0);
+  cigaretteGroup.visible = false;
+  const cigPaper = makeMesh(
+    sharedGeo('cigPaper', () => new THREE.CylinderGeometry(0.022, 0.022, 0.22, 8)),
+    getStdMat(0xf7f7f5, { roughness: 0.55 })
+  );
+  cigPaper.rotation.x = Math.PI / 2;
+  cigPaper.position.z = 0.11;
+  const cigFilter = makeMesh(
+    sharedGeo('cigFilter', () => new THREE.CylinderGeometry(0.024, 0.024, 0.075, 8)),
+    getStdMat(0xd99b43, { roughness: 0.68 })
+  );
+  cigFilter.rotation.x = Math.PI / 2;
+  cigFilter.position.z = 0.02;
+  const cigEmber = new THREE.Mesh(
+    sharedGeo('cigEmber', () => new THREE.SphereGeometry(0.032, 8, 8)),
+    sharedBasicMat('cigEmberMat', () => new THREE.MeshBasicMaterial({ color: 0xff5a1f }))
+  );
+  cigEmber.position.z = 0.225;
+  cigaretteGroup.add(cigPaper, cigFilter, cigEmber);
   bodyGroup.add(cigaretteGroup);
 
   const flashMaterials = [shirtMat, skinMat, accentMat];

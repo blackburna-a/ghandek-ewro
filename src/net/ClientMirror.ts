@@ -630,8 +630,6 @@ export class ClientMirror {
         }
       }
 
-      p.visual.syncRig?.();
-
       if (smoking) {
         p.smokePuffTimer -= dt;
         if (p.smokePuffTimer <= 0) {

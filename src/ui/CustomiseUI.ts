@@ -650,9 +650,6 @@ function createCharacterStage(
     }
 
     studentVisual.bodyGroup.rotation.y = savedYaw;
-    studentVisual.leftArm.rotation.x = Math.sin(now * 0.0022) * 0.06;
-    studentVisual.rightArm.rotation.x = -Math.sin(now * 0.0022) * 0.06;
-    studentVisual.syncRig?.();
     pedestalGroup.rotation.y += dt * 0.42;
 
     if (!contextLost) {

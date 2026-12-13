@@ -2920,8 +2920,6 @@ export class CombatSystem {
       vis.bodyGroup.position.y = Math.abs(Math.sin(walkPhase)) * 0.08;
     }
 
-    vis.syncRig?.();
-
     for (let i = 0; i < vis.flashMaterials.length; i++) {
       vis.flashMaterials[i].emissive.setHex(flash ? 0xffffff : vis.baseEmissives[i]);
     }

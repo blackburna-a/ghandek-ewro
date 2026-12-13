@@ -575,7 +575,6 @@ export interface SaveData {
   defeatedBosses: BeggarType[];
   activeCheckpoint: RunCheckpoint | null;
   quests: QuestsSaveState;
-  experimentalModels: boolean;
 }
 
 export interface CircleCollider {
@@ -616,7 +615,6 @@ export interface CharacterVisualHandle {
   cigEmber?: THREE.Mesh;
   flashMaterials: THREE.MeshStandardMaterial[];
   baseEmissives: number[];
-  syncRig?: () => void;
 }
 
 export interface BeggarEntity {
