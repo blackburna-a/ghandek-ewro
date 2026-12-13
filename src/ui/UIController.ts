@@ -2496,7 +2496,7 @@ export class UIController {
     }
 
     if (this.hudBuffsWrap) {
-      const buffEntries: Array<{ key: string; icon: string; desc: string; border?: string }> = [];
+      const buffEntries: Array<{ key: string; icon: string; desc: string; border?: string; badge?: string }> = [];
       if (run.scooterSpeedTimer > 0) {
         buffEntries.push({ key: 'scooter', icon: '🛴', desc: `E-Scooter: +85% Speed (${Math.ceil(run.scooterSpeedTimer)}s)` });
       }
@@ -2514,49 +2514,86 @@ export class UIController {
       if (run.activeMealBuff) {
         buffEntries.push({ key: 'meal', icon: '🍽️', desc: `${run.activeMealBuff.dishName} (${QUALITY_META[run.activeMealBuff.quality].label})` });
       }
+      const activeSetLines: string[] = [];
+      let maxSetTier = 0;
       for (const [setId, cnt] of Object.entries(run.activeSetCounts) as [SetTagId, number][]) {
         if (cnt >= 2) {
           const sDef = SET_BONUSES[setId];
-          buffEntries.push({
-            key: `set_${setId}_${cnt >= 3 ? 3 : 2}`,
-            icon: cnt >= 3 ? '🌟' : '★',
-            desc: `${sDef.name} (${cnt >= 3 ? '3pc' : '2pc'}): ${cnt >= 3 ? sDef.threePieceDesc : sDef.twoPieceDesc}`,
-            border: cnt >= 3 ? '#ffd94a' : sDef.color,
-          });
+          const tier = cnt >= 4 ? 4 : cnt >= 3 ? 3 : 2;
+          maxSetTier = Math.max(maxSetTier, tier);
+          const tierDesc = tier === 4 ? sDef.fourPieceDesc : tier === 3 ? sDef.threePieceDesc : sDef.twoPieceDesc;
+          activeSetLines.push(`${sDef.name} (${tier}pc): ${tierDesc}`);
         }
       }
+      if (activeSetLines.length > 0) {
+        buffEntries.push({
+          key: `sets_${maxSetTier}_${activeSetLines.length}`,
+          icon: maxSetTier >= 3 ? '🌟' : '★',
+          badge: activeSetLines.length > 1 ? String(activeSetLines.length) : undefined,
+          desc: activeSetLines.join('\n'),
+          border: maxSetTier >= 3 ? '#ffd94a' : '#4cc9a7',
+        });
+      }
       if (run.ozSofraDeals.length > 0) {
-        buffEntries.push({ key: 'oz', icon: '🥙', desc: `${run.ozSofraDeals.length} Oz Sofra Kebab Pact(s) active` });
+        buffEntries.push({
+          key: 'oz',
+          icon: '🥙',
+          badge: run.ozSofraDeals.length > 1 ? String(run.ozSofraDeals.length) : undefined,
+          desc: `${run.ozSofraDeals.length} Oz Sofra Kebab Pact(s) active`,
+        });
       }
       if (run.cursedDeals.length > 0) {
         const names = run.cursedDeals.map((id) => CURSED_DEALS.find((d) => d.id === id)?.name ?? id).join(', ');
-        buffEntries.push({ key: 'tm_curse', icon: '🚧', desc: `TM Cursed Deals: ${names}`, border: '#317c9c' });
+        buffEntries.push({
+          key: 'tm_curse',
+          icon: '🚧',
+          badge: run.cursedDeals.length > 1 ? String(run.cursedDeals.length) : undefined,
+          desc: `TM Cursed Deals: ${names}`,
+          border: '#317c9c',
+        });
       }
       if (run.endlessEscalations.length > 0) {
         const names = run.endlessEscalations.map((id) => ENDLESS_ESCALATIONS.find((e) => e.id === id)?.name ?? id).join(', ');
-        buffEntries.push({ key: 'esc', icon: '🔥', desc: `Endless Escalations: ${names}`, border: '#d94f45' });
+        buffEntries.push({
+          key: 'esc',
+          icon: '🔥',
+          badge: run.endlessEscalations.length > 1 ? String(run.endlessEscalations.length) : undefined,
+          desc: `Endless Escalations: ${names}`,
+          border: '#d94f45',
+        });
       }
       if (run.equippedCardMods.length > 0) {
         const names = run.equippedCardMods.map((id) => TAL_LINJA_MODS[id]?.name ?? id).join(', ');
-        buffEntries.push({ key: 'mods', icon: '💳', desc: `Tal-Linja Mods: ${names}`, border: '#4cc9a7' });
+        buffEntries.push({
+          key: 'mods',
+          icon: '💳',
+          badge: run.equippedCardMods.length > 1 ? String(run.equippedCardMods.length) : undefined,
+          desc: `Tal-Linja Mods: ${names}`,
+          border: '#4cc9a7',
+        });
       }
       if (run.coopUniqueClasses > 1) {
         buffEntries.push({ key: 'coop', icon: '🎓', desc: `Co-op Squad Bonus: +${(run.coopUniqueClasses - 1) * 5}% DMG & EXP` });
       }
       if (run.activeSynergies.length > 0) {
-        buffEntries.push({ key: 'syn', icon: '⚡', desc: `${run.activeSynergies.length} Weapon Synergy bonus active` });
+        buffEntries.push({
+          key: 'syn',
+          icon: '⚡',
+          badge: run.activeSynergies.length > 1 ? String(run.activeSynergies.length) : undefined,
+          desc: `${run.activeSynergies.length} Weapon Synergy bonus active`,
+        });
       }
       if (this.engine.gamepadConnected) {
         buffEntries.push({ key: 'pad', icon: '🎮', desc: 'Gamepad Connected' });
       }
 
-      const buffSig = buffEntries.map((b) => `${b.key}:${b.desc}`).join('|');
+      const buffSig = buffEntries.map((b) => `${b.key}:${b.badge ?? ''}:${b.desc}`).join('|');
       if (buffSig !== this.lastBuffSignature) {
         this.lastBuffSignature = buffSig;
         this.hudBuffsWrap.innerHTML = buffEntries
           .map(
             (b) =>
-              `<button type="button" class="hud-buff-chip" data-buff-key="${this.esc(b.key)}" data-buff-desc="${this.esc(b.desc)}" ${b.border ? `style="border-color:${b.border}"` : ''}>${b.icon}</button>`
+              `<button type="button" class="hud-buff-chip" data-buff-key="${this.esc(b.key)}" data-buff-desc="${this.esc(b.desc)}" ${b.border ? `style="border-color:${b.border}"` : ''}>${b.icon}${b.badge ? `<span class="hud-buff-badge">${this.esc(b.badge)}</span>` : ''}</button>`
           )
           .join('');
         this.hudBuffsWrap.querySelectorAll<HTMLButtonElement>('.hud-buff-chip').forEach((chip) => {
@@ -2723,7 +2760,7 @@ export class UIController {
             return `
               <div class="slot-pill ${isEvo ? 'evo' : ''}">
                 <img class="slot-icon-img" src="${iconSrc}" alt="${this.esc(def.name)}" />
-                <span>${def.name.split(' ')[0]} Lv.${lv}</span>
+                <span><span class="desktop-only">${this.esc(def.name.split(' ')[0])} </span>Lv.${lv}</span>
                 <div class="slot-tooltip">
                   <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(title)}</div>
                   <div style="font-size:11px;color:#34d6c4;margin:2px 0">DMG ${Math.round(spec.damage * run.getWeaponEffectiveMult(id))} • CD ${spec.cooldown.toFixed(2)}s • Count ${spec.count}</div>

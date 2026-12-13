@@ -1101,6 +1101,7 @@ body,
   flex-wrap: wrap;
 }
 .hud-buff-chip {
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -1115,6 +1116,22 @@ body,
   padding: 0;
   touch-action: manipulation;
 }
+.hud-buff-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #102033;
+  border: 1px solid #dfaf39;
+  color: #ffd94a;
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 11px;
+  text-align: center;
+}
 .hud-buff-popover {
   padding: 6px 10px;
   border-radius: 9px;
@@ -1124,6 +1141,8 @@ body,
   font-size: 11.5px;
   font-weight: 700;
   max-width: 240px;
+  white-space: pre-line;
+  text-align: left;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
 }
 .hud-icon-toggle {
@@ -2230,14 +2249,35 @@ body.is-touch .hud-bottom {
       calc(6px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
   }
   .hud-top {
-    gap: 5px;
+    display: grid;
+    grid-template-columns: minmax(78px, 100px) minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 4px;
   }
   .hud-panel {
     padding: 5px 7px;
     border-radius: 9px;
   }
   .hud-left-col {
+    max-width: 100px;
     gap: 4px;
+  }
+  .hud-buffs-icons {
+    gap: 3px;
+    max-width: 98px;
+  }
+  .hud-buff-chip {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .hud-buff-popover {
+    position: fixed;
+    top: calc(66px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
+    max-width: min(260px, 84vw);
+    z-index: 35;
   }
   .hud-euro-pill {
     padding: 4px 9px 4px 5px;
@@ -2282,12 +2322,36 @@ body.is-touch .hud-bottom {
 
 .hud-center {
     min-width: 0;
-    flex: 1;
-    gap: 4px;
+    width: 100%;
+    align-items: center;
+    gap: 3px;
   }
   .zone-banner {
-    min-width: 96px;
-    padding: 4px 8px;
+    min-width: 0;
+    width: 100%;
+    max-width: 158px;
+    padding: 4px 6px;
+  }
+  .hud-objective-banner,
+  .hud-weather-banner {
+    width: 100%;
+    max-width: 162px;
+    min-width: 0;
+    padding: 3px 6px;
+    font-size: 9.5px;
+    line-height: 1.2;
+    margin-top: 2px;
+  }
+  .hud-center .toast-banner {
+    position: fixed;
+    top: calc(92px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(86vw, 310px);
+    margin-top: 0;
+    padding: 6px 12px;
+    z-index: 25;
+    pointer-events: none;
   }
   .zone-name {
     font-size: 10.5px;
@@ -2360,11 +2424,18 @@ body.is-touch .hud-bottom {
   }
   .hud-toggles {
     gap: 3px;
+    justify-content: flex-end;
   }
   .hud-toggles .icon-btn {
-    padding: 4px 6px;
-    font-size: 9.5px;
+    min-width: 24px;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    font-size: 12px;
     border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     white-space: nowrap;
   }
   .controls-hint {
@@ -2376,28 +2447,32 @@ body.is-touch .hud-bottom {
     margin-bottom: 0;
   }
   .loadout-bar {
-    padding: 3px 6px;
-    gap: 4px;
+    flex-direction: column;
+    align-items: center;
+    padding: 3px 5px;
+    gap: 3px;
     border-radius: 10px;
-    flex-wrap: wrap;
-    justify-content: center;
-    max-width: 96vw;
+    max-width: 98vw;
   }
   .loadout-divider {
     display: none;
   }
   .loadout-group {
+    flex-wrap: nowrap;
+    justify-content: center;
     gap: 3px;
+    max-width: 100%;
   }
   .loadout-group-label {
     font-size: 8.5px;
     margin-right: 1px;
   }
   .slot-pill {
-    padding: 2px 5px;
-    gap: 3px;
+    padding: 2px 4px;
+    gap: 2px;
     border-radius: 6px;
-    font-size: 9.5px;
+    font-size: 9px;
+    white-space: nowrap;
   }
   .slot-pill.empty-slot {
     width: 20px;
@@ -2439,7 +2514,7 @@ body.is-touch .hud-bottom {
   /* Touch Controls */
   .touch-actions {
     left: calc(12px + env(safe-area-inset-left));
-    bottom: calc(96px + env(safe-area-inset-bottom));
+    bottom: calc(104px + env(safe-area-inset-bottom));
     gap: 8px;
   }
   .touch-controls.swapped .touch-actions {
@@ -2458,7 +2533,7 @@ body.is-touch .hud-bottom {
   .touch-joystick-zone {
     width: 46vw;
     height: 36vh;
-    bottom: calc(88px + env(safe-area-inset-bottom));
+    bottom: calc(96px + env(safe-area-inset-bottom));
     padding-right: calc(16px + env(safe-area-inset-right));
     padding-bottom: 10px;
   }
@@ -4486,7 +4561,9 @@ body.is-touch .hud-bottom {
   color: #f4e9d4;
   font-size: 11.5px;
   font-weight: 800;
-  min-width: 190px;
+  min-width: 0;
+  max-width: 240px;
+  width: fit-content;
   text-align: center;
 }
 
