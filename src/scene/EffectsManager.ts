@@ -753,11 +753,13 @@ interface FloatingTextRef {
 interface StampedeHorseUnit {
   group: THREE.Group;
   legs: THREE.Mesh[];
+  wheels: THREE.Object3D[];
   mixer: THREE.AnimationMixer | null;
   phaseOffset: number;
   x: number;
   z: number;
   angle: number;
+  yaw: number;
 }
 
 interface KarozzinStampedeEffect {
@@ -802,6 +804,7 @@ interface ApartmentDropEffect {
   group: THREE.Group;
   building: THREE.Group;
   ring: THREE.Mesh;
+  shadowDisc: THREE.Mesh;
   debris: ApartmentDebrisChunk[];
   dustClouds: DustCloudPuff[];
   x: number;
@@ -809,9 +812,11 @@ interface ApartmentDropEffect {
   elapsed: number;
   warnDur: number;
   fallDur: number;
+  landHoldDur: number;
   debrisDur: number;
   totalDur: number;
   impacted: boolean;
+  crumbled: boolean;
 }
 
 interface FestaNukeEffect {
@@ -1534,13 +1539,21 @@ export class EffectsManager {
     const horseMat = new THREE.MeshStandardMaterial({ color: 0x7a421f, roughness: 0.68 });
     const maneMat = new THREE.MeshStandardMaterial({ color: 0x261a11, roughness: 0.85 });
     const brassMat = new THREE.MeshStandardMaterial({ color: PALETTE.EURO_GOLD, metalness: 0.65, roughness: 0.28 });
+    const woodDarkMat = new THREE.MeshStandardMaterial({ color: 0x3f2414, roughness: 0.72 });
+    const cabinBodyMat = new THREE.MeshStandardMaterial({ color: PALETTE.TERRACOTTA, roughness: 0.62 });
+    const velvetMat = new THREE.MeshStandardMaterial({ color: 0x6f1926, roughness: 0.84 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: PALETTE.WARM_CREAM, roughness: 0.78 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.82 });
+    const glassLampMat = new THREE.MeshBasicMaterial({ color: 0xffe484 });
     const legGeo = new THREE.CapsuleGeometry(0.08, 0.56, 4, 8);
+    const canopyColors = [PALETTE.TERRACOTTA, PALETTE.BALCONY_GREEN, PALETTE.HARBOUR_BLUE];
 
     const startYaw = Math.atan2(dirX, dirZ);
 
     for (let idx = 0; idx < 3; idx++) {
       const unit = new THREE.Group();
       const legs: THREE.Mesh[] = [];
+      const wheels: THREE.Object3D[] = [];
       let mixer: THREE.AnimationMixer | null = null;
 
       const glbHorse = registry.cloneSync('animal_horse', {
@@ -1588,6 +1601,97 @@ export class EffectsManager {
         }
       }
 
+      // Traditional Maltese Karozzin carriage hitched behind the horse (-Z)
+      const karozzin = new THREE.Group();
+      const stripeTrimMat = new THREE.MeshStandardMaterial({
+        color: canopyColors[idx % canopyColors.length],
+        roughness: 0.68,
+      });
+
+      // Twin hitch shafts connecting horse harness (-0.3) back to carriage undercarriage (-1.75)
+      for (const sx of [-0.46, 0.46]) {
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.55, 6), woodDarkMat);
+        shaft.rotation.x = Math.PI / 2;
+        shaft.position.set(sx, 0.92, -0.95);
+        karozzin.add(shaft);
+      }
+      const frontBar = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.07, 0.12), brassMat);
+      frontBar.position.set(0, 0.88, -1.68);
+      karozzin.add(frontBar);
+
+      // Carriage chassis, passenger tub, tufted seat & coachman footboard
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 1.55), woodDarkMat);
+      chassis.position.set(0, 0.66, -2.42);
+      const tubLower = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.44, 1.32), cabinBodyMat);
+      tubLower.position.set(0, 0.94, -2.46);
+      const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.08, 1.36), brassMat);
+      sideTrim.position.set(0, 1.14, -2.46);
+      const seatBase = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.22, 0.64), velvetMat);
+      seatBase.position.set(0, 1.06, -2.74);
+      const seatBack = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.56, 0.16), velvetMat);
+      seatBack.position.set(0, 1.40, -3.02);
+      const driverBench = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.18, 0.34), woodDarkMat);
+      driverBench.position.set(0, 1.24, -1.82);
+      const driverBack = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.18, 0.08), brassMat);
+      driverBack.position.set(0, 1.38, -1.66);
+      karozzin.add(chassis, tubLower, sideTrim, seatBase, seatBack, driverBench, driverBack);
+
+      // Pair of brass carriage side lanterns
+      for (const lx of [-0.66, 0.66]) {
+        const lStem = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.06), brassMat);
+        lStem.position.set(lx, 1.28, -1.84);
+        const lBulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), glassLampMat);
+        lBulb.position.set(lx, 1.38, -1.84);
+        karozzin.add(lStem, lBulb);
+      }
+
+      // Iconic 4-post Maltese Karozzin fringed sun canopy
+      for (const [px, pz] of [
+        [-0.56, -1.88],
+        [0.56, -1.88],
+        [-0.56, -3.06],
+        [0.56, -3.06],
+      ]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1.15, 6), brassMat);
+        post.position.set(px, 1.72, pz);
+        karozzin.add(post);
+      }
+      const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.1, 1.48), canopyMat);
+      canopyRoof.position.set(0, 2.30, -2.47);
+      const canopyArch = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.46, 10, 1, false, -Math.PI * 0.5, Math.PI), stripeTrimMat);
+      canopyArch.rotation.x = Math.PI / 2;
+      canopyArch.scale.set(1, 1, 0.28);
+      canopyArch.position.set(0, 2.30, -2.47);
+      const canopyFringe = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.13, 1.52), stripeTrimMat);
+      canopyFringe.position.set(0, 2.22, -2.47);
+      karozzin.add(canopyRoof, canopyArch, canopyFringe);
+
+      // Four large spoked carriage wheels (front smaller than rear)
+      const buildWheel = (wx: number, wz: number, radius: number) => {
+        const wg = new THREE.Group();
+        wg.position.set(wx, radius, wz);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.045, 6, 16), tireMat);
+        rim.rotation.y = Math.PI / 2;
+        const innerRim = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.04, 0.025, 6, 16), woodDarkMat);
+        innerRim.rotation.y = Math.PI / 2;
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.14, 8), brassMat);
+        hub.rotation.z = Math.PI / 2;
+        wg.add(rim, innerRim, hub);
+        for (let s = 0; s < 4; s++) {
+          const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, radius * 1.9, 5), brassMat);
+          spoke.rotation.x = (s * Math.PI) / 4;
+          wg.add(spoke);
+        }
+        karozzin.add(wg);
+        wheels.push(wg);
+      };
+      for (const sx of [-0.68, 0.68]) {
+        buildWheel(sx, -1.84, 0.42);
+        buildWheel(sx, -2.86, 0.56);
+      }
+
+      unit.add(karozzin);
+
       const phaseOffset = (idx / 3) * Math.PI * 2;
       const sx = centerX + Math.cos(startYaw + phaseOffset) * 17;
       const sz = centerZ + Math.sin(startYaw + phaseOffset) * 17;
@@ -1596,11 +1700,13 @@ export class EffectsManager {
       horses.push({
         group: unit,
         legs,
+        wheels,
         mixer,
         phaseOffset,
         x: sx,
         z: sz,
         angle: startYaw + phaseOffset,
+        yaw: startYaw,
       });
     }
 
@@ -1610,7 +1716,7 @@ export class EffectsManager {
       horses,
       cx: centerX,
       cz: centerZ,
-      baseRadius: 5.8,
+      baseRadius: 6.4,
       elapsed: 0,
       approachDur: 0.7,
       circleDur: 4.4,
@@ -1619,7 +1725,7 @@ export class EffectsManager {
     });
   }
 
-  /** Drops a 4-storey Maltese limestone apartment block that sends a shockwave, thick dust cloud & crumbles into debris for 2s. */
+  /** Drops a 4-storey Maltese limestone apartment block slowly so players see it descend & slam before crumbling for 2s. */
   spawnApartmentDrop(x: number, z: number): void {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
@@ -1632,8 +1738,17 @@ export class EffectsManager {
     ring.position.y = 0.08;
     group.add(ring);
 
+    const shadowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(6.2, 24),
+      new THREE.MeshBasicMaterial({ color: 0x090d14, transparent: true, opacity: 0.45, depthWrite: false })
+    );
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.05;
+    shadowDisc.scale.setScalar(0.35);
+    group.add(shadowDisc);
+
     const building = new THREE.Group();
-    building.position.y = 28;
+    building.position.y = 20;
     const stone = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.82 });
     const balconyMat = new THREE.MeshStandardMaterial({ color: PALETTE.BALCONY_GREEN, roughness: 0.65 });
     const glassMat = new THREE.MeshStandardMaterial({ color: PALETTE.HARBOUR_BLUE, metalness: 0.35, roughness: 0.25 });
@@ -1671,16 +1786,19 @@ export class EffectsManager {
       group,
       building,
       ring,
+      shadowDisc,
       debris: [],
       dustClouds: [],
       x,
       z,
       elapsed: 0,
-      warnDur: 0.22,
-      fallDur: 0.34,
+      warnDur: 0.35,
+      fallDur: 1.15,
+      landHoldDur: 0.35,
       debrisDur: 2.0,
-      totalDur: 2.56,
+      totalDur: 3.85,
       impacted: false,
+      crumbled: false,
     });
   }
 
@@ -1773,6 +1891,10 @@ export class EffectsManager {
     for (const st of this.stampedes) {
       for (const h of st.horses) {
         out.push({ x: h.x, z: h.z });
+        out.push({
+          x: h.x - Math.sin(h.yaw) * 2.1,
+          z: h.z - Math.cos(h.yaw) * 2.1,
+        });
       }
     }
     return out;
@@ -1966,12 +2088,16 @@ export class EffectsManager {
         h.z = steered.z;
         h.group.position.set(h.x, Math.abs(Math.sin(gallop + h.phaseOffset)) * 0.14, h.z);
         if (Math.hypot(vx, vz) > 0.005) {
-          h.group.rotation.y = Math.atan2(vx, vz);
+          h.yaw = Math.atan2(vx, vz);
         } else {
-          h.group.rotation.y = Math.atan2(-Math.sin(theta), Math.cos(theta));
+          h.yaw = Math.atan2(-Math.sin(theta), Math.cos(theta));
         }
+        h.group.rotation.y = h.yaw;
         for (let li = 0; li < h.legs.length; li++) {
           h.legs[li].rotation.x = Math.sin(gallop + li * 1.45 + h.phaseOffset) * 0.68;
+        }
+        for (let wi = 0; wi < h.wheels.length; wi++) {
+          h.wheels[wi].rotation.x += dt * 11;
         }
       }
 
@@ -1995,20 +2121,66 @@ export class EffectsManager {
         continue;
       }
       const t = ap.elapsed;
+      const slamT = ap.warnDur + ap.fallDur;
+      const crumbleT = slamT + ap.landHoldDur;
+
       if (t < ap.warnDur) {
-        ap.building.position.y = 28;
-        ap.ring.scale.setScalar(0.85 + Math.sin(t * 36) * 0.12);
-      } else if (t < ap.warnDur + ap.fallDur) {
+        ap.building.position.y = 20;
+        ap.ring.scale.setScalar(0.85 + Math.sin(t * 28) * 0.12);
+        ap.shadowDisc.scale.setScalar(0.35 + (t / ap.warnDur) * 0.15);
+      } else if (t < slamT) {
         const u = (t - ap.warnDur) / ap.fallDur;
-        ap.building.position.y = 28 * (1 - u * u);
+        ap.building.position.y = 20 * (1 - u * u);
+        ap.ring.scale.setScalar(1.0 + u * 0.08);
+        ap.shadowDisc.scale.setScalar(0.5 + u * 0.65);
       } else {
         if (!ap.impacted) {
           ap.impacted = true;
           ap.ring.visible = false;
-          ap.building.visible = false;
-          this.spawnShockDome(ap.x, ap.z, PALETTE.LIMESTONE, 13.5, 0.58, false);
-          this.spawnRing(ap.x, ap.z, PALETTE.EURO_GOLD, 1.5, 14.0, 0.5, false);
+          ap.building.position.y = 0;
+          this.spawnShockDome(ap.x, ap.z, PALETTE.LIMESTONE, 13.5, 0.62, false);
+          this.spawnRing(ap.x, ap.z, PALETTE.EURO_GOLD, 1.5, 14.0, 0.55, false);
           this.spawnBurst(ap.x, 1.4, ap.z, PALETTE.WARM_CREAM, 26, 13.0, false);
+
+          // Spawn thick billowing surrounding limestone dust fog clouds on touchdown
+          for (let d = 0; d < 18; d++) {
+            const ang = (d / 18) * Math.PI * 2 + Math.random() * 0.3;
+            const rad = 2.0 + Math.random() * 4.5;
+            const puffMat = new THREE.MeshBasicMaterial({
+              color: d % 2 === 0 ? PALETTE.WARM_CREAM : PALETTE.LIMESTONE,
+              transparent: true,
+              opacity: 0.72,
+              depthWrite: false,
+            });
+            const puff = new THREE.Mesh(this.dustSphereGeo, puffMat);
+            const baseScale = 1.6 + Math.random() * 1.8;
+            puff.position.set(Math.cos(ang) * rad, 1.0 + Math.random() * 1.4, Math.sin(ang) * rad);
+            puff.scale.setScalar(baseScale);
+            ap.group.add(puff);
+            const spd = 2.2 + Math.random() * 4.4;
+            ap.dustClouds.push({
+              mesh: puff,
+              vx: Math.cos(ang) * spd,
+              vz: Math.sin(ang) * spd,
+              vy: 0.7 + Math.random() * 1.2,
+              life: 2.35,
+              maxLife: 2.35,
+              baseScale,
+            });
+          }
+        }
+
+        if (t < crumbleT) {
+          // Briefly show intact landed apartment shuddering before crumbling into rubble
+          const holdU = (t - slamT) / ap.landHoldDur;
+          const squash = 1 - Math.sin(holdU * Math.PI) * 0.08;
+          ap.building.scale.set(1 + (1 - squash) * 0.35, squash, 1 + (1 - squash) * 0.35);
+          ap.building.position.x = (Math.random() - 0.5) * 0.25;
+          ap.building.position.z = (Math.random() - 0.5) * 0.25;
+        } else if (!ap.crumbled) {
+          ap.crumbled = true;
+          ap.building.visible = false;
+          ap.shadowDisc.visible = false;
 
           // Spawn 24 tumbling rubble chunks (limestone, balcony green, terracotta) with 2.0s lifespan
           const colors = [PALETTE.LIMESTONE, PALETTE.LIMESTONE_WARM, PALETTE.BALCONY_GREEN, PALETTE.TERRACOTTA];
@@ -2041,33 +2213,6 @@ export class EffectsManager {
               halfH: sy * 0.5,
               life: 2.0,
               maxLife: 2.0,
-            });
-          }
-
-          // Spawn thick billowing surrounding limestone dust fog clouds
-          for (let d = 0; d < 18; d++) {
-            const ang = (d / 18) * Math.PI * 2 + Math.random() * 0.3;
-            const rad = 2.0 + Math.random() * 4.5;
-            const puffMat = new THREE.MeshBasicMaterial({
-              color: d % 2 === 0 ? PALETTE.WARM_CREAM : PALETTE.LIMESTONE,
-              transparent: true,
-              opacity: 0.72,
-              depthWrite: false,
-            });
-            const puff = new THREE.Mesh(this.dustSphereGeo, puffMat);
-            const baseScale = 1.6 + Math.random() * 1.8;
-            puff.position.set(Math.cos(ang) * rad, 1.0 + Math.random() * 1.4, Math.sin(ang) * rad);
-            puff.scale.setScalar(baseScale);
-            ap.group.add(puff);
-            const spd = 2.2 + Math.random() * 4.4;
-            ap.dustClouds.push({
-              mesh: puff,
-              vx: Math.cos(ang) * spd,
-              vz: Math.sin(ang) * spd,
-              vy: 0.7 + Math.random() * 1.2,
-              life: 2.0,
-              maxLife: 2.0,
-              baseScale,
             });
           }
         }

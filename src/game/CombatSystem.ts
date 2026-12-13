@@ -2785,7 +2785,7 @@ export class CombatSystem {
           const tz = chosen ? chosen.z : nearest.z;
           this.effects.spawnApartmentDrop(tx, tz);
           this.emitNetEvent({ kind: 'apartment_drop', x: tx, z: tz });
-          this.pendingApartments.push({ x: tx, z: tz, timer: 0.56, ownerId: pickerId });
+          this.pendingApartments.push({ x: tx, z: tz, timer: 1.50, ownerId: pickerId });
           this.emitFloatText(nearest.x, 2.5, nearest.z, '🧱 APARTMENT INCOMING!', 'crit');
           this.emitPickupBanner('🧱 MALTA APARTMENT DROP!', '4-storey limestone block incoming!', 'brick');
         } else if (pk.kind === 'fireworks_box') {
