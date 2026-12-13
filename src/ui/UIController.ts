@@ -17,6 +17,7 @@ import type {
   UpgradeOption,
   WeaponId,
 } from '../types';
+import { LATEST_VERSION } from '../data/changelog';
 import {
   BEGGARS,
 } from '../data/beggars';
@@ -55,6 +56,7 @@ import {
   renderOzSofraModal,
 } from './AchievementsUI';
 import { attachHelpButton, closeHelpEncyclopaediaModal } from './HelpEncyclopaediaUI';
+import { renderChangelogModal, renderSettingsModal } from './MainMenuModalsUI';
 import {
   renderCustomiseTab,
   resetCustomiseUiState,
@@ -116,6 +118,8 @@ export class UIController {
   private globalToastEl: HTMLDivElement | null = null;
   private globalToastClearTimer: number | null = null;
   private globalToastKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private titleModal: 'none' | 'settings' | 'changelog' = 'none';
+  private titleModalKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private resetConfirmPending = false;
   private activeInspectorModal: HTMLDivElement | null = null;
   private activeInspectorKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -370,6 +374,14 @@ export class UIController {
     if (state !== 'MENU') {
       this.renderedMenuTab = null;
     }
+    if (state !== 'TITLE') {
+      this.titleModal = 'none';
+      this.resetConfirmPending = false;
+    }
+    if (this.titleModalKeyHandler) {
+      window.removeEventListener('keydown', this.titleModalKeyHandler);
+      this.titleModalKeyHandler = null;
+    }
 
     this.closeInspectorModal();
     this.uiRoot.innerHTML = '';
@@ -471,19 +483,34 @@ export class UIController {
   }
 
   private renderTitleScreen(): void {
+    const save = this.engine.saveData;
+    const unscratchedCount = save.scratchCards.filter((c) => !c.claimed).length;
+    const pendingDrawsCount = save.super5.entries.filter(
+      (e) => !e.drawn && save.totalRuns >= e.eligibleAfterRunCount
+    ).length;
+    const gambleCount = unscratchedCount + pendingDrawsCount;
+    const questClaimable = countClaimableQuests(save);
+    const medalClaimable = countUnclaimedAchievements(save);
+
+    const badge = (count: number) =>
+      count > 0 ? `<span class="title-hub-badge">${count}</span>` : '';
+
     const wrap = document.createElement('div');
     wrap.className = 'title-screen';
     wrap.innerHTML = `
       <div class="title-top-bar">
         <div class="pill-badge ui-interactive">
           <span>🎓 Stipendju:</span>
-          <strong style="color:#ffd94a">${this.engine.saveData.stipendju}</strong>
+          <strong style="color:#ffd94a">${save.stipendju}</strong>
           <span style="opacity:.6">•</span>
-          <span>Best: ${this.engine.saveData.bestScore}</span>
+          <span>Best: ${save.bestScore}</span>
         </div>
-        <button class="icon-btn ui-interactive" id="btn-title-mute">
-          ${this.engine.saveData.muted ? '🔇 Muted' : '🔊 Sound On'}
-        </button>
+        <div class="title-top-actions ui-interactive">
+          <button class="icon-btn" id="btn-title-changelog">📜 Changelog <span class="changelog-mini-ver">${this.esc(LATEST_VERSION)}</span></button>
+          <button class="icon-btn" id="btn-title-mute">
+            ${save.muted ? '🔇 Muted' : '🔊 Sound On'}
+          </button>
+        </div>
       </div>
 
       <div class="title-hero">
@@ -492,18 +519,52 @@ export class UIController {
       </div>
 
       <div class="title-actions">
-        <button class="btn-primary ui-interactive" id="btn-title-play">PLAY <span class="key-badge">Enter</span></button>
-        ${
-          this.engine.joinRoomInput
-            ? `<button class="btn-gold ui-interactive" id="btn-title-join-room">JOIN ROOM ${this.esc(this.engine.joinRoomInput)}</button>`
-            : ''
-        }
+        <div class="title-primary-stack ui-interactive">
+          <button class="btn-primary" id="btn-title-play">PLAY <span class="key-badge">Enter</span></button>
+          <button class="btn-secondary btn-settings-main" id="btn-title-settings">⚙️ Settings</button>
+          ${
+            this.engine.joinRoomInput
+              ? `<button class="btn-gold" id="btn-title-join-room">JOIN ROOM ${this.esc(this.engine.joinRoomInput)}</button>`
+              : ''
+          }
+        </div>
+
+        <div class="title-hub-dock ui-interactive" aria-label="Main Menu Sections">
+          <div class="title-hub-row">
+            <button type="button" class="title-hub-btn" data-open-tab="shop">🛍️ Shop</button>
+            <button type="button" class="title-hub-btn" data-open-tab="gamble">🎟️ Gamble${badge(gambleCount)}</button>
+            <button type="button" class="title-hub-btn" data-open-tab="inventory">🎒 Inventory</button>
+            <button type="button" class="title-hub-btn" data-open-tab="cooking">🍳 Cooking</button>
+            <button type="button" class="title-hub-btn" data-open-tab="customise">👕 Customise</button>
+            <button type="button" class="title-hub-btn" data-open-tab="upgrades">⬆️ Level Up</button>
+          </div>
+          <div class="title-hub-row">
+            <button type="button" class="title-hub-btn" data-open-tab="quests">📋 Faċendi${badge(questClaimable)}</button>
+            <button type="button" class="title-hub-btn" data-open-tab="medals">🏅 Medals${badge(medalClaimable)}</button>
+            <button type="button" class="title-hub-btn" data-open-tab="codex">📖 Codex</button>
+            <button type="button" class="title-hub-btn" data-open-tab="unlocks">🔓 Unlocks</button>
+            <button type="button" class="title-hub-btn" data-open-tab="stats">📊 Stats</button>
+          </div>
+        </div>
       </div>
     `;
     this.uiRoot.appendChild(wrap);
 
     wrap.querySelector('#btn-title-play')?.addEventListener('click', () => {
+      this.menuTab = 'play';
+      this.menuScrollByTab.play = 0;
       this.engine.openPlayMenu();
+    });
+    wrap.querySelector('#btn-title-settings')?.addEventListener('click', () => {
+      this.engine.sound.playMenuClick();
+      this.resetConfirmPending = false;
+      this.titleModal = 'settings';
+      this.renderState('TITLE');
+    });
+    wrap.querySelector('#btn-title-changelog')?.addEventListener('click', () => {
+      this.engine.sound.playMenuClick();
+      this.titleModal = 'changelog';
+      this.renderState('TITLE');
     });
     wrap.querySelector('#btn-title-join-room')?.addEventListener('click', () => {
       this.menuTab = 'coop';
@@ -518,6 +579,53 @@ export class UIController {
     wrap.querySelector('#btn-title-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
     });
+    wrap.querySelectorAll('[data-open-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetTab = (btn as HTMLElement).dataset.openTab as MenuTab | undefined;
+        if (!targetTab) return;
+        this.menuTab = targetTab;
+        this.menuScrollByTab[targetTab] = 0;
+        this.engine.openPlayMenu();
+      });
+    });
+
+    const closeModal = () => {
+      this.engine.sound.playMenuClick();
+      this.titleModal = 'none';
+      this.resetConfirmPending = false;
+      this.renderState('TITLE');
+    };
+
+    if (this.titleModal === 'settings') {
+      renderSettingsModal(this.uiRoot, this.engine, this.resetConfirmPending, {
+        onClose: closeModal,
+        onRequestReset: () => {
+          this.resetConfirmPending = true;
+          this.renderState('TITLE');
+        },
+        onCancelReset: () => {
+          this.resetConfirmPending = false;
+          this.renderState('TITLE');
+        },
+        onConfirmReset: () => {
+          this.resetConfirmPending = false;
+          this.titleModal = 'none';
+        },
+        onRefresh: () => this.renderState('TITLE'),
+      });
+    } else if (this.titleModal === 'changelog') {
+      renderChangelogModal(this.uiRoot, closeModal);
+    }
+
+    if (this.titleModal !== 'none') {
+      this.titleModalKeyHandler = (e: KeyboardEvent) => {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          closeModal();
+        }
+      };
+      window.addEventListener('keydown', this.titleModalKeyHandler);
+    }
   }
 
   private renderMenuScreen(restoreScrollTop = 0): void {
@@ -541,30 +649,39 @@ export class UIController {
     const questClaimable = countClaimableQuests(this.engine.saveData);
     const medalClaimable = countUnclaimedAchievements(this.engine.saveData);
 
-    panel.innerHTML = `
-      <div class="menu-header">
-        <div style="display:flex;align-items:center;gap:10px">
-          <button class="icon-btn" id="btn-menu-back">← Malta</button>
-          <span class="menu-brand">Għandek Ewro?</span>
-        </div>
-        <div class="tab-bar">
-          <button class="tab-btn ${this.menuTab === 'play' ? 'active' : ''}" data-tab="play">Play</button>
-          <button class="tab-btn ${this.menuTab === 'coop' ? 'active' : ''}" data-tab="coop">${this.esc(coopLabel)}</button>
-          <button class="tab-btn ${this.menuTab === 'quests' ? 'active' : ''}" data-tab="quests">Faċendi${questClaimable > 0 ? ` (${questClaimable})` : ''}</button>
-          <button class="tab-btn ${this.menuTab === 'medals' ? 'active' : ''}" data-tab="medals">🏅 Medals${medalClaimable > 0 ? ` (${medalClaimable})` : ''}</button>
-          <button class="tab-btn ${this.menuTab === 'shop' ? 'active' : ''}" data-tab="shop">Shop</button>
-          <button class="tab-btn ${this.menuTab === 'gamble' ? 'active' : ''}" data-tab="gamble">Gamble${gambleCount > 0 ? ` (${gambleCount})` : ''}</button>
-          <button class="tab-btn ${this.menuTab === 'inventory' ? 'active' : ''}" data-tab="inventory">Inventory</button>
-          <button class="tab-btn ${this.menuTab === 'cooking' ? 'active' : ''}" data-tab="cooking">Cooking</button>
-          <button class="tab-btn ${this.menuTab === 'customise' ? 'active' : ''}" data-tab="customise">Customise</button>
-          <button class="tab-btn ${this.menuTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">Level Up</button>
-          <button class="tab-btn ${this.menuTab === 'codex' ? 'active' : ''}" data-tab="codex">Codex</button>
-          <button class="tab-btn ${this.menuTab === 'unlocks' ? 'active' : ''}" data-tab="unlocks">Unlocks</button>
-          <button class="tab-btn ${this.menuTab === 'stats' ? 'active' : ''}" data-tab="stats">Stats</button>
-        </div>
-        <button class="icon-btn" id="btn-menu-mute">${this.engine.saveData.muted ? '🔇' : '🔊'}</button>
-      </div>
-      <div class="menu-body" id="menu-body"></div>
+    const playHubTabs: readonly { id: MenuTab; label: string }[] = [
+      { id: 'play', label: 'Play Setup' },
+      { id: 'coop', label: coopLabel },
+    ];
+    const townHubTabs: readonly { id: MenuTab; label: string }[] = [
+      { id: 'shop', label: 'Shop' },
+      { id: 'gamble', label: `Gamble${gambleCount > 0 ? ` (${gambleCount})` : ''}` },
+      { id: 'inventory', label: 'Inventory' },
+      { id: 'cooking', label: 'Cooking' },
+      { id: 'customise', label: 'Customise' },
+      { id: 'upgrades', label: 'Level Up' },
+    ];
+    const journalHubTabs: readonly { id: MenuTab; label: string }[] = [
+      { id: 'quests', label: `Faċendi${questClaimable > 0 ? ` (${questClaimable})` : ''}` },
+      { id: 'medals', label: `🏅 Medals${medalClaimable > 0 ? ` (${medalClaimable})` : ''}` },
+      { id: 'codex', label: 'Codex' },
+      { id: 'unlocks', label: 'Unlocks' },
+      { id: 'stats', label: 'Stats' },
+    ];
+
+    const isPlayHub = playHubTabs.some((t) => t.id === this.menuTab);
+    const isTownHub = townHubTabs.some((t) => t.id === this.menuTab);
+    const visibleTabs = isPlayHub ? playHubTabs : isTownHub ? townHubTabs : journalHubTabs;
+
+    const tabsHtml = visibleTabs
+      .map(
+        (t) =>
+          `<button class="tab-btn ${this.menuTab === t.id ? 'active' : ''}" data-tab="${t.id}">${this.esc(t.label)}</button>`
+      )
+      .join('');
+
+    const footerHtml = isPlayHub
+      ? `
       <div class="menu-footer">
         <div class="seed-box">
           <span style="font-size:13px;font-weight:700;color:#b6c7d9">Seed:</span>
@@ -579,7 +696,20 @@ export class UIController {
             ${isClient ? 'Waiting for Host...' : 'START COMMUTE →'}
           </button>
         </div>
+      </div>`
+      : '';
+
+    panel.innerHTML = `
+      <div class="menu-header">
+        <div style="display:flex;align-items:center;gap:10px">
+          <button class="icon-btn" id="btn-menu-back">← Main Menu</button>
+          <span class="menu-brand">Għandek Ewro?</span>
+        </div>
+        <div class="tab-bar">${tabsHtml}</div>
+        <button class="icon-btn" id="btn-menu-mute">${this.engine.saveData.muted ? '🔇' : '🔊'}</button>
       </div>
+      <div class="menu-body" id="menu-body"></div>
+      ${footerHtml}
     `;
 
     backdrop.appendChild(panel);
@@ -694,17 +824,17 @@ export class UIController {
       });
     });
 
-    const seedInputEl = panel.querySelector('#input-seed') as HTMLInputElement;
-    seedInputEl.addEventListener('input', () => {
+    const seedInputEl = panel.querySelector('#input-seed') as HTMLInputElement | null;
+    seedInputEl?.addEventListener('input', () => {
       this.engine.setSeedInput(seedInputEl.value, false);
     });
-    seedInputEl.addEventListener('change', () => {
+    seedInputEl?.addEventListener('change', () => {
       this.engine.setSeedInput(seedInputEl.value, true);
     });
     panel.querySelector('#btn-rand-seed')?.addEventListener('click', () => {
       this.engine.sound.playMenuClick();
       const nextSeed = randomSeedCode();
-      seedInputEl.value = nextSeed;
+      if (seedInputEl) seedInputEl.value = nextSeed;
       this.engine.setSeedInput(nextSeed, true);
     });
     panel.querySelector('#btn-start-run')?.addEventListener('click', () => {

@@ -2683,6 +2683,9 @@ export class GameEngine {
       }
 
       if (this.state === 'TITLE') {
+        if (document.querySelector('.title-modal-overlay, #help-encyclopaedia-modal')) {
+          return;
+        }
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           this.openPlayMenu();
