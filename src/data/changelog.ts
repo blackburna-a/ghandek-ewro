@@ -22,7 +22,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       '🔥 Elite Enemy Modifiers (Enraged, Armoured, Siphoning, Volatile) with colored ground rings & bonus loot drops.',
       '🌋 6 Xirokk Heat Run Mutators (including Double Boss) + 📅 Daily Challenge (Il-Vjaġġ tal-Ġurnata) + 10-Level Class Masteries with Lv. 5 Alternate Specials.',
       '🏅 14 Malta Medals (Achievements), Kill-Streak Festa Fever bursts, Boss Chest 1/3/5 reward roulette, Co-op callouts (1–4), Gamepad support & downloadable 1200×675 PNG Victory Card.',
-      '📱 Replaced cluttered Main Menu with a "Pull Up Your Phone" Maltese smartphone OS for Shop, Gamble, Inventory, Kitchen, Customise, Quests, Medals & Stats — plus ⚙️ Settings under PLAY and 📜 Changelog.',
+      '📱 Replaced cluttered Main Menu with a "Pull Up Your Phone" Maltese smartphone OS housing Shop, Gamble, Inventory, Kitchen, Customise, Quests, Medals, Stats & ⚙️ Settings — plus 📜 Changelog.',
       '⚖️ Nerfed per-level stat/rarity scaling and slowed single-player EXP pacing so builds max out around the 12–15 minute mark.',
     ],
   },

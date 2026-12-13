@@ -529,7 +529,6 @@ export class UIController {
       <div class="title-actions">
         <div class="title-primary-stack ui-interactive">
           <button class="btn-primary" id="btn-title-play">PLAY <span class="key-badge">Enter</span></button>
-          <button class="btn-secondary btn-settings-main" id="btn-title-settings">⚙️ Settings</button>
           ${
             this.engine.joinRoomInput
               ? `<button class="btn-gold" id="btn-title-join-room">JOIN ROOM ${this.esc(this.engine.joinRoomInput)}</button>`
@@ -554,12 +553,6 @@ export class UIController {
       this.menuTab = 'play';
       this.menuScrollByTab.play = 0;
       this.engine.openPlayMenu();
-    });
-    wrap.querySelector('#btn-title-settings')?.addEventListener('click', () => {
-      this.engine.sound.playMenuClick();
-      this.resetConfirmPending = false;
-      this.titleModal = 'settings';
-      this.renderState('TITLE');
     });
     wrap.querySelector('#btn-title-phone')?.addEventListener('click', () => {
       this.engine.sound.playMenuClick();
@@ -589,6 +582,13 @@ export class UIController {
       this.engine.sound.playMenuClick();
       this.titleModal = 'none';
       this.resetConfirmPending = false;
+      this.renderState('TITLE');
+    };
+
+    const backToPhoneHome = () => {
+      this.engine.sound.playMenuClick();
+      this.resetConfirmPending = false;
+      this.titleModal = 'phone';
       this.renderState('TITLE');
     };
 
@@ -625,7 +625,7 @@ export class UIController {
       );
     } else if (this.titleModal === 'settings') {
       renderSettingsModal(this.uiRoot, this.engine, this.resetConfirmPending, {
-        onClose: closeModal,
+        onClose: backToPhoneHome,
         onRequestReset: () => {
           this.resetConfirmPending = true;
           this.renderState('TITLE');
@@ -636,7 +636,7 @@ export class UIController {
         },
         onConfirmReset: () => {
           this.resetConfirmPending = false;
-          this.titleModal = 'none';
+          this.titleModal = 'phone';
         },
         onRefresh: () => this.renderState('TITLE'),
       });
@@ -646,7 +646,14 @@ export class UIController {
 
     if (this.titleModal !== 'none') {
       this.titleModalKeyHandler = (e: KeyboardEvent) => {
-        if (e.code === 'Escape' || (e.code === 'Tab' && this.titleModal === 'phone')) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          if (this.titleModal === 'settings') {
+            backToPhoneHome();
+          } else {
+            closeModal();
+          }
+        } else if (e.code === 'Tab' && this.titleModal === 'phone') {
           e.preventDefault();
           closeModal();
         }
