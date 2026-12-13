@@ -36,7 +36,7 @@ export function countUnclaimedAchievements(save: SaveData): number {
 export function renderMedalsTab(
   container: HTMLDivElement,
   engine: GameEngine,
-  onRefresh: () => void
+  _onRefresh?: () => void
 ): void {
   const save = engine.saveData;
   const unlocked = new Set(save.unlockedAchievements ?? []);
@@ -102,9 +102,7 @@ export function renderMedalsTab(
     btn.addEventListener('click', () => {
       const id = (btn as HTMLElement).dataset.claimMedal;
       if (!id) return;
-      if (engine.claimAchievement(id).ok) {
-        onRefresh();
-      }
+      engine.claimAchievement(id);
     });
   });
 }

@@ -216,6 +216,7 @@ export class GameEngine {
     callbacks: EngineCallbacks
   ) {
     this.saveData = loadSave();
+    evaluateAchievements(this.saveData);
     this.selectedMap = this.saveData.selectedMap ?? 'valletta';
     this.nightMode = Boolean(this.saveData.nightMode);
     this.selectedMutators = [...(this.saveData.activeMutators ?? [])];

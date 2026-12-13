@@ -59,11 +59,19 @@ export function claimAchievementReward(
 ): { ok: boolean; stipendju: number; gearName?: string } {
   const ach = ACHIEVEMENTS.find((a) => a.id === achievementId);
   if (!ach) return { ok: false, stipendju: 0 };
-  if (!save.unlockedAchievements.includes(ach.id)) return { ok: false, stipendju: 0 };
+  if (!Array.isArray(save.unlockedAchievements)) save.unlockedAchievements = [];
+  if (!Array.isArray(save.claimedAchievements)) save.claimedAchievements = [];
+
+  const unlocked = save.unlockedAchievements.includes(ach.id) || ach.getProgress(save) >= ach.target;
+  if (!unlocked) return { ok: false, stipendju: 0 };
   if (save.claimedAchievements.includes(ach.id)) return { ok: false, stipendju: 0 };
 
+  if (!save.unlockedAchievements.includes(ach.id)) {
+    save.unlockedAchievements.push(ach.id);
+  }
   save.claimedAchievements.push(ach.id);
   save.stipendju += ach.stipendjuReward;
+  save.lifetimeStats.totalStipendjuEarned += ach.stipendjuReward;
   let gearName: string | undefined;
   if (ach.gearRewardId && GEAR_CATALOG[ach.gearRewardId]) {
     const res = grantGear(save, ach.gearRewardId);
