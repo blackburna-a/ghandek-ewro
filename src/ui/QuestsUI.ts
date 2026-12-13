@@ -149,15 +149,12 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
   container.innerHTML = `
     <div style="margin-bottom:16px">
       <div class="hud-panel" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
-        <div style="flex:1;min-width:220px">
-          <div style="font-size:16px;font-weight:900;color:#ffd94a">📋 Faċendi — Rotating Quests &amp; Cosmetic Milestones</div>
-          <div style="font-size:12px;color:#d8e6f2;margin-top:2px">
-            Complete rotating Daily, Weekly, and Monthly jobs for <strong>Stipendju</strong> payouts and unlock exclusive Maltese cosmetics.
-          </div>
+        <div style="flex:1;min-width:160px">
+          <div style="font-size:18px;font-weight:900;color:#ffd94a">Faċendi</div>
         </div>
         <div style="min-width:190px;text-align:right">
           <div style="font-size:12.5px;font-weight:800;color:#f4e9d4;margin-bottom:4px">
-            Faċendi Completed: <span style="color:#ffd94a">${completedCount}</span> / ${maxThreshold}
+            Completed: <span style="color:#ffd94a">${completedCount}</span> / ${maxThreshold}
           </div>
           <div class="progress-track" style="height:9px">
             <div class="progress-fill-xp" style="width:${trackPct}%;background:linear-gradient(90deg, #dfaf39, #4cc9a7)"></div>
@@ -172,9 +169,6 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
             </div>`
           : ''
       }
-
-      <div class="section-label" style="margin-bottom:8px">🏆 Cosmetic Milestone Rewards (Customise → Cosmetic Override)</div>
-      <div class="grid-3" style="margin-bottom:18px">${milestoneHtml}</div>
 
       ${renderCadenceSection(
         'daily',
@@ -197,6 +191,9 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
         '#ffd94a',
         active.monthly
       )}
+
+      <div class="section-label" style="margin-top:16px;margin-bottom:8px">🏆 Cosmetic Rewards</div>
+      <div class="grid-3" style="margin-bottom:12px">${milestoneHtml}</div>
     </div>
   `;
 
@@ -231,7 +228,7 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
           ? `${res.gear.name} + ${res.bonusStipendju} Euro`
           : `+${res.bonusStipendju} Euro`;
         questFeedback = {
-          text: `Milestone Unlocked (${threshold} Faċendi): ${label}! Equip in Customise → Cosmetic Override.`,
+          text: `Claimed: ${label}`,
           isError: false,
         };
         showGamblingWinCelebrate(label);

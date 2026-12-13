@@ -137,9 +137,8 @@ export function createStudentMesh(
 ): CharacterVisualHandle {
   const cfg = STUDENT_CLASSES[classId];
   const def = createDefaultClassCustomisation(classId);
-  const hairStyle = customisation?.hairStyle ?? def.hairStyle;
-  const silhouette = hairStyle === 'ponytail' || hairStyle === 'wavy' ? 'female' : 'male';
-  const char = createStylizedStudent(classId, customisation, silhouette);
+  const gender = customisation?.gender === 'female' ? 'female' : 'male';
+  const char = createStylizedStudent(classId, { ...def, ...customisation, gender }, gender);
   disableShadowsIfMobile(char.root);
   addGroundShadow(char.root, 0.64, 0.28);
 
@@ -184,6 +183,8 @@ export function createStudentMesh(
     aimIndicator,
     skateboardGroup: char.skateboardGroup,
     skateboardWheels: char.skateboardWheels,
+    scooterGroup: char.scooterGroup,
+    rarityAuraGroup: char.rarityAuraGroup,
     cigaretteGroup: char.cigaretteGroup,
     cigEmber: char.cigEmber,
     flashMaterials: char.flashMaterials,

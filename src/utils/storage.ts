@@ -22,6 +22,7 @@ import type {
   WeaponId,
 } from '../types';
 import { DIFFICULTIES, META_UPGRADES } from '../data/config';
+import { MAP_ORDER } from '../data/maps';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import { createDefaultQuestsState, getPeriodKeys } from '../game/QuestSystem';
@@ -37,7 +38,7 @@ import {
 const STORAGE_KEY = 'ghandek_ewro_save_v1';
 const NICK_STORAGE_KEY = 'ghandek_ewro_nick';
 const STARTER_CLASSES: ClassId[] = ['sports', 'engineering', 'ict'];
-const VALID_MAPS: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta', 'aldo_moro', 'rahal_gdid'];
+const VALID_MAPS: MapId[] = [...MAP_ORDER];
 const ALL_CLASS_IDS: ClassId[] = [
   'sports',
   'engineering',
@@ -132,6 +133,8 @@ export function createDefaultSave(): SaveData {
     effectOpacity: 1,
     nightMode: false,
     selectedMap: 'valletta',
+    unlockedMaps: ['valletta'],
+    swapTouchControls: false,
     inventory: {},
     ownedGear: [],
     scratchCards: [],
@@ -323,6 +326,7 @@ function sanitizeClassCustomisation(raw: unknown): Partial<Record<ClassId, Class
       }
     }
     result[classId] = {
+      gender: entry.gender === 'female' ? 'female' : entry.gender === 'male' ? 'male' : undefined,
       hairStyle: typeof entry.hairStyle === 'string' ? (entry.hairStyle as ClassCustomisation['hairStyle']) : base.hairStyle,
       hairColor: typeof entry.hairColor === 'number' && Number.isFinite(entry.hairColor) ? entry.hairColor : base.hairColor,
       skinTone: typeof entry.skinTone === 'number' && Number.isFinite(entry.skinTone) ? entry.skinTone : base.skinTone,
@@ -513,6 +517,18 @@ export function loadSave(): SaveData {
       nightMode: typeof parsed.nightMode === 'boolean' ? parsed.nightMode : false,
       selectedMap,
       autoPickUpgrades: typeof parsed.autoPickUpgrades === 'boolean' ? parsed.autoPickUpgrades : defaults.autoPickUpgrades,
+      unlockedMaps: (() => {
+        const set = new Set<MapId>(['valletta']);
+        if (Array.isArray(parsed.unlockedMaps)) {
+          for (const m of parsed.unlockedMaps) {
+            if (typeof m === 'string' && MAP_ORDER.includes(m as MapId)) {
+              set.add(m as MapId);
+            }
+          }
+        }
+        return Array.from(set);
+      })(),
+      swapTouchControls: Boolean(parsed.swapTouchControls),
       unlockedClasses: Array.from(unlockedSet),
       metaUpgrades,
       lifetimeStats,
@@ -714,6 +730,7 @@ export function unlockEverythingSave(current: SaveData): SaveData {
     ...current,
     stipendju: Math.max(current.stipendju, 99999),
     unlockedClasses: [...ALL_CLASS_IDS],
+    unlockedMaps: [...MAP_ORDER],
     metaUpgrades: nextMeta,
     discoveredBeggars: Object.keys(BEGGARS) as BeggarType[],
     discoveredWeapons: Object.keys(WEAPONS) as WeaponId[],

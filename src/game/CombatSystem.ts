@@ -30,6 +30,7 @@ import { SoundEngine } from '../audio/sound';
 import { saveProgress } from '../utils/storage';
 import { INGREDIENTS, QUALITY_META, SCRATCH_TICKETS } from '../data/items';
 import { addInventoryItem, getClassCustomisation, grantBossTrophy } from './EconomySystem';
+import { restoreActiveMealBuff } from './CookingSystem';
 import { grantDroppedScratchCard } from './GambleSystem';
 import { RunState } from './RunState';
 
@@ -46,6 +47,7 @@ export interface CombatCallbacks {
   onBossDefeated: (type: BeggarType) => void;
   onBeggarEncountered: (type: BeggarType) => void;
   onCameraShake: (amount: number) => void;
+  isPointOnScreen?: (x: number, z: number) => boolean;
 }
 
 export interface CoopPeerState {
@@ -76,6 +78,8 @@ export interface CoopPeerState {
   hazardDmgAccum: number;
   cigSpeedTimer: number;
   skateSpeedTimer: number;
+  scooterSpeedTimer: number;
+  fishSplashCooldown: number;
   smokePuffTimer: number;
   skateTrailTimer: number;
   damageDealt: number;
@@ -125,6 +129,7 @@ export class CombatSystem {
   private animClock = 0;
   private hostSmokePuffTimer = 0;
   private hostSkateTrailTimer = 0;
+  private hostFishSplashCooldown = 0;
   private playerHitInvuln = 0;
   private dashTimeLeft = 0;
   private dashDirX = 0;
@@ -302,6 +307,7 @@ export class CombatSystem {
     this.eventRotationIndex = 0;
     this.fishDropTimer = 0;
     this.harbourWaveTimer = 4.5;
+    this.hostFishSplashCooldown = 0;
     this.attackFireCount = 0;
     this.brawlerRefreshTimer = 0;
 
@@ -335,7 +341,13 @@ export class CombatSystem {
       const flashlightGroup = this.buildFlashlightGroup(run.nightMode);
       visual.root.add(flashlightGroup);
 
-      const maxHp = BASE_PLAYER_STATS.maxHp + cls.hpBonus;
+      const pMeal = m.selectedDish
+        ? restoreActiveMealBuff(m.selectedDish.dishId, m.selectedDish.quality)
+        : null;
+      const peerMaxHp = Math.round(BASE_PLAYER_STATS.maxHp + cls.hpBonus + (pMeal?.bonuses.maxHp ?? 0));
+      const peerSpeed = (BASE_PLAYER_STATS.speed + cls.speedBonus) * (1 + (pMeal?.bonuses.speed ?? 0));
+      const peerDmgMult = 1 + (pMeal?.bonuses.damageMult ?? 0);
+      const peerCdMult = Math.max(0.55, 1 + (pMeal?.bonuses.cooldownMult ?? 0));
       const weapons = new Map<WeaponId, number>();
       weapons.set(cls.startingWeapon, 1);
 
@@ -351,11 +363,11 @@ export class CombatSystem {
         facingAngle: 0,
         moving: false,
         walkPhase: 0,
-        hp: maxHp,
-        maxHp,
-        speed: BASE_PLAYER_STATS.speed + cls.speedBonus,
-        damageMult: 1,
-        cooldownMult: 1,
+        hp: peerMaxHp,
+        maxHp: peerMaxHp,
+        speed: peerSpeed,
+        damageMult: peerDmgMult,
+        cooldownMult: peerCdMult,
         downed: false,
         reviveProgress: 0,
         hitInvuln: 0,
@@ -367,6 +379,8 @@ export class CombatSystem {
         hazardDmgAccum: 0,
         cigSpeedTimer: 0,
         skateSpeedTimer: 0,
+        scooterSpeedTimer: 0,
+        fishSplashCooldown: 0,
         smokePuffTimer: 0,
         skateTrailTimer: 0,
         damageDealt: 0,
@@ -591,6 +605,7 @@ export class CombatSystem {
         skillCd: run.activeSkillCooldown,
         cigTimer: run.cigSpeedTimer,
         skateTimer: run.skateSpeedTimer,
+        scooterTimer: run.scooterSpeedTimer,
         orbitCount: !this.playerDowned && hostOrbitSpec ? hostOrbitSpec.count : 0,
         orbitRadius: hostOrbitSpec ? hostOrbitSpec.range : 0,
         orbitAngle: this.orbitAngle,
@@ -624,6 +639,7 @@ export class CombatSystem {
         skillCd: p.activeSkillCooldown,
         cigTimer: p.cigSpeedTimer,
         skateTimer: p.skateSpeedTimer,
+        scooterTimer: p.scooterSpeedTimer,
         orbitCount: !p.downed && pOrbitSpec ? pOrbitSpec.count : 0,
         orbitRadius: pOrbitSpec ? pOrbitSpec.range : 0,
         orbitAngle: p.orbitAngle,
@@ -1302,7 +1318,8 @@ export class CombatSystem {
     } else {
       this.playerWalkPhase = 0;
     }
-    const hostSkating = !this.playerDowned && run.skateSpeedTimer > 0;
+    const hostScooting = !this.playerDowned && run.scooterSpeedTimer > 0;
+    const hostSkating = !this.playerDowned && !hostScooting && run.skateSpeedTimer > 0;
     const hostSmoking = !this.playerDowned && run.cigSpeedTimer > 0;
     this.animateCharacter(
       this.playerVisual,
@@ -1310,7 +1327,7 @@ export class CombatSystem {
       this.playerFacingAngle,
       this.playerHitInvuln > 0 && Math.floor(this.playerHitInvuln * 20) % 2 === 0,
       this.playerDowned,
-      { skating: hostSkating, smoking: hostSmoking, moving: this.hostMoving, timeSec: this.animClock, dt }
+      { scooting: hostScooting, skating: hostSkating, smoking: hostSmoking, moving: this.hostMoving, timeSec: this.animClock, dt }
     );
     if (hostSmoking) {
       this.hostSmokePuffTimer -= dt;
@@ -1321,11 +1338,11 @@ export class CombatSystem {
         this.effects.spawnBurst(mx, this.playerY + 1.56, mz, 0xd9e0e6, 2, 1.4, true);
       }
     }
-    if (hostSkating && this.hostMoving) {
+    if ((hostSkating || hostScooting) && this.hostMoving) {
       this.hostSkateTrailTimer -= dt;
       if (this.hostSkateTrailTimer <= 0) {
         this.hostSkateTrailTimer = 0.08;
-        this.effects.spawnBurst(this.playerX, this.playerY + 0.14, this.playerZ, 0x57d4ff, 2, 2.3, true);
+        this.effects.spawnBurst(this.playerX, this.playerY + 0.14, this.playerZ, hostScooting ? 0x39ff88 : 0x57d4ff, 2, 2.3, true);
       }
     }
     this.playerVisual.root.position.set(this.playerX, this.playerY, this.playerZ);
@@ -1497,10 +1514,7 @@ export class CombatSystem {
             this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
             this.emitBurst(clamped.x, 1.0, clamped.z, 0xffd94a, 18, 6.5);
             this.emitSpeech(clamped.x, 2.35, clamped.z, 'Boss! Sunglasses, special price!', true, 2.6);
-            this.callbacks.onAnnouncement(
-              '🕶️ Sunglasses Vendor Spotted!',
-              'Walk up to him to buy random street items before he leaves!'
-            );
+            this.callbacks.onAnnouncement('🕶️ Sunglasses Vendor', '');
             break;
           }
         }
@@ -1583,10 +1597,7 @@ export class CombatSystem {
             this.emitNetEvent({ kind: 'oz_sofra_spawn', x: clamped.x, z: clamped.z });
             this.emitBurst(clamped.x, 1.2, clamped.z, 0xd94f45, 22, 7.5);
             this.emitSpeech(clamped.x, 2.7, clamped.z, 'Boss! Oz Sofra Kebab — extra spicy?', true, 2.8);
-            this.callbacks.onAnnouncement(
-              '🥙 OZ SOFRA KEBAB OPENED!',
-              'High-risk, high-reward Turkish kebab pacts — walk up to the stall!'
-            );
+            this.callbacks.onAnnouncement('🥙 OZ SOFRA', '');
             break;
           }
         }
@@ -1634,6 +1645,7 @@ export class CombatSystem {
   }
 
   private updateRandomEvents(dt: number, run: RunState): void {
+    if (this.hostFishSplashCooldown > 0) this.hostFishSplashCooldown = Math.max(0, this.hostFishSplashCooldown - dt);
     if (run.weatherEvent !== 'none') {
       run.weatherTimer = Math.max(0, run.weatherTimer - dt);
       if (run.weatherEvent === 'fish_rain') {
@@ -1652,13 +1664,13 @@ export class CombatSystem {
             run.zoneIndex
           );
           const onImpact = (fx: number, fz: number): void => {
-            if (!this.playerDowned && Math.hypot(this.playerX - fx, this.playerZ - fz) < 1.45) {
-              this.damagePlayer(12, run);
+            if (!this.playerDowned && Math.hypot(this.playerX - fx, this.playerZ - fz) < 1.55) {
+              this.damagePlayer(24, run);
               this.emitFloatText(this.playerX, 2.5, this.playerZ, '🐟 LAMPPUKA HIT!', 'crit');
             }
             for (const cp of this.coopPeers.values()) {
-              if (!cp.downed && Math.hypot(cp.x - fx, cp.z - fz) < 1.45) {
-                this.damagePeer(cp, 12, false, run.nightMode);
+              if (!cp.downed && Math.hypot(cp.x - fx, cp.z - fz) < 1.55) {
+                this.damagePeer(cp, 24, false, run.nightMode);
               }
             }
             for (const b of [...this.beggars]) {
@@ -1666,12 +1678,36 @@ export class CombatSystem {
               const dz = b.z - fz;
               const d = Math.hypot(dx, dz) || 0.01;
               if (d <= 2.4 + b.radius) {
-                this.damageBeggar(b, 26 * run.stats.damageMult, (dx / d) * 10, (dz / d) * 10, run, false, this.hostId, 'pickups');
+                this.damageBeggar(b, 32 * run.stats.damageMult, (dx / d) * 10, (dz / d) * 10, run, false, this.hostId, 'pickups');
               }
             }
           };
           this.effects.spawnFallingFish(pos.x, pos.z, onImpact);
           this.emitNetEvent({ kind: 'fish_drop', x: pos.x, z: pos.z });
+        }
+        // Flapping fish on the floor deal splash damage for a few seconds
+        const activeFish = this.effects.getActiveFlappingFish();
+        if (activeFish.length > 0) {
+          if (!this.playerDowned && this.hostFishSplashCooldown <= 0) {
+            for (const ff of activeFish) {
+              if (Math.hypot(this.playerX - ff.x, this.playerZ - ff.z) < 1.35) {
+                this.hostFishSplashCooldown = 0.85;
+                this.damagePlayer(8, run, true);
+                this.emitFloatText(this.playerX, 2.2, this.playerZ, '🐟 SPLASH!', 'crit');
+                break;
+              }
+            }
+          }
+          for (const cp of this.coopPeers.values()) {
+            if (cp.downed || cp.fishSplashCooldown > 0) continue;
+            for (const ff of activeFish) {
+              if (Math.hypot(cp.x - ff.x, cp.z - ff.z) < 1.35) {
+                cp.fishSplashCooldown = 0.85;
+                this.damagePeer(cp, 8, true, run.nightMode);
+                break;
+              }
+            }
+          }
         }
       }
       if (run.weatherTimer <= 0) {
@@ -1683,7 +1719,7 @@ export class CombatSystem {
         this.effects.setWeatherVisual('none', run.nightMode);
         this.emitNetEvent({ kind: 'weather', event: 'none', duration: 0, isNight: run.nightMode });
         this.callbacks.onWeatherChanged('none');
-        this.callbacks.onAnnouncement('☀️ Skies Cleared!', 'Weather & Enemalta power restored across Malta!');
+        this.callbacks.onAnnouncement('☀️ Skies Cleared', '');
       }
       return;
     }
@@ -1693,22 +1729,22 @@ export class CombatSystem {
       const kind: WeatherEventKind = this.eventRotationIndex % 2 === 0 ? 'fish_rain' : 'powercut';
       this.eventRotationIndex += 1;
       run.weatherEvent = kind;
-      run.weatherTimer = kind === 'fish_rain' ? 22 : 24;
+      run.weatherTimer = kind === 'fish_rain' ? 60 : 28;
       this.fishDropTimer = 0.7;
-      this.nextRandomEventTimer = 68 + run.rng.range(0, 22);
+      this.nextRandomEventTimer = 78 + run.rng.range(0, 22);
       run.recalculateStats(false);
       this.effects.setWeatherVisual(kind, run.nightMode);
       this.emitNetEvent({ kind: 'weather', event: kind, duration: run.weatherTimer, isNight: run.nightMode });
       this.callbacks.onWeatherChanged(kind);
       if (kind === 'fish_rain') {
-        this.callbacks.onPickupBanner('🌧️🐟 TORRENTIAL XITA & ĦUT!', 'Fish falling from the sky! Dodge impacts!', 'weather');
-        this.callbacks.onAnnouncement('🌧️🐟 TORRENTIAL RAIN & FALLING FISH!', 'Dodge the sky rings — falling fish deal damage & flap on the floor!');
+        this.callbacks.onPickupBanner('🌧️🐟 XITA TAL-ĦUT', '', 'weather');
+        this.callbacks.onAnnouncement('🌧️🐟 XITA TAL-ĦUT', '');
       } else if (run.nightMode) {
-        this.callbacks.onPickupBanner('⚡🌑 ENEMALTA BLACKOUT!', 'All streetlights off! Rely on your torch cone!', 'weather');
-        this.callbacks.onAnnouncement('⚡🌑 ENEMALTA NIGHT BLACKOUT!', 'Every streetlamp & window just went dark — keep your torch sweeping!');
+        this.callbacks.onPickupBanner('⚡🌑 ENEMALTA BLACKOUT', '', 'weather');
+        this.callbacks.onAnnouncement('⚡🌑 ENEMALTA BLACKOUT', '');
       } else {
-        this.callbacks.onPickupBanner('⚡☀️ ENEMALTA POWERCUT!', 'Soaring heat! -22% Move Speed & Slower Attacks!', 'weather');
-        this.callbacks.onAnnouncement('⚡☀️ ENEMALTA POWERCUT — HEATWAVE!', 'ACs failed! Soaring heat visibly slows you & your attack rate!');
+        this.callbacks.onPickupBanner('⚡☀️ ENEMALTA POWERCUT', '', 'weather');
+        this.callbacks.onAnnouncement('⚡☀️ ENEMALTA POWERCUT', '');
       }
     }
   }
@@ -1725,6 +1761,8 @@ export class CombatSystem {
       if (p.hitInvuln > 0) p.hitInvuln = Math.max(0, p.hitInvuln - dt);
       if (p.cigSpeedTimer > 0) p.cigSpeedTimer = Math.max(0, p.cigSpeedTimer - dt);
       if (p.skateSpeedTimer > 0) p.skateSpeedTimer = Math.max(0, p.skateSpeedTimer - dt);
+      if (p.scooterSpeedTimer > 0) p.scooterSpeedTimer = Math.max(0, p.scooterSpeedTimer - dt);
+      if (p.fishSplashCooldown > 0) p.fishSplashCooldown = Math.max(0, p.fishSplashCooldown - dt);
 
       if (!p.downed) {
         if (p.input.dash && p.dashCooldownTimer <= 0 && p.dashTimeLeft <= 0) {
@@ -1768,7 +1806,8 @@ export class CombatSystem {
           this.damagePeer(p, dmg, true, run.nightMode);
         }
 
-        const pSpeedMult = 1 + (p.cigSpeedTimer > 0 ? 0.22 : 0) + (p.skateSpeedTimer > 0 ? 0.55 : 0);
+        const pWheeled = p.scooterSpeedTimer > 0 ? 0.85 : p.skateSpeedTimer > 0 ? 0.55 : 0;
+        const pSpeedMult = 1 + (p.cigSpeedTimer > 0 ? 0.22 : 0) + pWheeled;
         let vx = 0;
         let vz = 0;
         if (p.dashTimeLeft > 0) {
@@ -1810,7 +1849,8 @@ export class CombatSystem {
         p.moving = false;
       }
 
-      const pSkating = !p.downed && p.skateSpeedTimer > 0;
+      const pScooting = !p.downed && p.scooterSpeedTimer > 0;
+      const pSkating = !p.downed && !pScooting && p.skateSpeedTimer > 0;
       const pSmoking = !p.downed && p.cigSpeedTimer > 0;
       this.animateCharacter(
         p.visual,
@@ -1818,7 +1858,7 @@ export class CombatSystem {
         p.facingAngle,
         p.hitInvuln > 0 && Math.floor(p.hitInvuln * 20) % 2 === 0,
         p.downed,
-        { skating: pSkating, smoking: pSmoking, moving: p.moving, timeSec: this.animClock, dt }
+        { scooting: pScooting, skating: pSkating, smoking: pSmoking, moving: p.moving, timeSec: this.animClock, dt }
       );
       if (pSmoking) {
         p.smokePuffTimer -= dt;
@@ -1827,11 +1867,11 @@ export class CombatSystem {
           this.effects.spawnBurst(p.x + Math.sin(p.facingAngle) * 0.38, p.y + 1.56, p.z + Math.cos(p.facingAngle) * 0.38, 0xd9e0e6, 2, 1.3, true);
         }
       }
-      if (pSkating && p.moving) {
+      if ((pSkating || pScooting) && p.moving) {
         p.skateTrailTimer -= dt;
         if (p.skateTrailTimer <= 0) {
           p.skateTrailTimer = 0.09;
-          this.effects.spawnBurst(p.x, p.y + 0.14, p.z, 0x57d4ff, 2, 2.2, true);
+          this.effects.spawnBurst(p.x, p.y + 0.14, p.z, pScooting ? 0x39ff88 : 0x57d4ff, 2, 2.2, true);
         }
       }
       p.visual.root.position.set(p.x, p.y, p.z);
@@ -2710,23 +2750,28 @@ export class CombatSystem {
 
       b.specialTimer -= dt;
       if (b.specialTimer <= 0 && b.confuseTimer <= 0) {
-        if (b.type === 'nanna' && dist < 16) {
-          b.specialTimer = 2.6;
-          this.effects.spawnProjectile({
-            kind: 'guilt_orb',
-            x: b.x,
-            y: b.y,
-            z: b.z,
-            vx: (dx / dist) * 9.5,
-            vz: (dz / dist) * 9.5,
-            radius: 0.42,
-            damage: b.damage,
-            knockback: 0,
-            pierceLeft: 1,
-            life: 2.0,
-            fromEnemy: true,
-            color: 0xd9468f,
-          });
+        const mobOnScreen = !this.callbacks.isPointOnScreen || this.callbacks.isPointOnScreen(b.x, b.z);
+        if ((b.type === 'nanna' && dist < 16) || (b.type === 'tm_officer' && dist < 14)) {
+          if (!mobOnScreen) {
+            b.specialTimer = 0.4;
+          } else {
+            b.specialTimer = b.type === 'tm_officer' ? 2.9 : 2.6;
+            this.effects.spawnProjectile({
+              kind: 'guilt_orb',
+              x: b.x,
+              y: b.y,
+              z: b.z,
+              vx: (dx / dist) * (b.type === 'tm_officer' ? 10.2 : 9.5),
+              vz: (dz / dist) * (b.type === 'tm_officer' ? 10.2 : 9.5),
+              radius: 0.42,
+              damage: b.damage,
+              knockback: 0,
+              pierceLeft: 1,
+              life: 2.0,
+              fromEnemy: true,
+              color: b.type === 'tm_officer' ? 0xdff533 : 0xd9468f,
+            });
+          }
         } else if (b.type === 'blocker' && dist < 5.2) {
           b.specialTimer = 3.2;
           this.emitRing(b.x, b.z, 0xc97b3e, 0.6, 4.4, 0.35);
@@ -3076,6 +3121,10 @@ export class CombatSystem {
     if (skateCount < 2 && run.rng.chance((b.def.isBoss ? 0.22 : 0.004 + run.stats.luck * 0.008) * pMult)) {
       this.effects.spawnPickup('skateboard', b.x - 0.35, b.z - 0.35, 1, b.y);
     }
+    const scooterCount = this.effects.pickups.filter((pk) => pk.kind === 'e_scooter').length;
+    if (scooterCount < 1 && run.rng.chance((b.def.isBoss ? 0.14 : 0.0022 + run.stats.luck * 0.005) * pMult)) {
+      this.effects.spawnPickup('e_scooter', b.x + 0.42, b.z - 0.42, 1, b.y);
+    }
     const bcrsCount = this.effects.pickups.filter((pk) => pk.kind === 'bcrs_ticket').length;
     if (bcrsCount < 2 && run.rng.chance((b.def.isBoss ? 0.28 : 0.006 + run.stats.luck * 0.012) * pMult)) {
       this.effects.spawnPickup('bcrs_ticket', b.x - 0.4, b.z + 0.4, 1, b.y);
@@ -3095,13 +3144,10 @@ export class CombatSystem {
       run.bossKills += 1;
       const unlockedTrophy = grantBossTrophy(run.saveData, b.type);
       if (unlockedTrophy) {
-        this.callbacks.onAnnouncement(
-          `🏆 Trophy Unlocked: ${unlockedTrophy.name}!`,
-          'Added to Character Customisation!'
-        );
+        this.callbacks.onAnnouncement(`🏆 ${unlockedTrophy.name}`, '');
       }
       this.effects.spawnPickup('boss_chest', b.x, b.z + 0.7, 1, b.y);
-      this.callbacks.onAnnouncement('🎁 BOSS CHEST DROPPED!', 'Pick up the golden chest for a multi-reward roulette!');
+      this.callbacks.onAnnouncement('🎁 BOSS CHEST!', '');
       this.callbacks.onCameraShake(0.5);
       this.callbacks.onBossDefeated(b.type);
     }
@@ -3259,21 +3305,37 @@ export class CombatSystem {
             run.applyCigaretteBuff();
           }
           this.emitBurst(nearest.x, 0.9, nearest.z, 0xd9e0e6, 14, 5.5);
-          this.emitFloatText(nearest.x, 2.3, nearest.z, '🚬 +22% SPEED (12s)', 'heal');
-          this.emitPickupBanner('🚬 SIGARETT PUFF!', '+22% Move Speed • Smoking Boost (12s)', 'cig');
+          this.emitFloatText(nearest.x, 2.3, nearest.z, '🚬 SIGARETT!', 'heal');
+          this.emitPickupBanner('🚬 SIGARETT!', '', 'cig');
         } else if (pk.kind === 'skateboard') {
           this.sound.playActiveSkill();
           this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
           if (nearest.kind === 'peer' && nearest.peer) {
-            nearest.peer.skateSpeedTimer = 13.0;
+            if (nearest.peer.scooterSpeedTimer <= 0) {
+              nearest.peer.skateSpeedTimer = 13.0;
+            }
           } else {
             run.applySkateboardBuff();
           }
           this.emitShockDome(nearest.x, nearest.z, 0xe64833, 4.5, 0.38);
           this.emitBurst(nearest.x, 0.8, nearest.z, 0x57d4ff, 22, 9.5);
           this.emitShake(0.45);
-          this.emitFloatText(nearest.x, 2.4, nearest.z, '🛹 SKATEBOARD +55% SPEED!', 'crit');
-          this.emitPickupBanner('🛹 SKATEBOARD RIDE!', '+55% Turbo Speed • Carving Streets (13s)', 'skate');
+          this.emitFloatText(nearest.x, 2.4, nearest.z, '🛹 SKATEBOARD!', 'crit');
+          this.emitPickupBanner('🛹 SKATEBOARD!', '', 'skate');
+        } else if (pk.kind === 'e_scooter') {
+          this.sound.playActiveSkill();
+          this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
+          if (nearest.kind === 'peer' && nearest.peer) {
+            nearest.peer.skateSpeedTimer = 0;
+            nearest.peer.scooterSpeedTimer = 15.0;
+          } else {
+            run.applyScooterBuff();
+          }
+          this.emitShockDome(nearest.x, nearest.z, 0x39ff88, 5.0, 0.42);
+          this.emitBurst(nearest.x, 0.9, nearest.z, 0x39ff88, 24, 10.5);
+          this.emitShake(0.5);
+          this.emitFloatText(nearest.x, 2.4, nearest.z, '🛴 E-SCOOTER!', 'crit');
+          this.emitPickupBanner('🛴 E-SCOOTER!', '', 'skate');
         } else if (pk.kind === 'bcrs_ticket') {
           this.sound.playLevelUp();
           this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
@@ -3288,8 +3350,8 @@ export class CombatSystem {
           this.emitRing(nearest.x, nearest.z, 0x26d97f, 0.8, 9.0, 0.45);
           this.emitBurst(nearest.x, 1.0, nearest.z, 0x3ef29b, 26, 9.5);
           this.emitShake(0.55);
-          this.emitFloatText(nearest.x, 2.4, nearest.z, 'BCRS TICKET! MAGNET!', 'heal');
-          this.emitPickupBanner('♻️ BCRS MAGNET!', 'Vacuuming all EXP & Euro drops!', 'magnet');
+          this.emitFloatText(nearest.x, 2.4, nearest.z, '♻️ BCRS MAGNET!', 'heal');
+          this.emitPickupBanner('♻️ BCRS MAGNET!', '', 'magnet');
         } else if (pk.kind === 'imqaret') {
           this.sound.playHeal();
           this.sound.playLevelUp();
@@ -3299,16 +3361,16 @@ export class CombatSystem {
           this.emitShake(0.45);
           if (nearest.kind === 'host') {
             run.heal(run.stats.maxHp);
-            this.emitFloatText(this.playerX, 2.4, this.playerZ, '🍯 IMQARET! FULL ĦAJJA!', 'heal');
+            this.emitFloatText(this.playerX, 2.4, this.playerZ, '🍯 IMQARET!', 'heal');
           } else if (nearest.peer) {
             nearest.peer.hp = nearest.peer.maxHp;
-            this.emitFloatText(nearest.x, 2.4, nearest.z, '🍯 IMQARET! FULL ĦAJJA!', 'heal');
+            this.emitFloatText(nearest.x, 2.4, nearest.z, '🍯 IMQARET!', 'heal');
           }
           if (nearest.kind === 'host' && run.activeSetCounts.street_food >= 3) {
             this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, 4.6, 24 * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
             this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
           }
-          this.emitPickupBanner("🍯 IMQARET TA' MALTA!", 'FULL ĦAJJA RESTORED!', 'imqaret');
+          this.emitPickupBanner('🍯 IMQARET!', '', 'imqaret');
         } else if (pk.kind === 'boss_chest') {
           run.bossChestsOpenedInRun += 1;
           this.sound.playLevelUp();
@@ -3338,8 +3400,8 @@ export class CombatSystem {
             ownerId: pickerId,
             hitTimers: new Map(),
           });
-          this.emitFloatText(nearest.x, 2.5, nearest.z, '🥕🐎 KAROZZIN STAMPEDE!', 'crit');
-          this.emitPickupBanner('🥕🐎 KAROZZIN STAMPEDE!', 'Wild Maltese horses circling to trample the crowd!', 'carrot');
+          this.emitFloatText(nearest.x, 2.5, nearest.z, '🐎 KAROZZIN!', 'crit');
+          this.emitPickupBanner('🐎 KAROZZIN!', '', 'carrot');
         } else if (pk.kind === 'brick') {
           this.sound.playActiveSkill();
           this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
@@ -3351,8 +3413,8 @@ export class CombatSystem {
           this.effects.spawnApartmentDrop(tx, tz);
           this.emitNetEvent({ kind: 'apartment_drop', x: tx, z: tz });
           this.pendingApartments.push({ x: tx, z: tz, timer: 1.50, ownerId: pickerId });
-          this.emitFloatText(nearest.x, 2.5, nearest.z, '🧱 APARTMENT INCOMING!', 'crit');
-          this.emitPickupBanner('🧱 MALTA APARTMENT DROP!', '4-storey limestone block incoming!', 'brick');
+          this.emitFloatText(nearest.x, 2.5, nearest.z, '🧱 APARTMENT!', 'crit');
+          this.emitPickupBanner('🧱 APARTMENT!', '', 'brick');
         } else if (pk.kind === 'fireworks_box') {
           this.sound.playLevelUp();
           this.sound.playBuildingCrash();
@@ -3360,8 +3422,8 @@ export class CombatSystem {
           this.emitShake(2.6);
           this.effects.spawnFestaFireworksNuke(nearest.x, nearest.z);
           this.emitNetEvent({ kind: 'festa_nuke', x: nearest.x, z: nearest.z });
-          this.emitFloatText(nearest.x, 2.6, nearest.z, '🎆 FESTA FIREWORKS NUKE!', 'crit');
-          this.emitPickupBanner('🎆 KAXXA MURTALI!', 'Festa nuke! Every regular beggar wiped!', 'fireworks');
+          this.emitFloatText(nearest.x, 2.6, nearest.z, '🎆 KAXXA MURTALI!', 'crit');
+          this.emitPickupBanner('🎆 KAXXA MURTALI!', '', 'fireworks');
           for (const b of [...this.beggars]) {
             if (b.def.isBoss) {
               const bossDmg = Math.max(450 * run.stats.damageMult, Math.round(b.maxHp * 0.35));
@@ -3379,14 +3441,14 @@ export class CombatSystem {
             const def = SCRATCH_TICKETS[card.ticketId];
             saveProgress(run.saveData);
             this.emitBurst(nearest.x, 1.1, nearest.z, 0xdfaf39, 20, 8.0);
-            this.emitFloatText(nearest.x, 2.4, nearest.z, `🎟️ ${def?.name ?? 'SCRATCH CARD'}!`, 'euro');
-            this.emitPickupBanner('🎟️ LOTTERY DROP!', `Added "${def?.name ?? 'ScratchiZ'}" to Inventory!`, 'gamble');
+            this.emitFloatText(nearest.x, 2.4, nearest.z, `🎟️ ${def?.name ?? 'Scratch Card'}`, 'euro');
+            this.emitPickupBanner(`🎟️ ${def?.name ?? 'Scratch Card'}`, '', 'gamble');
           } else {
             run.saveData.stipendju += 10;
             saveProgress(run.saveData);
             this.emitBurst(nearest.x, 1.1, nearest.z, 0xdfaf39, 14, 7.0);
-            this.emitFloatText(nearest.x, 2.4, nearest.z, '🎟️ Pouch Full • +10 🎓', 'euro');
-            this.emitPickupBanner('🎟️ TICKET POUCH FULL', '50 max held — converted into +10 Stipendju!', 'gamble');
+            this.emitFloatText(nearest.x, 2.4, nearest.z, '🎟️ +10 🎓', 'euro');
+            this.emitPickupBanner('🎟️ +10 Stipendju', '', 'gamble');
           }
         } else if (pk.kind === 'ingredient') {
           this.sound.playPickupEuro();
@@ -3398,11 +3460,7 @@ export class CombatSystem {
           addInventoryItem(run.saveData, pickedIng.id, 1, quality);
           this.emitBurst(nearest.x, 0.9, nearest.z, 0x4cc9a7, 14, 6.0);
           this.emitFloatText(nearest.x, 2.3, nearest.z, `🧺 ${pickedIng.name}`, 'heal');
-          this.emitPickupBanner(
-            '🧺 INGREDIENT FOUND!',
-            `${pickedIng.name} (${QUALITY_META[quality].label}) → Kitchen Inventory`,
-            'ingredient'
-          );
+          this.emitPickupBanner(`🧺 ${pickedIng.name} (${QUALITY_META[quality].label})`, '', 'ingredient');
         } else {
           this.sound.playHeal();
           this.emitNetEvent({ kind: 'sfx', sound: 'heal' });
@@ -3420,7 +3478,7 @@ export class CombatSystem {
             this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, 4.6, 24 * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
             this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
           }
-          this.emitPickupBanner('🥟 HOT PASTIZZ!', `+${Math.max(1, healedAmt)} Ħajja Restored`, 'heal');
+          this.emitPickupBanner(`🥟 +${Math.max(1, healedAmt)} Ħajja`, '', 'heal');
         }
       }
     }
@@ -3432,12 +3490,24 @@ export class CombatSystem {
     facingAngle: number,
     flash: boolean,
     downed: boolean,
-    opts?: { skating?: boolean; smoking?: boolean; moving?: boolean; timeSec?: number; dt?: number }
+    opts?: { scooting?: boolean; skating?: boolean; smoking?: boolean; moving?: boolean; timeSec?: number; dt?: number }
   ): void {
-    const skating = Boolean(opts?.skating && !downed);
+    const scooting = Boolean(opts?.scooting && !downed);
+    const skating = Boolean(opts?.skating && !scooting && !downed);
     const smoking = Boolean(opts?.smoking && !downed);
     const timeSec = opts?.timeSec ?? 0;
     const dt = opts?.dt ?? 0.016;
+
+    if (vis.scooterGroup) {
+      vis.scooterGroup.visible = scooting;
+      if (scooting) {
+        vis.scooterGroup.rotation.y = facingAngle;
+      }
+    }
+    if (vis.rarityAuraGroup) {
+      vis.rarityAuraGroup.visible = !downed;
+      vis.rarityAuraGroup.rotation.y += dt * 1.4;
+    }
 
     if (vis.skateboardGroup) {
       vis.skateboardGroup.visible = skating;
@@ -3466,6 +3536,16 @@ export class CombatSystem {
       vis.rightLeg.rotation.x = 0;
       vis.leftArm.rotation.z = 0;
       vis.rightArm.rotation.z = 0;
+    } else if (scooting) {
+      const lean = Math.sin(timeSec * 8.0) * 0.05;
+      vis.bodyGroup.rotation.set(0.10, facingAngle, lean);
+      vis.bodyGroup.position.y = 0.14;
+      vis.leftLeg.rotation.x = -0.14;
+      vis.rightLeg.rotation.x = 0.22;
+      vis.leftArm.rotation.x = -0.78;
+      vis.rightArm.rotation.x = -0.78;
+      vis.leftArm.rotation.z = -0.16;
+      vis.rightArm.rotation.z = 0.16;
     } else if (skating) {
       const carve = Math.sin(timeSec * 7.5) * 0.14;
       vis.bodyGroup.rotation.set(0.14, facingAngle + 0.56, carve);

@@ -4,12 +4,15 @@ import type {
   ClassId,
   DifficultyId,
   EvolutionId,
+  GameModeId,
   GameState,
+  IngredientQuality,
   MapId,
   MetaUpgradeId,
   MutatorId,
   PickupBannerTheme,
   PlayerCombatStats,
+  PreRunDishSelection,
   RelicId,
   RouteOption,
   ShopItem,
@@ -17,12 +20,12 @@ import type {
   UpgradeOption,
   WeaponId,
 } from '../types';
-import { LATEST_VERSION } from '../data/changelog';
 import {
   BEGGARS,
 } from '../data/beggars';
 import {
   DIFFICULTIES,
+  GAME_MODES,
   META_UPGRADES,
   RARITY_TIERS,
   STUDENT_CLASSES,
@@ -44,10 +47,9 @@ import {
 } from '../data/roguelike';
 import { EVOLUTIONS, RELICS, SYNERGY_DEFS, WEAPONS } from '../data/upgrades';
 import { createBeggarMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
-import { getSelectedPreRunBuffPreview } from '../game/CookingSystem';
 import { getClassCustomisation } from '../game/EconomySystem';
 import { getClassMasteryEntry } from '../game/ProgressionSystem';
-import { QUALITY_META } from '../data/items';
+import { DISH_RECIPES, QUALITY_META, parseInventoryKey } from '../data/items';
 import {
   countUnclaimedAchievements,
   exportRunVictoryCardPng,
@@ -55,11 +57,12 @@ import {
   renderMedalsTab,
   renderOzSofraModal,
 } from './AchievementsUI';
-import { attachHelpButton, closeHelpEncyclopaediaModal } from './HelpEncyclopaediaUI';
+import { closeHelpEncyclopaediaModal, openHelpEncyclopaediaModal } from './HelpEncyclopaediaUI';
 import {
   PHONE_APP_META,
   type PhoneAppId,
   renderChangelogModal,
+  renderKofiConfirmModal,
   renderPhoneHomeModal,
   renderSettingsModal,
 } from './MainMenuModalsUI';
@@ -124,7 +127,7 @@ export class UIController {
   private globalToastEl: HTMLDivElement | null = null;
   private globalToastClearTimer: number | null = null;
   private globalToastKeyHandler: ((e: KeyboardEvent) => void) | null = null;
-  private titleModal: 'none' | 'phone' | 'settings' | 'changelog' = 'none';
+  private titleModal: 'none' | 'phone' | 'settings' | 'changelog' | 'kofi' = 'none';
   private reopenPhoneOnTitle = false;
   private titleModalKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private resetConfirmPending = false;
@@ -148,6 +151,9 @@ export class UIController {
   private hudDashText: HTMLSpanElement | null = null;
   private hudSkillText: HTMLSpanElement | null = null;
   private hudBuffsWrap: HTMLDivElement | null = null;
+  private hudBuffPopover: HTMLDivElement | null = null;
+  private activeBuffKey: string | null = null;
+  private lastBuffSignature = '';
   private hudWeatherBanner: HTMLDivElement | null = null;
   private hudTimerText: HTMLDivElement | null = null;
   private hudWaveText: HTMLDivElement | null = null;
@@ -162,8 +168,6 @@ export class UIController {
   private levelUpTimerFill: HTMLDivElement | null = null;
   private touchDashBtn: HTMLButtonElement | null = null;
   private touchSkillBtn: HTMLButtonElement | null = null;
-  private mobileZoomSlider: HTMLInputElement | null = null;
-  private mobileZoomDragging = false;
 
   constructor(uiRoot: HTMLDivElement, engine: GameEngine) {
     this.uiRoot = uiRoot;
@@ -171,6 +175,36 @@ export class UIController {
     if (engine.isMobile) {
       document.body.classList.add('is-touch');
     }
+    window.addEventListener('pointerdown', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.slot-pill, .hud-buff-chip, .hud-buff-popover')) {
+        this.closeHudTooltips();
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (
+        e.code === 'KeyW' ||
+        e.code === 'KeyA' ||
+        e.code === 'KeyS' ||
+        e.code === 'KeyD' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'Space'
+      ) {
+        this.closeHudTooltips();
+      }
+    });
+  }
+
+  private closeHudTooltips(): void {
+    this.activeBuffKey = null;
+    if (this.hudBuffPopover) {
+      this.hudBuffPopover.style.display = 'none';
+      this.hudBuffPopover.textContent = '';
+    }
+    this.hudLoadout?.querySelectorAll('.slot-pill.is-open').forEach((el) => el.classList.remove('is-open'));
   }
 
   private closeFullMapModal(): void {
@@ -181,6 +215,7 @@ export class UIController {
     this.fullMapOverlay?.remove();
     this.fullMapOverlay = null;
     this.fullMapCanvas = null;
+    this.engine.setFullMapPaused(false);
   }
 
   private toggleFullMapModal(): void {
@@ -196,6 +231,7 @@ export class UIController {
     const run = this.engine.run;
     if (!run || this.engine.state !== 'PLAYING') return;
     this.closeFullMapModal();
+    this.engine.setFullMapPaused(true);
     this.engine.sound.playMenuClick();
 
     const mapName = run.mapId === 'valletta' ? ZONES[run.zoneIndex].name : MAP_CONFIGS[run.mapId].name;
@@ -305,11 +341,29 @@ export class UIController {
     el.className = 'toast-banner global-toast-banner ui-interactive';
     el.style.pointerEvents = 'auto';
     el.style.cursor = 'pointer';
-    el.innerHTML = `<div class="toast-title">${this.esc(title)}</div><div class="toast-sub">${this.esc(subtitle)}</div><div class="toast-dismiss-hint">Tap, Space or Esc to dismiss</div>`;
+    el.innerHTML = `<div class="toast-title">${this.esc(title)}</div>${subtitle ? `<div class="toast-sub">${this.esc(subtitle)}</div>` : ''}`;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       this.clearGlobalToast();
     });
+    let swipeY: number | null = null;
+    el.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length === 1) swipeY = e.touches[0].clientY;
+      },
+      { passive: true }
+    );
+    el.addEventListener(
+      'touchend',
+      (e) => {
+        if (swipeY !== null && e.changedTouches.length > 0 && e.changedTouches[0].clientY - swipeY > 36) {
+          this.clearGlobalToast();
+        }
+        swipeY = null;
+      },
+      { passive: true }
+    );
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'Space' || e.key === ' ') {
         e.preventDefault();
@@ -360,7 +414,7 @@ export class UIController {
     if (!this.toastEl) return;
     if (this.toastTimer > 0) {
       this.toastEl.style.display = 'block';
-      this.toastEl.innerHTML = `<div class="toast-title">${this.esc(this.toastTitle)}</div><div class="toast-sub">${this.esc(this.toastSub)}</div>`;
+      this.toastEl.innerHTML = `<div class="toast-title">${this.esc(this.toastTitle)}</div>${this.toastSub ? `<div class="toast-sub">${this.esc(this.toastSub)}</div>` : ''}`;
     } else {
       this.toastEl.style.display = 'none';
     }
@@ -393,6 +447,7 @@ export class UIController {
       this.titleModalKeyHandler = null;
     }
 
+    this.closeHudTooltips();
     this.closeInspectorModal();
     this.uiRoot.innerHTML = '';
     this.minimapCanvas = null;
@@ -404,6 +459,8 @@ export class UIController {
     this.hudDashText = null;
     this.hudSkillText = null;
     this.hudBuffsWrap = null;
+    this.hudBuffPopover = null;
+    this.lastBuffSignature = '';
     this.hudWeatherBanner = null;
     this.hudTimerText = null;
     this.hudWaveText = null;
@@ -421,16 +478,12 @@ export class UIController {
 
     if (state === 'TITLE') {
       this.renderTitleScreen();
-      this.attachBottomLeftEuroCounter();
-      attachHelpButton(this.uiRoot);
     } else if (state === 'MENU') {
       this.renderMenuScreen(prevMenuScroll);
-      this.attachBottomLeftEuroCounter();
-      attachHelpButton(this.uiRoot);
     } else if (state === 'MAP_SELECT') {
       this.renderMapSelectScreen();
-      this.attachBottomLeftEuroCounter();
-      attachHelpButton(this.uiRoot);
+    } else if (state === 'DISH_SELECT') {
+      this.renderDishSelectScreen();
     } else if (state === 'ZOOMING') {
       this.renderZoomOverlay();
     } else if (state === 'PLAYING') {
@@ -469,27 +522,11 @@ export class UIController {
       this.renderHud(false);
       this.updateHud();
       this.renderPauseModal();
-      attachHelpButton(this.uiRoot);
     } else if (state === 'VICTORY') {
       this.renderSummaryModal(true);
     } else if (state === 'GAME_OVER') {
       this.renderSummaryModal(false);
     }
-  }
-
-  private attachBottomLeftEuroCounter(): void {
-    const pill = document.createElement('div');
-    pill.id = 'menu-euro-counter';
-    pill.className = 'bottom-left-euro-pill ui-interactive';
-    pill.title = 'Your persistent Stipendju balance';
-    pill.innerHTML = `
-      <span class="bottom-left-stipendju-icon" aria-hidden="true">🎓</span>
-      <div class="bottom-left-euro-meta">
-        <span class="bottom-left-euro-label">Stipendju</span>
-        <strong class="bottom-left-euro-val">${this.engine.saveData.stipendju} 🎓</strong>
-      </div>
-    `;
-    this.uiRoot.appendChild(pill);
   }
 
   private renderTitleScreen(): void {
@@ -503,24 +540,10 @@ export class UIController {
     const medalClaimable = countUnclaimedAchievements(save);
     const totalNotifs = gambleCount + questClaimable + medalClaimable;
 
+    const phoneHidden = this.titleModal !== 'none';
     const wrap = document.createElement('div');
     wrap.className = 'title-screen';
     wrap.innerHTML = `
-      <div class="title-top-bar">
-        <div class="pill-badge ui-interactive">
-          <span>🎓 Stipendju:</span>
-          <strong style="color:#ffd94a">${save.stipendju}</strong>
-          <span style="opacity:.6">•</span>
-          <span>Best: ${save.bestScore}</span>
-        </div>
-        <div class="title-top-actions ui-interactive">
-          <button class="icon-btn" id="btn-title-changelog">📜 Changelog <span class="changelog-mini-ver">${this.esc(LATEST_VERSION)}</span></button>
-          <button class="icon-btn" id="btn-title-mute">
-            ${save.muted ? '🔇 Muted' : '🔊 Sound On'}
-          </button>
-        </div>
-      </div>
-
       <div class="title-hero">
         <h1 class="title-logo">Għandek Ewro?</h1>
         <p class="title-sub">Survive Malta’s commute without losing your €1.</p>
@@ -537,15 +560,19 @@ export class UIController {
         </div>
       </div>
 
-      <button type="button" class="phone-pullup-btn ui-interactive" id="btn-title-phone" title="Pull up your phone for Shop, Gamble, Inventory & Stats (Tab)">
+      ${
+        phoneHidden
+          ? ''
+          : `<button type="button" class="phone-pullup-btn ui-interactive" id="btn-title-phone" title="Mowbajl (Tab)">
         <span class="phone-pullup-notch" aria-hidden="true"></span>
         <span class="phone-pullup-icon">📱</span>
         <span class="phone-pullup-text">
-          <strong>Phone</strong>
-          <small>Apps & Gear</small>
+          <strong>Mowbajl</strong>
+          <small>Apps &amp; Gear</small>
         </span>
         ${totalNotifs > 0 ? `<span class="phone-pullup-badge">${totalNotifs}</span>` : ''}
-      </button>
+      </button>`
+      }
     `;
     this.uiRoot.appendChild(wrap);
 
@@ -559,11 +586,6 @@ export class UIController {
       this.titleModal = this.titleModal === 'phone' ? 'none' : 'phone';
       this.renderState('TITLE');
     });
-    wrap.querySelector('#btn-title-changelog')?.addEventListener('click', () => {
-      this.engine.sound.playMenuClick();
-      this.titleModal = 'changelog';
-      this.renderState('TITLE');
-    });
     wrap.querySelector('#btn-title-join-room')?.addEventListener('click', () => {
       this.menuTab = 'coop';
       this.engine.openPlayMenu();
@@ -573,9 +595,6 @@ export class UIController {
         this.engine.selectedClass,
         getClassCustomisation(this.engine.saveData, this.engine.selectedClass)
       );
-    });
-    wrap.querySelector('#btn-title-mute')?.addEventListener('click', () => {
-      this.engine.toggleMute();
     });
 
     const closeModal = () => {
@@ -605,6 +624,15 @@ export class UIController {
               this.renderState('TITLE');
               return;
             }
+            if (appId === 'guide') {
+              openHelpEncyclopaediaModal();
+              return;
+            }
+            if (appId === 'kofi') {
+              this.titleModal = 'kofi';
+              this.renderState('TITLE');
+              return;
+            }
             this.menuTab = appId;
             this.menuScrollByTab[appId] = 0;
             this.engine.openPlayMenu();
@@ -613,6 +641,10 @@ export class UIController {
             this.engine.sound.playMenuClick();
             this.resetConfirmPending = false;
             this.titleModal = 'settings';
+            this.renderState('TITLE');
+          },
+          onToggleMute: () => {
+            this.engine.toggleMute();
             this.renderState('TITLE');
           },
           onOpenPlay: () => {
@@ -641,14 +673,16 @@ export class UIController {
         onRefresh: () => this.renderState('TITLE'),
       });
     } else if (this.titleModal === 'changelog') {
-      renderChangelogModal(this.uiRoot, closeModal);
+      renderChangelogModal(this.uiRoot, backToPhoneHome);
+    } else if (this.titleModal === 'kofi') {
+      renderKofiConfirmModal(this.uiRoot, backToPhoneHome);
     }
 
     if (this.titleModal !== 'none') {
       this.titleModalKeyHandler = (e: KeyboardEvent) => {
         if (e.code === 'Escape') {
           e.preventDefault();
-          if (this.titleModal === 'settings') {
+          if (this.titleModal === 'settings' || this.titleModal === 'changelog' || this.titleModal === 'kofi') {
             backToPhoneHome();
           } else {
             closeModal();
@@ -711,7 +745,7 @@ export class UIController {
               ${DIFFICULTIES[activeDiff].name}${activeNight ? ' • 🌙' : ''} • ${STUDENT_CLASSES[this.engine.selectedClass].name.replace(' Student', '')}
             </span>
             <button class="btn-gold" id="btn-start-run" ${isClient ? 'disabled' : ''}>
-              ${isClient ? 'Waiting for Host...' : 'START COMMUTE →'}
+              ${isClient ? 'Waiting for Host...' : 'SELECT MAP →'}
             </button>
           </div>
         </div>
@@ -922,14 +956,14 @@ export class UIController {
 
         if (!unlocked) {
           return `
-            <div class="select-card locked-class" data-class="${id}" data-unlocked="0">
+            <div class="select-card locked-class ${canAfford ? 'can-unlock' : ''}" data-class="${id}" data-unlocked="0">
               <div class="card-title-row">
                 <span class="card-title">🔒 ${this.esc(c.name.replace(' Student', ''))}</span>
-                <span class="card-tag">LOCKED</span>
+                <span class="card-tag">${canAfford ? 'READY' : 'LOCKED'}</span>
               </div>
               <div style="margin-top:auto;padding-top:6px">
                 <button class="btn-gold" data-unlock-class="${id}" style="width:100%;padding:7px 10px;font-size:12px" ${canAfford ? '' : 'disabled'}>
-                  Unlock (${c.unlockCost} 🎓)
+                  Unlock (${c.unlockCost.toLocaleString('en-US')} 🎓)
                 </button>
               </div>
             </div>
@@ -986,33 +1020,32 @@ export class UIController {
         `
         : '';
 
-    const mealPreview = getSelectedPreRunBuffPreview(this.engine.saveData);
-    const mealBanner = `
-      <div class="select-card mm-meal-banner" style="margin-bottom:12px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;cursor:default">
-        <div>
-          <span class="card-title" style="font-size:13.5px">🍽️ Pre-Run Meal: ${mealPreview ? `${this.esc(mealPreview.dishName)} (${QUALITY_META[mealPreview.quality].label})` : 'None Equipped'}</span>
-          <div class="card-desc">${mealPreview ? 'Consumed automatically on commute launch for a temporary boost.' : 'Visit Cooking Kitchen to prepare Maltese dishes before starting.'}</div>
-        </div>
-        <button class="btn-secondary" id="btn-open-cooking-from-play" style="padding:6px 12px;font-size:12px">Cooking Kitchen →</button>
-      </div>
-    `;
-
     const daily = getDailyChallengeSpec();
     const dailyRec = this.engine.saveData.dailyBest?.dateKey === daily.dateKey ? this.engine.saveData.dailyBest : null;
+    const dailyCompleted = Boolean(dailyRec?.completed);
+    const nowUtc = new Date();
+    const nextMidnight = Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate() + 1);
+    const remSec = Math.max(0, Math.floor((nextMidnight - nowUtc.getTime()) / 1000));
+    const remH = String(Math.floor(remSec / 3600)).padStart(2, '0');
+    const remM = String(Math.floor((remSec % 3600) / 60)).padStart(2, '0');
+    const dailyModeLabel = GAME_MODES[daily.gameMode].label;
     const dailyCard = `
       <div class="daily-challenge-card">
         <div style="flex:1;min-width:220px">
           <div class="card-title" style="font-size:15px">📅 Il-Vjaġġ tal-Ġurnata (${this.esc(daily.dateKey)})</div>
-          <div class="card-desc">Daily rotating Malta run with deterministic seed • <strong>+60% 🎓 Stipendju Bonus!</strong></div>
+          <div class="card-desc">Daily challenge • <strong>+60% 🎓</strong> • Resets in <strong>${remH}h ${remM}m</strong></div>
           <div class="daily-badge-row">
             <span class="daily-pill">📍 ${this.esc(MAP_CONFIGS[daily.mapId].name)}</span>
+            <span class="daily-pill">⏱️ ${this.esc(dailyModeLabel)}</span>
             <span class="daily-pill">🎓 ${this.esc(STUDENT_CLASSES[daily.classId].name.replace(' Student', ''))}</span>
             <span class="daily-pill">⚡ ${this.esc(DIFFICULTIES[daily.difficulty].name)}</span>
-            ${daily.nightMode ? '<span class="daily-pill">🌙 Night Mode</span>' : ''}
-            ${dailyRec ? `<span class="daily-pill" style="color:#4af29d">${dailyRec.completed ? '✓ Completed' : 'Best'}: ${dailyRec.bestScore.toLocaleString()}</span>` : ''}
+            ${daily.nightMode ? '<span class="daily-pill">🌙 Night</span>' : ''}
+            ${dailyRec ? `<span class="daily-pill" style="color:#4af29d">${dailyCompleted ? '✓ Completed' : 'Best'}: ${dailyRec.bestScore.toLocaleString()}</span>` : ''}
           </div>
         </div>
-        <button class="btn-gold" id="btn-play-daily" ${isClient ? 'disabled' : ''}>Play Daily →</button>
+        <button class="btn-gold" id="btn-play-daily" ${isClient || dailyCompleted ? 'disabled' : ''}>
+          ${dailyCompleted ? '✓ Completed Today' : 'Play Daily →'}
+        </button>
       </div>
     `;
 
@@ -1037,7 +1070,6 @@ export class UIController {
 
     container.innerHTML = `
       ${checkpointBanner}
-      ${mealBanner}
       ${dailyCard}
       <div class="section-label">Difficulty ${isClient ? '(Host)' : ''}</div>
       <div class="grid-4">${diffCards}</div>
@@ -1059,11 +1091,6 @@ export class UIController {
     });
     container.querySelector('#btn-discard-checkpoint')?.addEventListener('click', () => {
       this.engine.discardActiveCheckpoint();
-    });
-    container.querySelector('#btn-open-cooking-from-play')?.addEventListener('click', () => {
-      this.menuTab = 'cooking';
-      this.menuScrollByTab.cooking = 0;
-      this.renderState('MENU');
     });
     container.querySelector('#btn-play-daily')?.addEventListener('click', () => {
       this.engine.startDailyChallenge();
@@ -1938,41 +1965,53 @@ export class UIController {
   private renderMapSelectScreen(): void {
     const shownId = this.engine.hoveredMap ?? this.engine.selectedMap;
     const cfg = MAP_CONFIGS[shownId];
-    const selectedCfg = MAP_CONFIGS[this.engine.selectedMap];
+    const shownUnlocked = this.engine.isMapUnlocked(shownId);
+    const selectedUnlocked = this.engine.isMapUnlocked(this.engine.selectedMap);
     const coinPct = Math.round(cfg.coinDropMult * 100);
+    const shownIdx = MAP_ORDER.indexOf(shownId);
+    const prevMapName = shownIdx > 0 ? MAP_CONFIGS[MAP_ORDER[shownIdx - 1]].name : 'Valletta';
 
     const chipsHtml = MAP_ORDER.map((id) => {
       const m = MAP_CONFIGS[id];
+      const unlocked = this.engine.isMapUnlocked(id);
       const active = this.engine.selectedMap === id ? 'active' : '';
-      return `<button class="speed-pill-btn ${active}" data-map-chip="${id}">${this.esc(m.name)}</button>`;
+      return `<button class="speed-pill-btn ${active} ${unlocked ? '' : 'is-locked'}" data-map-chip="${id}" ${unlocked ? '' : 'disabled'}>${unlocked ? '' : '🔒 '}${this.esc(m.name)}</button>`;
     }).join('');
+
+    const modesHtml = (Object.keys(GAME_MODES) as GameModeId[])
+      .map((modeId) => {
+        const gm = GAME_MODES[modeId];
+        const active = this.engine.selectedGameMode === modeId ? 'active' : '';
+        return `<button type="button" class="speed-pill-btn ${active}" data-game-mode="${modeId}" title="${this.esc(gm.label)}">${gm.icon} ${this.esc(gm.shortLabel)}</button>`;
+      })
+      .join('');
 
     const wrap = document.createElement('div');
     wrap.className = 'map-select-overlay';
     wrap.innerHTML = `
       <div class="map-select-top">
-        <button class="icon-btn ui-interactive" id="btn-map-back">← Back to Setup</button>
-        <div class="pill-badge">Click a glowing Malta location marker (hover to inspect)</div>
+        <button class="icon-btn ui-interactive" id="btn-map-back">← Setup</button>
         <button class="icon-btn ui-interactive ${this.engine.nightMode ? 'night-active' : ''}" id="btn-map-night">
-          ${this.engine.nightMode ? '🌙 Night Mode: ON (2× DMG & Crowd)' : '☀️ Daylight Mode'}
+          ${this.engine.nightMode ? '🌙 Night' : '☀️ Day'}
         </button>
       </div>
 
       <div class="map-select-bottom">
         <div class="map-info-card ui-interactive">
           <div class="card-title-row">
-            <span class="modal-title map-info-title">${this.esc(cfg.name)}</span>
-            <span class="card-tag" style="color:#ffd94a">${this.esc(cfg.difficultyLabel)}</span>
+            <span class="modal-title map-info-title">${shownUnlocked ? '' : '🔒 '}${this.esc(cfg.name)}</span>
+            <span class="card-tag" style="color:#ffd94a">🪙 ${coinPct}%</span>
           </div>
-          <div class="card-sub map-info-sub">${this.esc(cfg.malteseName)} • ${cfg.endlessOnly ? 'ENDLESS ONLY' : `${Math.round(cfg.durationSec / 60)}:00 Survival`} • ${coinPct}% Coin Drops</div>
-          <p class="card-desc" style="margin:6px 0">${this.esc(cfg.description)}</p>
-          <div class="map-info-encounters">
-            Encounters: ${cfg.enemyTypes.map((e) => this.esc(BEGGARS[e].name)).join(' • ')}
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
+          ${
+            shownUnlocked
+              ? ''
+              : `<div class="card-sub" style="color:#ff9b94;margin-top:4px">🔒 Win ${this.esc(prevMapName)} to unlock</div>`
+          }
+          <div class="map-mode-bar">${modesHtml}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
             <div class="map-chip-bar">${chipsHtml}</div>
-            <button class="btn-gold" id="btn-map-launch">
-              START ${this.esc(selectedCfg.name.toUpperCase())} →
+            <button class="btn-gold" id="btn-map-launch" ${selectedUnlocked ? '' : 'disabled'}>
+              Prepare for Commute →
             </button>
           </div>
         </div>
@@ -1985,6 +2024,12 @@ export class UIController {
       this.engine.sound.playMenuClick();
       this.engine.setNightMode(!this.engine.nightMode);
     });
+    wrap.querySelectorAll('[data-game-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn as HTMLElement).dataset.gameMode as GameModeId;
+        this.engine.setSelectedGameMode(mode);
+      });
+    });
     wrap.querySelectorAll('[data-map-chip]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.engine.sound.playMenuClick();
@@ -1992,7 +2037,146 @@ export class UIController {
       });
     });
     wrap.querySelector('#btn-map-launch')?.addEventListener('click', () => {
-      this.engine.startNewRun();
+      this.engine.openDishSelect();
+    });
+  }
+
+  private renderDishSelectScreen(): void {
+    const save = this.engine.saveData;
+    const isClient = this.engine.net.role === 'client';
+    const selectedDish = this.engine.pendingDishSelection;
+    const mapCfg = MAP_CONFIGS[this.engine.selectedMap];
+    const modeCfg = GAME_MODES[this.engine.selectedGameMode];
+
+    const dishes: Array<{
+      dishId: string;
+      name: string;
+      icon: string;
+      quality: IngredientQuality;
+      qty: number;
+      buffs: Record<string, number | undefined>;
+    }> = [];
+    for (const [key, rawQty] of Object.entries(save.inventory)) {
+      const qty = Math.floor(rawQty ?? 0);
+      if (qty <= 0) continue;
+      const { id, quality } = parseInventoryKey(key);
+      const recipe = DISH_RECIPES[id];
+      if (!recipe) continue;
+      dishes.push({
+        dishId: id,
+        name: recipe.name,
+        icon: recipe.icon,
+        quality,
+        qty,
+        buffs: recipe.baseBuffs as Record<string, number | undefined>,
+      });
+    }
+
+    const formatBuffTags = (buffs: Record<string, number | undefined>, mult: number): string => {
+      const tags: string[] = [];
+      if (buffs.maxHp) tags.push(`+${Math.round(buffs.maxHp * mult)} HP`);
+      if (buffs.speed) tags.push(`+${Math.round(buffs.speed * mult * 100)}% SPD`);
+      if (buffs.damageMult) tags.push(`+${Math.round(buffs.damageMult * mult * 100)}% DMG`);
+      if (buffs.critChance) tags.push(`+${Math.round(buffs.critChance * mult * 100)}% CRIT`);
+      if (buffs.cooldownMult) tags.push(`${Math.round(buffs.cooldownMult * mult * 100)}% CD`);
+      if (buffs.armor) tags.push(`+${Math.round(buffs.armor * mult)} ARM`);
+      if (buffs.hpRegen) tags.push(`+${(buffs.hpRegen * mult).toFixed(1)}/s REGEN`);
+      if (buffs.luck) tags.push(`+${Math.round(buffs.luck * mult * 100)}% LUCK`);
+      return tags.join(' • ');
+    };
+
+    const noneSelected = selectedDish === null;
+    const dishCardsHtml = `
+      <div class="select-card ${noneSelected ? 'selected' : ''}" data-pick-dish="none">
+        <div class="card-title-row">
+          <span class="card-title">🥤 Empty Stomach</span>
+          <span class="card-tag">FREE</span>
+        </div>
+        <div class="card-desc">Save your cooked dishes for tougher commutes.</div>
+      </div>
+      ${dishes
+        .map((d) => {
+          const qMeta = QUALITY_META[d.quality];
+          const active = selectedDish?.dishId === d.dishId && selectedDish?.quality === d.quality;
+          return `
+            <div class="select-card ${active ? 'selected' : ''}" data-pick-dish="${this.esc(d.dishId)}" data-pick-quality="${d.quality}">
+              <div class="card-title-row">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                  <img src="${this.esc(d.icon)}" alt="${this.esc(d.name)}" style="width:36px;height:36px;border-radius:8px;object-fit:cover" />
+                  <span class="card-title">${this.esc(d.name)}</span>
+                </div>
+                <span class="card-tag" style="color:#ffd94a">x${d.qty}</span>
+              </div>
+              <div class="card-sub" style="color:${qMeta.color}">${this.esc(qMeta.label)} Quality</div>
+              <div class="card-desc" style="color:#8cf7e6">${this.esc(formatBuffTags(d.buffs, qMeta.buffMult))}</div>
+            </div>
+          `;
+        })
+        .join('')}
+    `;
+
+    const matesHtml =
+      this.engine.net.role !== 'solo' && this.engine.net.members.length > 0
+        ? `<div class="dish-squad-row">
+            ${this.engine.net.members
+              .map((m) => {
+                const md = m.selectedDish ? DISH_RECIPES[m.selectedDish.dishId]?.name ?? 'Meal' : 'No Dish';
+                return `<span class="daily-pill">${m.isHost ? '👑 ' : ''}${this.esc(m.name)}: 🍽️ ${this.esc(md)}</span>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'menu-backdrop ui-interactive';
+    wrap.innerHTML = `
+      <div class="menu-panel dish-select-panel">
+        <div class="menu-header">
+          <div style="display:flex;align-items:center;gap:10px">
+            <button class="icon-btn" id="btn-dish-back" ${isClient ? 'disabled' : ''}>← Maps</button>
+            <span class="menu-brand">🍽️ Pre-Commute Meal</span>
+          </div>
+          <span class="pill-badge">${this.esc(mapCfg.name)} • ${this.esc(modeCfg.label)}</span>
+        </div>
+        <div class="menu-body">
+          ${matesHtml}
+          ${
+            dishes.length === 0
+              ? `<div class="card-desc" style="margin-bottom:10px;color:#b6c7d9">Your kitchen pantry is empty — cook Maltese dishes inside Mowbajl → Kċina!</div>`
+              : `<div class="section-label">Choose a cooked dish for this commute (consumed on launch)</div>`
+          }
+          <div class="grid-3">${dishCardsHtml}</div>
+        </div>
+        <div class="menu-footer">
+          <span style="font-size:12px;color:#b6c7d9">
+            ${selectedDish ? `Selected: 🍽️ ${this.esc(DISH_RECIPES[selectedDish.dishId]?.name ?? 'Dish')}` : 'No dish selected'}
+          </span>
+          <button class="btn-gold" id="btn-dish-launch" ${isClient ? 'disabled' : ''}>
+            ${isClient ? 'Waiting for Host...' : 'START COMMUTE →'}
+          </button>
+        </div>
+      </div>
+    `;
+    this.uiRoot.appendChild(wrap);
+
+    wrap.querySelector('#btn-dish-back')?.addEventListener('click', () => {
+      if (!isClient) this.engine.openMapSelect();
+    });
+    wrap.querySelector('#btn-dish-launch')?.addEventListener('click', () => {
+      if (!isClient) this.engine.confirmStartRunFromDishSelect();
+    });
+    wrap.querySelectorAll('[data-pick-dish]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const el = card as HTMLElement;
+        const dishId = el.dataset.pickDish;
+        if (!dishId || dishId === 'none') {
+          this.engine.selectPendingDish(null);
+          return;
+        }
+        const quality = el.dataset.pickQuality as IngredientQuality;
+        const sel: PreRunDishSelection = { dishId, quality };
+        this.engine.selectPendingDish(sel);
+      });
     });
   }
 
@@ -2008,12 +2192,18 @@ export class UIController {
   private renderHud(showTouchControls = true): void {
     const run = this.engine.run;
     if (!run) return;
-    const mapCfg = MAP_CONFIGS[run.mapId];
+    const swappedTouch = Boolean(this.engine.saveData.swapTouchControls);
 
     const hud = document.createElement('div');
     hud.className = 'hud-layer';
     hud.innerHTML = `
       ${run.nightMode ? '<div class="night-vignette"></div>' : ''}
+      <div class="hud-boss-top-bar" id="hud-boss-wrap" style="display:none">
+        <div class="hud-boss-top-inner">
+          <span class="hud-boss-top-name" id="hud-boss-name">BOSS</span>
+          <div class="hud-boss-top-track"><div class="progress-fill-boss" id="hud-boss-fill"></div></div>
+        </div>
+      </div>
       <div class="hud-top">
         <div class="hud-left-col">
           <div class="hud-panel hud-euro-pill">
@@ -2024,7 +2214,10 @@ export class UIController {
             <span class="stat-chip" id="hud-dash-txt">Dash: Ready</span>
             <span class="stat-chip" id="hud-skill-txt">Skill (E): Ready</span>
           </div>
-          <div class="hud-stat-chips" id="hud-buffs"></div>
+          <div class="hud-buffs-wrap ui-interactive">
+            <div class="hud-buffs-icons" id="hud-buffs"></div>
+            <div class="hud-buff-popover" id="hud-buff-popover" style="display:none"></div>
+          </div>
           ${
             this.engine.net.role !== 'solo' || this.engine.combat.coopPeers.size > 0
               ? `<div class="coop-callout-bar ui-interactive">${COOP_CALLOUTS.map(
@@ -2038,15 +2231,10 @@ export class UIController {
 
         <div class="hud-center">
           <div class="hud-panel zone-banner">
-            <div class="zone-name" id="hud-zone-name">${run.mapId === 'valletta' ? ZONES[run.zoneIndex].name : this.esc(mapCfg.name)}${run.nightMode ? ' 🌙' : ''}</div>
             <div class="hud-timer-box" id="hud-timer-txt">00:00</div>
             <div class="hud-timer-sub" id="hud-wave-txt">Next Boss in 02:00</div>
           </div>
           <div class="hud-weather-banner" id="hud-weather-banner" style="display:none"></div>
-          <div class="boss-bar-wrap" id="hud-boss-wrap" style="display:none">
-            <div class="bar-row"><span id="hud-boss-name" style="color:#ffd94a">BOSS</span><span>Malta Threat</span></div>
-            <div class="progress-track"><div class="progress-fill-boss" id="hud-boss-fill"></div></div>
-          </div>
           <div class="toast-banner" id="hud-toast" style="display:none"></div>
         </div>
 
@@ -2056,55 +2244,48 @@ export class UIController {
             <span class="minimap-expand-badge" aria-hidden="true">⤢</span>
           </div>
           <div class="hud-toggles ui-interactive">
-            <button class="icon-btn" id="btn-hud-autofire">Auto-Fire<span class="desktop-only"> (F)</span>: ${this.engine.saveData.autoFire ? 'ON' : 'OFF'}</button>
-            <button class="icon-btn" id="btn-hud-autoaim">Aim: ${this.engine.saveData.autoAim ? 'Auto' : 'Mouse'}<span class="desktop-only"> (Q)</span></button>
-            <button class="icon-btn" id="btn-hud-pause">⏸<span class="desktop-only"> P / Esc</span></button>
+            <button class="icon-btn hud-icon-toggle" id="btn-hud-autofire" aria-label="Toggle Auto-Fire" title="${this.engine.saveData.autoFire ? 'Auto-Fire ON (F)' : 'Manual Fire (F)'}">${this.engine.saveData.autoFire ? '🔫' : '✋'}</button>
+            <button class="icon-btn hud-icon-toggle" id="btn-hud-autoaim" aria-label="Toggle Aim Mode" title="${this.engine.saveData.autoAim ? 'Auto Aim (Q)' : 'Manual Aim (Q)'}">${this.engine.saveData.autoAim ? '🎯' : '🕹️'}</button>
+            <button class="icon-btn hud-icon-toggle" id="btn-hud-pause" aria-label="Pause" title="Pause (P / Esc)">⏸</button>
           </div>
         </div>
       </div>
 
-      <div class="hud-bottom">
-        <div class="controls-hint">
-          WASD Move • Space Dash • E / RMB Skill • Q Aim • F Auto-Fire • P/Esc Pause • M Mute • +/- Zoom • Seed: <strong>${this.esc(run.seed)}</strong>
+      <div class="hud-bottom-stack">
+        <div class="controls-hint desktop-only">
+          WASD Move • Space Dash • E / RMB Skill • Q Aim • F Auto-Fire • P/Esc Pause • M Mute • +/- Zoom
         </div>
-        <div class="loadout-bar ui-interactive" id="hud-loadout"></div>
-      </div>
-
-      <div class="hud-xp-bar-wrap">
+        <div class="hud-xp-track">
+          <div class="hud-xp-fill" id="hud-xp-fill"></div>
+          <div class="hud-xp-level-badge" id="hud-lvl-txt">LVL 1</div>
+        </div>
+        <div class="hud-bottom">
+          <div class="loadout-bar ui-interactive" id="hud-loadout"></div>
+        </div>
         <div class="hud-hp-track">
           <div class="hud-hp-fill" id="hud-hp-fill"></div>
           <div class="hud-hp-label">Ħajja</div>
           <div class="hud-hp-numbers" id="hud-hp-txt">100/100</div>
         </div>
-        <div class="hud-xp-track">
-          <div class="hud-xp-fill" id="hud-xp-fill"></div>
-          <div class="hud-xp-level-badge" id="hud-lvl-txt">LVL 1</div>
-          <div class="hud-xp-numbers" id="hud-xp-txt">0 / 54 EXP</div>
-        </div>
       </div>
 
       ${
         showTouchControls
-          ? `<div class="touch-controls">
+          ? `<div class="touch-controls ${swappedTouch ? 'swapped' : ''}" id="touch-controls">
         <div class="mobile-zoom-dock ui-interactive" id="mobile-zoom-dock" aria-label="Camera Zoom">
-          <button class="mobile-zoom-btn" id="btn-zoom-in" type="button" aria-label="Zoom In">+</button>
-          <div class="mobile-zoom-slider-wrap">
-            <input
-              id="mobile-zoom-slider"
-              class="mobile-zoom-slider"
-              type="range"
-              min="0.62"
-              max="1.85"
-              step="0.03"
-              value="${(0.62 + 1.85 - this.engine.getCameraZoom()).toFixed(2)}"
-              aria-label="Camera zoom slider"
-            />
+          <div class="mobile-zoom-gauge" id="mobile-zoom-gauge">
+            <div class="mobile-zoom-gauge-track">
+              <div class="mobile-zoom-gauge-fill" id="mobile-zoom-gauge-fill"></div>
+            </div>
           </div>
-          <button class="mobile-zoom-btn" id="btn-zoom-out" type="button" aria-label="Zoom Out">−</button>
+          <button class="mobile-zoom-hold-btn" id="btn-zoom-hold" type="button" aria-label="Hold and drag vertically to zoom">🔍</button>
         </div>
         <div class="touch-actions ui-interactive">
-          <button class="touch-action-btn" id="btn-touch-dash">DASH</button>
-          <button class="touch-action-btn skill-btn" id="btn-touch-skill">SKILL</button>
+          <button class="touch-swap-btn" id="btn-touch-swap" type="button" title="Swap controls left/right" aria-label="Swap controls">⇄</button>
+          <div class="touch-action-row">
+            <button class="touch-action-btn" id="btn-touch-dash">DASH</button>
+            <button class="touch-action-btn skill-btn" id="btn-touch-skill">SKILL</button>
+          </div>
         </div>
         <div class="touch-joystick-zone ui-interactive" id="touch-joystick">
           <div class="touch-joystick-base" id="touch-joystick-base">
@@ -2126,6 +2307,7 @@ export class UIController {
     this.hudDashText = hud.querySelector('#hud-dash-txt');
     this.hudSkillText = hud.querySelector('#hud-skill-txt');
     this.hudBuffsWrap = hud.querySelector('#hud-buffs');
+    this.hudBuffPopover = hud.querySelector('#hud-buff-popover');
     this.hudWeatherBanner = hud.querySelector('#hud-weather-banner');
     this.hudTimerText = hud.querySelector('#hud-timer-txt');
     this.hudWaveText = hud.querySelector('#hud-wave-txt');
@@ -2138,8 +2320,6 @@ export class UIController {
     this.minimapCanvas = hud.querySelector('#hud-minimap');
     this.touchDashBtn = hud.querySelector('#btn-touch-dash');
     this.touchSkillBtn = hud.querySelector('#btn-touch-skill');
-    this.mobileZoomSlider = hud.querySelector('#mobile-zoom-slider');
-    this.mobileZoomDragging = false;
 
     if (showTouchControls) {
       this.bindTouchControls(hud);
@@ -2177,18 +2357,19 @@ export class UIController {
   syncHudToggles(): void {
     const fireBtn = document.getElementById('btn-hud-autofire');
     if (fireBtn) {
-      fireBtn.innerHTML = `Auto-Fire<span class="desktop-only"> (F)</span>: ${this.engine.saveData.autoFire ? 'ON' : 'OFF'}`;
+      fireBtn.textContent = this.engine.saveData.autoFire ? '🔫' : '✋';
+      fireBtn.title = this.engine.saveData.autoFire ? 'Auto-Fire ON (F)' : 'Manual Fire (F)';
     }
     const aimBtn = document.getElementById('btn-hud-autoaim');
     if (aimBtn) {
-      aimBtn.innerHTML = `Aim: ${this.engine.saveData.autoAim ? 'Auto' : 'Mouse'}<span class="desktop-only"> (Q)</span>`;
+      aimBtn.textContent = this.engine.saveData.autoAim ? '🎯' : '🕹️';
+      aimBtn.title = this.engine.saveData.autoAim ? 'Auto Aim (Q)' : 'Manual Aim (Q)';
     }
   }
 
   updateHud(dt = 0.08): void {
     const run = this.engine.run;
     if (!run) return;
-    const mapCfg = MAP_CONFIGS[run.mapId];
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
@@ -2210,45 +2391,88 @@ export class UIController {
       this.hudXpFill.style.width = `${xpPct.toFixed(1)}%`;
       this.hudXpFill.classList.toggle('is-maxed', maxed);
       this.hudLvlText.textContent = maxed ? `LVL ${run.level} (MAX)` : `LVL ${run.level}`;
-      const xpTxtEl = document.getElementById('hud-xp-txt');
-      if (xpTxtEl) {
-        xpTxtEl.textContent = maxed ? '(MAX)' : `${run.xp} / ${run.xpToNext} EXP`;
-      }
       this.hudEuroText.textContent = `€${run.euros}`;
     }
 
     if (this.hudBuffsWrap) {
-      let buffs = '';
-      if (run.cigSpeedTimer > 0) {
-        buffs += `<span class="stat-chip" style="color:#d9f7ff">🚬 +22% SPD ${run.cigSpeedTimer.toFixed(1)}s</span>`;
+      const buffEntries: Array<{ key: string; icon: string; desc: string; border?: string }> = [];
+      if (run.scooterSpeedTimer > 0) {
+        buffEntries.push({ key: 'scooter', icon: '🛴', desc: `E-Scooter: +85% Speed (${Math.ceil(run.scooterSpeedTimer)}s)` });
       }
-      if (run.skateSpeedTimer > 0) {
-        buffs += `<span class="stat-chip" style="color:#ffd94a">🛹 +55% SPD ${run.skateSpeedTimer.toFixed(1)}s</span>`;
+      if (run.cigSpeedTimer > 0) {
+        buffEntries.push({ key: 'cig', icon: '🚬', desc: `Sigarett: +22% Speed (${Math.ceil(run.cigSpeedTimer)}s)` });
+      }
+      if (run.skateSpeedTimer > 0 && run.scooterSpeedTimer <= 0) {
+        buffEntries.push({ key: 'skate', icon: '🛹', desc: `Skateboard: +55% Speed (${Math.ceil(run.skateSpeedTimer)}s)` });
       }
       if (run.festaFeverTimer > 0) {
-        buffs += `<span class="stat-chip" style="color:#ffdf7a;border-color:#dfaf39">🎆 FESTA FEVER ${run.festaFeverTimer.toFixed(1)}s</span>`;
+        buffEntries.push({ key: 'fever', icon: '🎆', desc: `Festa Fever: +25% DMG, +15% SPD (${Math.ceil(run.festaFeverTimer)}s)`, border: '#dfaf39' });
       } else if (run.killStreak >= 5) {
-        buffs += `<span class="stat-chip" style="color:#ff9f43">🔥 Ġenn ×${run.killStreak}</span>`;
+        buffEntries.push({ key: 'genn', icon: '🔥', desc: `Ġenn Kill Streak ×${run.killStreak}` });
+      }
+      if (run.activeMealBuff) {
+        buffEntries.push({ key: 'meal', icon: '🍽️', desc: `${run.activeMealBuff.dishName} (${QUALITY_META[run.activeMealBuff.quality].label})` });
       }
       for (const [setId, cnt] of Object.entries(run.activeSetCounts) as [SetTagId, number][]) {
         if (cnt >= 2) {
           const sDef = SET_BONUSES[setId];
-          buffs += `<span class="stat-chip" style="color:${cnt >= 3 ? '#ffd94a' : sDef.color}" title="${this.esc(cnt >= 3 ? sDef.threePieceDesc : sDef.twoPieceDesc)}">★ ${this.esc(sDef.name)} (${cnt >= 3 ? '3pc' : '2pc'})</span>`;
+          buffEntries.push({
+            key: `set_${setId}_${cnt >= 3 ? 3 : 2}`,
+            icon: cnt >= 3 ? '🌟' : '★',
+            desc: `${sDef.name} (${cnt >= 3 ? '3pc' : '2pc'}): ${cnt >= 3 ? sDef.threePieceDesc : sDef.twoPieceDesc}`,
+            border: cnt >= 3 ? '#ffd94a' : sDef.color,
+          });
         }
       }
       if (run.ozSofraDeals.length > 0) {
-        buffs += `<span class="stat-chip" style="color:#ff948d">🥙 ${run.ozSofraDeals.length} Kebab Pact</span>`;
+        buffEntries.push({ key: 'oz', icon: '🥙', desc: `${run.ozSofraDeals.length} Oz Sofra Kebab Pact(s) active` });
       }
       if (run.coopUniqueClasses > 1) {
-        buffs += `<span class="stat-chip" style="color:#7bf0e2">🎓 Squad +${(run.coopUniqueClasses - 1) * 5}%</span>`;
-      }
-      if (this.engine.gamepadConnected) {
-        buffs += `<span class="stat-chip" style="color:#c4e6ff">🎮 Pad</span>`;
+        buffEntries.push({ key: 'coop', icon: '🎓', desc: `Co-op Squad Bonus: +${(run.coopUniqueClasses - 1) * 5}% DMG & EXP` });
       }
       if (run.activeSynergies.length > 0) {
-        buffs += `<span class="stat-chip" style="color:#4af29d">⚡ ${run.activeSynergies.length} Synergy</span>`;
+        buffEntries.push({ key: 'syn', icon: '⚡', desc: `${run.activeSynergies.length} Weapon Synergy bonus active` });
       }
-      this.hudBuffsWrap.innerHTML = buffs;
+      if (this.engine.gamepadConnected) {
+        buffEntries.push({ key: 'pad', icon: '🎮', desc: 'Gamepad Connected' });
+      }
+
+      const buffSig = buffEntries.map((b) => `${b.key}:${b.desc}`).join('|');
+      if (buffSig !== this.lastBuffSignature) {
+        this.lastBuffSignature = buffSig;
+        this.hudBuffsWrap.innerHTML = buffEntries
+          .map(
+            (b) =>
+              `<button type="button" class="hud-buff-chip" data-buff-key="${this.esc(b.key)}" data-buff-desc="${this.esc(b.desc)}" ${b.border ? `style="border-color:${b.border}"` : ''}>${b.icon}</button>`
+          )
+          .join('');
+        this.hudBuffsWrap.querySelectorAll<HTMLButtonElement>('.hud-buff-chip').forEach((chip) => {
+          chip.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = chip.dataset.buffKey ?? '';
+            const desc = chip.dataset.buffDesc ?? '';
+            if (this.activeBuffKey === key && this.hudBuffPopover?.style.display !== 'none') {
+              this.closeHudTooltips();
+              return;
+            }
+            this.closeHudTooltips();
+            this.activeBuffKey = key;
+            if (this.hudBuffPopover) {
+              this.hudBuffPopover.textContent = desc;
+              this.hudBuffPopover.style.display = 'block';
+            }
+          });
+        });
+        if (this.activeBuffKey) {
+          const activeMatch = buffEntries.find((b) => b.key === this.activeBuffKey);
+          if (!activeMatch && this.hudBuffPopover) {
+            this.activeBuffKey = null;
+            this.hudBuffPopover.style.display = 'none';
+          } else if (activeMatch && this.hudBuffPopover) {
+            this.hudBuffPopover.textContent = activeMatch.desc;
+          }
+        }
+      }
     }
 
     if (this.hudWeatherBanner) {
@@ -2286,16 +2510,13 @@ export class UIController {
       this.touchSkillBtn.textContent = ready ? 'SKILL' : `${run.activeSkillCooldown.toFixed(1)}s`;
       this.touchSkillBtn.classList.toggle('on-cooldown', !ready);
     }
-    if (this.mobileZoomSlider && !this.mobileZoomDragging) {
-      this.mobileZoomSlider.value = (0.62 + 1.85 - this.engine.getCameraZoom()).toFixed(2);
-    }
 
     if (this.hudTimerText && this.hudWaveText) {
       const elapsed = Math.floor(run.elapsedSec);
-      if (run.endlessMode || mapCfg.endlessOnly) {
+      if (run.endlessMode || run.targetDurationSec <= 0) {
         this.hudTimerText.textContent = `${this.formatClock(elapsed)} (ENDLESS)`;
       } else {
-        this.hudTimerText.textContent = `${this.formatClock(elapsed)} / ${this.formatClock(mapCfg.durationSec)}`;
+        this.hudTimerText.textContent = `${this.formatClock(elapsed)} / ${this.formatClock(run.targetDurationSec)}`;
       }
       const nextBossSec =
         this.engine.net.role === 'client' && this.engine.clientMirror.latestSnapshot
@@ -2373,7 +2594,7 @@ export class UIController {
             const title = evoDef ? `${evoDef.name} (Evolved)` : `${def.name} Lv.${lv}`;
             const desc = evoDef ? evoDef.description : def.description;
             return `
-              <div class="slot-pill ${isEvo ? 'evo' : ''}" tabindex="0">
+              <div class="slot-pill ${isEvo ? 'evo' : ''}">
                 <img class="slot-icon-img" src="${iconSrc}" alt="${this.esc(def.name)}" />
                 <span>${def.name.split(' ')[0]} Lv.${lv}</span>
                 <div class="slot-tooltip">
@@ -2394,7 +2615,7 @@ export class UIController {
             const rel = RELICS[r];
             const rLv = run.getRelicLevel(r);
             return `
-              <div class="slot-pill accessory-pill" tabindex="0">
+              <div class="slot-pill accessory-pill">
                 <img class="slot-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
                 <span>Lv.${rLv}</span>
                 <div class="slot-tooltip">
@@ -2411,15 +2632,25 @@ export class UIController {
 
         this.hudLoadout.innerHTML = `
           <div class="loadout-group">
-            <span class="loadout-group-label">Weapons (${run.weapons.size}/${run.maxWeaponSlots})</span>
+            <span class="loadout-group-label desktop-only">Weapons (${run.weapons.size}/${run.maxWeaponSlots})</span>
             ${wPills}${wEmpties}
           </div>
           <div class="loadout-divider"></div>
           <div class="loadout-group">
-            <span class="loadout-group-label">Accessories (${run.relics.length}/${run.maxAccessorySlots})</span>
+            <span class="loadout-group-label desktop-only">Accessories (${run.relics.length}/${run.maxAccessorySlots})</span>
             ${rPills}${rEmpties}
           </div>
         `;
+        this.hudLoadout.querySelectorAll<HTMLElement>('.slot-pill:not(.empty-slot)').forEach((pill) => {
+          pill.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const wasOpen = pill.classList.contains('is-open');
+            this.closeHudTooltips();
+            if (!wasOpen) {
+              pill.classList.add('is-open');
+            }
+          });
+        });
       }
     }
 
@@ -3250,6 +3481,7 @@ export class UIController {
         if (activePointerId !== null) return;
         e.preventDefault();
         e.stopPropagation();
+        this.closeHudTooltips();
         activePointerId = e.pointerId;
         try {
           joyZone.setPointerCapture(e.pointerId);
@@ -3303,49 +3535,69 @@ export class UIController {
       this.engine.triggerMobileSkill();
     });
 
-    const zoomDock = hud.querySelector('#mobile-zoom-dock') as HTMLDivElement | null;
-    const zoomInBtn = hud.querySelector('#btn-zoom-in') as HTMLButtonElement | null;
-    const zoomOutBtn = hud.querySelector('#btn-zoom-out') as HTMLButtonElement | null;
-    const zoomSlider = this.mobileZoomSlider;
-
-    const stopBubble = (e: Event): void => {
+    const swapBtn = hud.querySelector('#btn-touch-swap') as HTMLButtonElement | null;
+    const touchRoot = hud.querySelector('#touch-controls') as HTMLDivElement | null;
+    swapBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       e.stopPropagation();
-    };
-    zoomDock?.addEventListener('pointerdown', stopBubble);
-    zoomDock?.addEventListener('touchstart', stopBubble, { passive: true });
+      const swapped = this.engine.toggleSwapTouchControls();
+      touchRoot?.classList.toggle('swapped', swapped);
+    });
 
-    if (zoomSlider) {
-      const syncSliderToZoom = (): void => {
-        zoomSlider.value = (0.62 + 1.85 - this.engine.getCameraZoom()).toFixed(2);
+    const zoomHoldBtn = hud.querySelector('#btn-zoom-hold') as HTMLButtonElement | null;
+    const zoomGauge = hud.querySelector('#mobile-zoom-gauge') as HTMLDivElement | null;
+    const zoomFill = hud.querySelector('#mobile-zoom-gauge-fill') as HTMLDivElement | null;
+    if (zoomHoldBtn && zoomGauge && zoomFill) {
+      let zoomPointerId: number | null = null;
+      let startY = 0;
+      let startZoom = this.engine.getCameraZoom();
+      const syncFill = (z: number) => {
+        // Higher fill = zoomed closer / further indicator
+        const pct = ((1.85 - z) / (1.85 - 0.62)) * 100;
+        zoomFill.style.height = `${Math.max(4, Math.min(100, pct)).toFixed(1)}%`;
       };
-      zoomSlider.addEventListener('pointerdown', (e) => {
+      syncFill(startZoom);
+
+      zoomHoldBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
         e.stopPropagation();
-        this.mobileZoomDragging = true;
-      });
-      const endSliderDrag = (): void => {
-        this.mobileZoomDragging = false;
-      };
-      zoomSlider.addEventListener('pointerup', endSliderDrag);
-      zoomSlider.addEventListener('pointercancel', endSliderDrag);
-      zoomSlider.addEventListener('change', endSliderDrag);
-      zoomSlider.addEventListener('input', () => {
-        const val = Number(zoomSlider.value);
-        if (Number.isFinite(val)) {
-          this.engine.setCameraZoom(0.62 + 1.85 - val);
+        zoomPointerId = e.pointerId;
+        startY = e.clientY;
+        startZoom = this.engine.getCameraZoom();
+        syncFill(startZoom);
+        zoomGauge.classList.add('is-visible');
+        try {
+          zoomHoldBtn.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
         }
       });
-      zoomInBtn?.addEventListener('click', (e) => {
+
+      zoomHoldBtn.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== zoomPointerId) return;
         e.preventDefault();
-        e.stopPropagation();
-        this.engine.setCameraZoom(this.engine.getCameraZoom() - 0.18);
-        syncSliderToZoom();
+        const dy = e.clientY - startY;
+        // Drag up => zoom in (lower cameraZoom); drag down => zoom out
+        const nextZoom = Math.max(0.62, Math.min(1.85, startZoom + dy * 0.0065));
+        this.engine.setCameraZoom(nextZoom);
+        syncFill(this.engine.getCameraZoom());
       });
-      zoomOutBtn?.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.engine.setCameraZoom(this.engine.getCameraZoom() + 0.18);
-        syncSliderToZoom();
-      });
+
+      const endZoom = (e: PointerEvent) => {
+        if (e.pointerId !== zoomPointerId) return;
+        zoomPointerId = null;
+        zoomGauge.classList.remove('is-visible');
+        try {
+          if (zoomHoldBtn.hasPointerCapture(e.pointerId)) {
+            zoomHoldBtn.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+      };
+      zoomHoldBtn.addEventListener('pointerup', endZoom);
+      zoomHoldBtn.addEventListener('pointercancel', endZoom);
+      zoomHoldBtn.addEventListener('lostpointercapture', endZoom);
     }
   }
 

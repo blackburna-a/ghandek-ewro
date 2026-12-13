@@ -897,6 +897,12 @@ export function renderCustomiseTab(
 
   const renderAppearanceSection = (custom: ClassCustomisation): void => {
     const disabledAttr = isTargetUnlocked ? '' : 'disabled';
+    const currentGender = custom.gender === 'female' ? 'female' : 'male';
+
+    const genderButtons = `
+      <button class="cust-choice-btn ${currentGender === 'male' ? 'active' : ''}" data-gender="male" ${disabledAttr}>♂️ Male</button>
+      <button class="cust-choice-btn ${currentGender === 'female' ? 'active' : ''}" data-gender="female" ${disabledAttr}>♀️ Female</button>
+    `;
 
     const hairButtons = HAIR_STYLE_OPTIONS.map(
       (opt) => `
@@ -942,6 +948,10 @@ export function renderCustomiseTab(
 
     rightPanel.innerHTML = `
       <div>
+        <div class="section-label" style="margin-bottom:8px">Body Type</div>
+        <div class="cust-option-row">${genderButtons}</div>
+      </div>
+      <div>
         <div class="section-label" style="margin-bottom:8px">Hairstyle</div>
         <div class="cust-option-row">${hairButtons}</div>
       </div>
@@ -974,6 +984,11 @@ export function renderCustomiseTab(
       }
     };
 
+    rightPanel.querySelectorAll('[data-gender]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyAppearance({ gender: (btn as HTMLElement).dataset.gender as 'male' | 'female' });
+      });
+    });
     rightPanel.querySelectorAll('[data-hair-style]').forEach((btn) => {
       btn.addEventListener('click', () => {
         applyAppearance({ hairStyle: (btn as HTMLElement).dataset.hairStyle as HairStyleId });

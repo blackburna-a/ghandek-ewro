@@ -1,6 +1,6 @@
-import type { BeggarType, MapId } from '../types';
+import type { BeggarType } from '../types';
 import { BEGGARS } from '../data/beggars';
-import { BOSS_INTERVAL_SEC, DIFFICULTIES, ZONES } from '../data/config';
+import { BOSS_INTERVAL_SEC, DIFFICULTIES, GAME_MODES, ZONES } from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
 import type { GameArena } from '../scene/ArenaTypes';
 import { CombatSystem } from './CombatSystem';
@@ -19,43 +19,25 @@ interface BossScheduleEntry {
   opensNextZone: boolean;
 }
 
-const MAP_BOSS_SCHEDULES: Record<MapId, BossScheduleEntry[]> = {
-  valletta: [
-    { timeSec: 120, type: 'boss_stinky', opensNextZone: false },
-    { timeSec: 240, type: 'boss_smoker', opensNextZone: true },
-    { timeSec: 360, type: 'boss_two_euro', opensNextZone: false },
-    { timeSec: 480, type: 'boss_triton', opensNextZone: true },
-    { timeSec: 600, type: 'boss_terminus', opensNextZone: false },
-  ],
-  rabat: [], // Endless mode uses periodic boss_serkin / boss_two_euro / boss_smoker
-  uom: [
-    { timeSec: 240, type: 'boss_two_euro', opensNextZone: false },
-    { timeSec: 480, type: 'boss_smoker', opensNextZone: false },
-    { timeSec: 720, type: 'boss_triton', opensNextZone: false },
-    { timeSec: 960, type: 'boss_terminus', opensNextZone: false },
-    { timeSec: 1200, type: 'boss_uom_driver', opensNextZone: false },
-  ],
-  mcast_mosta: [
-    { timeSec: 150, type: 'boss_kiosk', opensNextZone: false },
-    { timeSec: 300, type: 'boss_two_euro', opensNextZone: false },
-    { timeSec: 450, type: 'boss_smoker', opensNextZone: false },
-    { timeSec: 600, type: 'boss_mosta_dean', opensNextZone: false },
-  ],
-  aldo_moro: [
-    { timeSec: 240, type: 'boss_smoker', opensNextZone: false },
-    { timeSec: 480, type: 'boss_flyover_warden', opensNextZone: false },
-    { timeSec: 720, type: 'boss_two_euro', opensNextZone: false },
-    { timeSec: 960, type: 'boss_flyover_warden', opensNextZone: false },
-    { timeSec: 1200, type: 'boss_aldo_kingpin', opensNextZone: false },
-  ],
-  rahal_gdid: [
-    { timeSec: 240, type: 'boss_kiosk', opensNextZone: false },
-    { timeSec: 480, type: 'boss_bouncer_knisja', opensNextZone: false },
-    { timeSec: 720, type: 'boss_mosta_dean', opensNextZone: false },
-    { timeSec: 960, type: 'boss_bouncer_knisja', opensNextZone: false },
-    { timeSec: 1200, type: 'boss_sindku', opensNextZone: false },
-  ],
-};
+function buildDynamicBossSchedule(run: RunState): BossScheduleEntry[] {
+  if (run.gameMode === 'endless' || run.targetDurationSec <= 0) return [];
+  const dur = run.targetDurationSec;
+  const pool = MAP_CONFIGS[run.mapId].bossPool;
+  const count = run.gameMode === 'late_5m' ? 3 : 5;
+  const hasVallettaZones = run.mapId === 'valletta';
+  const schedule: BossScheduleEntry[] = [];
+  for (let i = 1; i <= count; i++) {
+    const timeSec = Math.round((dur * i) / count);
+    const poolIdx = i === count ? pool.length - 1 : (i - 1) % Math.max(1, pool.length);
+    const opensNextZone = hasVallettaZones && (i === 2 || i === 4) && count >= 4;
+    schedule.push({
+      timeSec,
+      type: pool[poolIdx] ?? 'boss_stinky',
+      opensNextZone,
+    });
+  }
+  return schedule;
+}
 
 export class WaveDirector {
   private spawnTimer = 0;
@@ -87,21 +69,25 @@ export class WaveDirector {
   }
 
   resetForNewRun(run: RunState): void {
-    const mapCfg = MAP_CONFIGS[run.mapId];
-    run.zoneIndex = 0;
+    const isEndless = run.gameMode === 'endless' || run.targetDurationSec <= 0;
+    run.zoneIndex = run.mapId === 'valletta' && isEndless ? 2 : 0;
     run.waveNumber = 1;
-    run.endlessMode = mapCfg.endlessOnly;
-    run.endlessWave = mapCfg.endlessOnly ? 1 : 0;
+    run.endlessMode = isEndless;
+    run.endlessWave = isEndless ? 1 : 0;
     this.spawnTimer = 0.6;
-    this.surgeTimer = 42;
+    this.surgeTimer = run.gameMode === 'late_5m' ? 28 : 42;
     this.nextBossScheduleIdx = 0;
-    this.nextEndlessBossAt = mapCfg.endlessOnly ? 110 : mapCfg.durationSec + BOSS_INTERVAL_SEC;
+    this.nextEndlessBossAt = isEndless ? 110 : run.targetDurationSec + BOSS_INTERVAL_SEC;
     this.activeBossOpensZone = false;
     this.extractionUnlocked = false;
     this.zoneTransitionPending = false;
-    this.lastEndlessAnnouncementMin = Math.floor(mapCfg.durationSec / 60);
-    this.arena.setZone(0);
-    this.arena.resetBusState();
+    this.lastEndlessAnnouncementMin = isEndless ? 0 : Math.floor(run.targetDurationSec / 60);
+    if (isEndless) {
+      this.arena.prepareForEndless();
+    } else {
+      this.arena.setZone(run.zoneIndex);
+      this.arena.resetBusState();
+    }
   }
 
   announceZoneStart(run: RunState): void {
@@ -147,7 +133,7 @@ export class WaveDirector {
       return;
     }
 
-    const schedule = MAP_BOSS_SCHEDULES[run.mapId];
+    const schedule = buildDynamicBossSchedule(run);
     const finalBossType = schedule[schedule.length - 1]?.type;
     if (bossType === finalBossType) {
       this.extractionUnlocked = true;
@@ -160,7 +146,7 @@ export class WaveDirector {
       return;
     }
 
-    if (this.activeBossOpensZone) {
+    if (this.activeBossOpensZone || (run.mapId === 'valletta' && run.gameMode === 'late_5m' && run.zoneIndex < 2)) {
       this.activeBossOpensZone = false;
       this.zoneTransitionPending = true;
       this.callbacks.onZoneCleared(run.zoneIndex);
@@ -177,7 +163,7 @@ export class WaveDirector {
     if (run.endlessMode) {
       return Math.max(0, Math.ceil(this.nextEndlessBossAt - run.elapsedSec));
     }
-    const schedule = MAP_BOSS_SCHEDULES[run.mapId];
+    const schedule = buildDynamicBossSchedule(run);
     if (this.nextBossScheduleIdx >= schedule.length) return 0;
     return Math.max(0, Math.ceil(schedule[this.nextBossScheduleIdx].timeSec - run.elapsedSec));
   }
@@ -201,10 +187,11 @@ export class WaveDirector {
     }
 
     const mapCfg = MAP_CONFIGS[run.mapId];
-    const maxNormalWaves = mapCfg.durationSec >= 1200 ? 20 : 10;
-    run.waveNumber = Math.min(maxNormalWaves, Math.floor(run.elapsedSec / 60) + 1);
+    const modeCfg = GAME_MODES[run.gameMode];
+    const maxNormalWaves = run.targetDurationSec >= 1200 ? 20 : 10;
+    run.waveNumber = Math.min(maxNormalWaves, Math.floor((run.elapsedSec * modeCfg.paceMult) / 60) + 1);
 
-    const schedule = MAP_BOSS_SCHEDULES[run.mapId];
+    const schedule = buildDynamicBossSchedule(run);
     if (!run.endlessMode && schedule.length > 0) {
       if (
         this.nextBossScheduleIdx < schedule.length &&
@@ -240,7 +227,7 @@ export class WaveDirector {
     const diff = DIFFICULTIES[run.difficultyId];
     const nightSpawnMult = run.nightMode ? 2.0 * (1 + Math.min(0.85, run.elapsedSec / 900)) : 1.0;
     const enemyMult = Math.max(1, run.stats.enemyCountMult) * nightSpawnMult;
-    const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - mapCfg.durationSec) / 60) : 0;
+    const endlessMins = run.endlessMode ? Math.max(0, (run.elapsedSec - run.targetDurationSec) / 60) : 0;
     const maxLiveCap = this.isMobile
       ? (run.nightMode ? 125 : 95)
       : (run.nightMode ? 195 : 145);
@@ -253,13 +240,13 @@ export class WaveDirector {
     if (this.spawnTimer <= 0 && this.combat.beggars.length < cap) {
       const interval = Math.max(
         this.isMobile ? 0.16 : 0.13,
-        (0.92 - Math.min(0.45, run.waveNumber * 0.045)) / (diff.spawnRateMult * run.nextZoneSpawnMult * enemyMult)
+        (0.92 - Math.min(0.45, run.waveNumber * 0.045)) / (diff.spawnRateMult * run.nextZoneSpawnMult * enemyMult * modeCfg.paceMult)
       );
       this.spawnTimer = interval;
 
       const baseBatch = run.waveNumber >= 5 ? 3 : run.waveNumber >= 2 ? 2 : 1;
       const maxBatch = this.isMobile ? 6 : 10;
-      const batch = Math.max(1, Math.min(maxBatch, Math.round(baseBatch * enemyMult * mobileDensityMult)));
+      const batch = Math.max(1, Math.min(maxBatch, Math.round(baseBatch * enemyMult * mobileDensityMult * (run.gameMode === 'late_5m' ? 1.2 : 1))));
       for (let i = 0; i < batch; i++) {
         this.spawnWaveBeggar(run);
       }
@@ -267,7 +254,7 @@ export class WaveDirector {
 
     const surgeHeadroom = this.isMobile ? 8 : 20;
     if (this.surgeTimer <= 0 && this.combat.beggars.length < cap + surgeHeadroom) {
-      this.surgeTimer = run.endlessMode ? 35 : 46;
+      this.surgeTimer = run.endlessMode ? 35 : run.gameMode === 'late_5m' ? 32 : 46;
       const maxRing = this.isMobile ? 22 : 34;
       const ringCount = Math.min(maxRing, Math.round((10 + Math.min(6, run.waveNumber)) * enemyMult * mobileDensityMult));
       const pool = mapCfg.enemyTypes;
@@ -293,11 +280,10 @@ export class WaveDirector {
                 ? 'Marsa Flyover Rush!'
                 : run.mapId === 'rahal_gdid'
                   ? 'Il-Maħmuġa & Parish Surge!'
-                  : 'Rush Hour Surge!';
-      this.callbacks.onAnnouncement(
-        surgeTitle,
-        run.nightMode ? 'Night Horde converging in the dark!' : 'A fresh crowd just arrived — hold your ground!'
-      );
+                  : run.mapId === 'marsa_park_ride'
+                    ? 'Tallinja Depot Inspection!'
+                    : 'Rush Hour Surge!';
+      this.callbacks.onAnnouncement(surgeTitle, '');
     }
   }
 

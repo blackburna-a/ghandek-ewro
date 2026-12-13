@@ -2,6 +2,7 @@ import type {
   DifficultyConfig,
   DifficultyId,
   EvolutionId,
+  GameModeId,
   MetaUpgradeConfig,
   MetaUpgradeId,
   RelicId,
@@ -12,6 +13,50 @@ import type {
   WeaponId,
   ZoneConfig,
 } from '../types';
+
+export interface GameModeDef {
+  id: GameModeId;
+  label: string;
+  shortLabel: string;
+  durationSec: number;
+  icon: string;
+  paceMult: number;
+}
+
+export const GAME_MODES: Record<GameModeId, GameModeDef> = {
+  late_5m: {
+    id: 'late_5m',
+    label: 'Qiegħed/a Tard (5m)',
+    shortLabel: '5m Tard',
+    durationSec: 300,
+    icon: '🏃',
+    paceMult: 1.55,
+  },
+  standard_10m: {
+    id: 'standard_10m',
+    label: 'Standard (10m)',
+    shortLabel: '10m',
+    durationSec: 600,
+    icon: '🚌',
+    paceMult: 1.0,
+  },
+  long_20m: {
+    id: 'long_20m',
+    label: 'Endurance (20m)',
+    shortLabel: '20m',
+    durationSec: 1200,
+    icon: '⏱️',
+    paceMult: 0.95,
+  },
+  endless: {
+    id: 'endless',
+    label: 'Endless',
+    shortLabel: 'Endless',
+    durationSec: 0,
+    icon: '♾️',
+    paceMult: 1.0,
+  },
+};
 
 export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   festa: {
@@ -155,7 +200,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Tilled Earth',
     activeDesc: 'Slams your hoe down to create a fertile dirt patch beneath you that slows & damages beggars over time.',
     activeCooldown: 10.5,
-    unlockCost: 600,
+    unlockCost: 6000,
   },
   science: {
     id: 'science',
@@ -176,7 +221,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Lab Mist Cloud',
     activeDesc: 'Releases a wide fizzing mist that confuses and slows surrounding crowds.',
     activeCooldown: 11.5,
-    unlockCost: 800,
+    unlockCost: 8000,
   },
   art: {
     id: 'art',
@@ -197,7 +242,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Sketch Sprint',
     activeDesc: 'Instant super-dash burst leaving dazzling foam gusts that stun pursuers.',
     activeCooldown: 9,
-    unlockCost: 900,
+    unlockCost: 9000,
   },
   business: {
     id: 'business',
@@ -218,7 +263,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Loose Change Scatter',
     activeDesc: 'Flings a glittering ring of decoys that distract beggars to scramble for coins.',
     activeCooldown: 13,
-    unlockCost: 1100,
+    unlockCost: 11000,
   },
   maritime: {
     id: 'maritime',
@@ -239,7 +284,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Harbour Foghorn',
     activeDesc: 'Sounds a deafening ferry horn, knocking back & confusing all beggars around you.',
     activeCooldown: 11,
-    unlockCost: 1300,
+    unlockCost: 13000,
   },
   health: {
     id: 'health',
@@ -260,7 +305,7 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeName: 'Adrenaline Shot',
     activeDesc: 'Restores 35 Ħajja HP immediately and pushes nearby beggars away.',
     activeCooldown: 13,
-    unlockCost: 1500,
+    unlockCost: 15000,
   },
 };
 

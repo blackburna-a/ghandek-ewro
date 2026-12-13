@@ -1,5 +1,16 @@
 import Peer, { type DataConnection } from 'peerjs';
-import type { ClassCustomisation, ClassId, DifficultyId, LobbyMember, MapId, MutatorId, NetMessage, NetRole } from '../types';
+import type {
+  ClassCustomisation,
+  ClassId,
+  DifficultyId,
+  GameModeId,
+  LobbyMember,
+  MapId,
+  MutatorId,
+  NetMessage,
+  NetRole,
+  PreRunDishSelection,
+} from '../types';
 
 const ROOM_PREFIX = 'ghandek-ewro-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -30,6 +41,7 @@ export class MultiplayerManager {
   hostDifficulty: DifficultyId = 'rush_hour';
   hostSeed = '';
   hostMapId: MapId = 'valletta';
+  hostGameMode: GameModeId = 'standard_10m';
   hostNightMode = false;
   hostMutators: MutatorId[] = [];
 
@@ -43,6 +55,7 @@ export class MultiplayerManager {
   private localName = 'Student';
   private localClassId: ClassId = 'ict';
   private localCustomisation?: ClassCustomisation;
+  private localSelectedDish: PreRunDishSelection | null = null;
   private readonly callbacks: MultiplayerCallbacks;
 
   constructor(callbacks: MultiplayerCallbacks) {
@@ -76,7 +89,8 @@ export class MultiplayerManager {
     mapId: MapId = 'valletta',
     nightMode = false,
     customisation?: ClassCustomisation,
-    mutators: MutatorId[] = []
+    mutators: MutatorId[] = [],
+    gameMode: GameModeId = 'standard_10m'
   ): void {
     this.leaveRoom(false);
 
@@ -86,6 +100,7 @@ export class MultiplayerManager {
     this.hostDifficulty = difficulty;
     this.hostSeed = seed;
     this.hostMapId = mapId;
+    this.hostGameMode = gameMode;
     this.hostNightMode = nightMode;
     this.hostMutators = [...mutators];
     this.role = 'host';
@@ -148,6 +163,7 @@ export class MultiplayerManager {
             existing.name = cleanName;
             existing.classId = msg.classId;
             if (msg.customisation) existing.customisation = msg.customisation;
+            if (msg.selectedDish !== undefined) existing.selectedDish = msg.selectedDish;
           } else {
             this.members.push({
               id: conn.peer,
@@ -155,10 +171,19 @@ export class MultiplayerManager {
               classId: msg.classId,
               isHost: false,
               customisation: msg.customisation,
+              selectedDish: msg.selectedDish ?? null,
             });
           }
           this.broadcastLobbyState();
           this.callbacks.onLobbyUpdated();
+        } else if (msg.type === 'select_dish') {
+          const existing = this.members.find((m) => m.id === conn.peer);
+          if (existing) {
+            existing.selectedDish = msg.dish ?? null;
+            this.broadcastLobbyState();
+            this.callbacks.onLobbyUpdated();
+          }
+          this.callbacks.onMessage(conn.peer, msg);
         } else {
           this.callbacks.onMessage(conn.peer, msg);
         }
@@ -241,6 +266,7 @@ export class MultiplayerManager {
           name: this.localName,
           classId: this.localClassId,
           customisation: this.localCustomisation,
+          selectedDish: this.localSelectedDish,
         });
         this.callbacks.onLobbyUpdated();
       });
@@ -253,6 +279,7 @@ export class MultiplayerManager {
           this.hostDifficulty = msg.difficulty;
           this.hostSeed = msg.seed;
           this.hostMapId = msg.mapId ?? 'valletta';
+          this.hostGameMode = msg.gameMode ?? 'standard_10m';
           this.hostNightMode = Boolean(msg.nightMode);
           this.hostMutators = Array.isArray(msg.mutators) ? [...msg.mutators] : [];
           this.callbacks.onLobbyUpdated();
@@ -291,7 +318,8 @@ export class MultiplayerManager {
     mapId?: MapId,
     nightMode?: boolean,
     silentLobbyCb = false,
-    mutators?: MutatorId[]
+    mutators?: MutatorId[],
+    gameMode?: GameModeId
   ): void {
     if (this.role !== 'host') return;
     this.hostDifficulty = difficulty;
@@ -299,8 +327,21 @@ export class MultiplayerManager {
     if (mapId !== undefined) this.hostMapId = mapId;
     if (nightMode !== undefined) this.hostNightMode = nightMode;
     if (mutators !== undefined) this.hostMutators = [...mutators];
+    if (gameMode !== undefined) this.hostGameMode = gameMode;
     this.broadcastLobbyState();
     if (!silentLobbyCb) this.callbacks.onLobbyUpdated();
+  }
+
+  updateLocalDish(dish: PreRunDishSelection | null): void {
+    this.localSelectedDish = dish;
+    if (this.role === 'host') {
+      const me = this.members.find((m) => m.id === this.localPeerId);
+      if (me) me.selectedDish = dish;
+      this.broadcastLobbyState();
+      this.callbacks.onLobbyUpdated();
+    } else if (this.role === 'client' && this.clientConn?.open) {
+      this.sendToHost({ type: 'select_dish', dish });
+    }
   }
 
   updateLocalProfile(
@@ -327,6 +368,7 @@ export class MultiplayerManager {
         name: this.localName,
         classId,
         customisation: this.localCustomisation,
+        selectedDish: this.localSelectedDish,
       });
     }
   }
@@ -339,6 +381,7 @@ export class MultiplayerManager {
       difficulty: this.hostDifficulty,
       seed: this.hostSeed,
       mapId: this.hostMapId,
+      gameMode: this.hostGameMode,
       nightMode: this.hostNightMode,
       mutators: this.hostMutators,
       members: this.members,

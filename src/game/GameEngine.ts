@@ -4,6 +4,7 @@ import type {
   BossChestReward,
   ClassId,
   DifficultyId,
+  GameModeId,
   GameState,
   MapId,
   MetaUpgradeId,
@@ -14,6 +15,7 @@ import type {
   OzSofraDealId,
   PickupBannerTheme,
   PlayerCombatStats,
+  PreRunDishSelection,
   RouteOption,
   RunCheckpoint,
   SaveData,
@@ -29,7 +31,7 @@ import {
   isRelicUnlocked,
   isWeaponUnlocked,
 } from '../data/config';
-import { MAP_CONFIGS } from '../data/maps';
+import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
 import { getDailyChallengeSpec } from '../data/roguelike';
 import { buildKioskShopItems, buildVendorShopItems, RELICS, ROUTE_CHOICES, WEAPONS } from '../data/upgrades';
 import { AssetRegistry } from '../assets/AssetRegistry';
@@ -41,6 +43,7 @@ import { UomCampusArena } from '../scene/UomCampusArena';
 import { McastMostaArena } from '../scene/McastMostaArena';
 import { AldoMoroArena } from '../scene/AldoMoroArena';
 import { RahalGdidArena } from '../scene/RahalGdidArena';
+import { MarsaParkRideArena } from '../scene/MarsaParkRideArena';
 import { EffectsManager } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 import {
@@ -54,7 +57,7 @@ import {
 import { randomSeedCode } from '../utils/rng';
 import { MultiplayerManager } from '../net/MultiplayerManager';
 import { ClientMirror } from '../net/ClientMirror';
-import { consumePreRunDishForRun, restoreActiveMealBuff } from './CookingSystem';
+import { consumePreRunDishForRun, getDishInventoryQty, restoreActiveMealBuff } from './CookingSystem';
 import { getClassCustomisation } from './EconomySystem';
 import {
   awardClassMasteryXp,
@@ -123,6 +126,8 @@ export class GameEngine {
   selectedDifficulty: DifficultyId = 'rush_hour';
   selectedClass: ClassId = 'sports';
   selectedMap: MapId = 'valletta';
+  selectedGameMode: GameModeId = 'standard_10m';
+  pendingDishSelection: PreRunDishSelection | null = null;
   nightMode = false;
   selectedMutators: MutatorId[] = [];
   isDailyRun = false;
@@ -132,6 +137,7 @@ export class GameEngine {
   joinRoomInput = '';
   waitingForTeammates = false;
   pausedByName = '';
+  fullMapPaused = false;
 
   currentUpgradeChoices: UpgradeOption[] = [];
   currentRouteChoices: RouteOption[] = [];
@@ -178,6 +184,7 @@ export class GameEngine {
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private aimWorldPoint = new THREE.Vector3(0, 0, 0);
+  private readonly projScreenVec = new THREE.Vector3();
 
   private rafId = 0;
   private bgTimerId: number | null = null;
@@ -311,6 +318,7 @@ export class GameEngine {
       mcast_mosta: new McastMostaArena(),
       aldo_moro: new AldoMoroArena(),
       rahal_gdid: new RahalGdidArena(),
+      marsa_park_ride: new MarsaParkRideArena(),
     };
     void AssetRegistry.getInstance().preloadAll();
     for (const arena of Object.values(this.arenas)) {
@@ -352,6 +360,7 @@ export class GameEngine {
       onCameraShake: (amt) => {
         this.cameraShake = Math.max(this.cameraShake, amt);
       },
+      isPointOnScreen: (x, z) => this.isPointOnScreen(x, z),
     });
     this.combat.actorGroup.visible = false;
     this.scene.add(this.combat.actorGroup);
@@ -542,15 +551,29 @@ export class GameEngine {
 
   setSelectedDifficulty(diff: DifficultyId): void {
     this.selectedDifficulty = diff;
-    this.net.updateHostSettings(diff, this.seedInput, this.selectedMap, this.nightMode);
+    this.net.updateHostSettings(diff, this.seedInput, this.selectedMap, this.nightMode, false, this.selectedMutators, this.selectedGameMode);
+  }
+
+  isMapUnlocked(mapId: MapId): boolean {
+    const unlocked = this.saveData.unlockedMaps ?? ['valletta'];
+    return unlocked.includes(mapId);
   }
 
   setSelectedMap(mapId: MapId): void {
+    if (!this.isMapUnlocked(mapId)) return;
     this.selectedMap = mapId;
     this.saveData.selectedMap = mapId;
     saveProgress(this.saveData);
     this.maltaDiorama.setBeaconSelection(mapId, this.hoveredMap);
-    this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, mapId, this.nightMode);
+    this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, mapId, this.nightMode, false, this.selectedMutators, this.selectedGameMode);
+    this.callbacks.onSaveChanged();
+  }
+
+  setSelectedGameMode(mode: GameModeId): void {
+    if (this.net.role === 'client') return;
+    this.selectedGameMode = mode;
+    this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, this.selectedMap, this.nightMode, false, this.selectedMutators, mode);
+    this.sound.playMenuClick();
     this.callbacks.onSaveChanged();
   }
 
@@ -563,7 +586,7 @@ export class GameEngine {
       this.applyArenaAtmosphere(enabled, this.run?.weatherEvent ?? 'none');
     }
     saveProgress(this.saveData);
-    this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, this.selectedMap, enabled, false, this.selectedMutators);
+    this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, this.selectedMap, enabled, false, this.selectedMutators, this.selectedGameMode);
     this.callbacks.onSaveChanged();
   }
 
@@ -621,13 +644,18 @@ export class GameEngine {
   startDailyChallenge(): void {
     if (this.net.role === 'client') return;
     const spec = getDailyChallengeSpec();
+    if (this.saveData.dailyBest?.dateKey === spec.dateKey && this.saveData.dailyBest?.completed) {
+      this.callbacks.onAnnouncement('📅 Daily Challenge Complete', '');
+      return;
+    }
     this.selectedClass = spec.classId;
     this.selectedDifficulty = spec.difficulty;
     this.selectedMap = spec.mapId;
+    this.selectedGameMode = spec.gameMode;
     this.nightMode = spec.nightMode;
     this.selectedMutators = [...spec.mutators];
     this.seedInput = spec.seed;
-    this.startNewRun(spec.seed, spec.mapId, spec.nightMode, true);
+    this.startNewRun(spec.seed, spec.mapId, spec.nightMode, true, spec.gameMode);
   }
 
   claimAchievement(achievementId: string): { ok: boolean; stipendju: number; gearName?: string } {
@@ -730,17 +758,63 @@ export class GameEngine {
   }
 
   private setState(next: GameState): void {
+    const prev = this.state;
     this.state = next;
     if (next !== 'ZOOMING') {
       this.fadeEl.style.opacity = '0';
     }
     if (next !== 'PLAYING') {
-      this.virtualMoveX = 0;
-      this.virtualMoveZ = 0;
-      this.mouseFiring = false;
+      this.fullMapPaused = false;
+      this.clearHeldMovementInput();
+    } else if (
+      prev === 'LEVEL_UP' ||
+      prev === 'SHOP' ||
+      prev === 'OZ_SOFRA' ||
+      prev === 'BOSS_CHEST' ||
+      prev === 'ROUTE_CHOICE' ||
+      prev === 'PAUSED'
+    ) {
+      // Clear movement after modal picks so movement resumes only on fresh input
+      this.clearHeldMovementInput();
     }
     this.maltaDiorama.setMapBeaconsMode(next === 'MAP_SELECT');
     this.callbacks.onStateChanged(next);
+  }
+
+  clearHeldMovementInput(): void {
+    this.virtualMoveX = 0;
+    this.virtualMoveZ = 0;
+    this.keys.clear();
+    this.mouseFiring = false;
+  }
+
+  setFullMapPaused(paused: boolean): void {
+    if (this.net.role !== 'solo' || this.state !== 'PLAYING') {
+      this.fullMapPaused = false;
+      return;
+    }
+    this.fullMapPaused = paused;
+    if (paused) {
+      this.clearHeldMovementInput();
+    }
+  }
+
+  toggleSwapTouchControls(): boolean {
+    this.saveData.swapTouchControls = !this.saveData.swapTouchControls;
+    saveProgress(this.saveData);
+    this.sound.playMenuClick();
+    this.callbacks.onSaveChanged();
+    return Boolean(this.saveData.swapTouchControls);
+  }
+
+  isPointOnScreen(x: number, z: number): boolean {
+    this.projScreenVec.set(x, 1.0, z).project(this.camera);
+    return (
+      Math.abs(this.projScreenVec.x) <= 1.03 &&
+      Math.abs(this.projScreenVec.y) <= 1.03 &&
+      this.projScreenVec.z >= -1 &&
+      this.projScreenVec.z <= 1
+    );
   }
 
   setVirtualMove(x: number, z: number): void {
@@ -781,10 +855,54 @@ export class GameEngine {
 
   openMapSelect(): void {
     if (this.net.role === 'client') return;
+    if (!this.isMapUnlocked(this.selectedMap)) {
+      this.selectedMap = 'valletta';
+    }
     this.sound.playMenuClick();
     this.hoveredMap = null;
     this.maltaDiorama.setBeaconSelection(this.selectedMap, null);
     this.setState('MAP_SELECT');
+  }
+
+  openDishSelect(): void {
+    if (this.net.role === 'client') return;
+    if (!this.isMapUnlocked(this.selectedMap)) return;
+    this.sound.playMenuClick();
+    // Validate currently staged dish still exists in inventory
+    const staged = this.saveData.selectedPreRunDish;
+    if (staged) {
+      const stillOwned = getDishInventoryQty(this.saveData, staged.dishId, staged.quality) > 0;
+      this.pendingDishSelection = stillOwned ? { ...staged } : null;
+    } else {
+      this.pendingDishSelection = null;
+    }
+    this.net.updateLocalDish(this.pendingDishSelection);
+    if (this.net.role === 'host') {
+      this.net.broadcast({
+        type: 'open_dish_select',
+        mapId: this.selectedMap,
+        gameMode: this.selectedGameMode,
+        difficulty: this.selectedDifficulty,
+        nightMode: this.nightMode,
+        mutators: this.selectedMutators,
+      });
+    }
+    this.setState('DISH_SELECT');
+  }
+
+  selectPendingDish(dish: PreRunDishSelection | null): void {
+    this.pendingDishSelection = dish ? { ...dish } : null;
+    this.saveData.selectedPreRunDish = this.pendingDishSelection;
+    saveProgress(this.saveData);
+    this.net.updateLocalDish(this.pendingDishSelection);
+    this.sound.playMenuClick();
+    this.callbacks.onSaveChanged();
+  }
+
+  confirmStartRunFromDishSelect(): void {
+    if (this.net.role === 'client') return;
+    this.saveData.selectedPreRunDish = this.pendingDishSelection ? { ...this.pendingDishSelection } : null;
+    this.startNewRun(this.seedInput, this.selectedMap, this.nightMode, false, this.selectedGameMode);
   }
 
   returnToTitle(): void {
@@ -922,26 +1040,35 @@ export class GameEngine {
     this.waveDirector.setArena(this.activeArena);
   }
 
-  startNewRun(seed?: string, mapIdOverride?: MapId, nightOverride?: boolean, isDaily = false): void {
+  startNewRun(
+    seed?: string,
+    mapIdOverride?: MapId,
+    nightOverride?: boolean,
+    isDaily = false,
+    modeOverride?: GameModeId
+  ): void {
     if (this.net.role === 'client') return;
     this.sound.playZoomStart();
     const chosenSeed = (seed ?? this.seedInput).trim() || randomSeedCode();
     this.seedInput = chosenSeed;
     const chosenMap = mapIdOverride ?? this.selectedMap;
     const chosenNight = nightOverride ?? this.nightMode;
+    const chosenMode = modeOverride ?? this.selectedGameMode;
     this.selectedMap = chosenMap;
     this.nightMode = chosenNight;
+    this.selectedGameMode = chosenMode;
     this.isDailyRun = isDaily;
 
     const isHost = this.net.role === 'host';
     const activeMutators = isHost ? this.net.hostMutators : this.selectedMutators;
     if (isHost) {
-      this.net.updateHostSettings(this.selectedDifficulty, chosenSeed, chosenMap, chosenNight, false, activeMutators);
+      this.net.updateHostSettings(this.selectedDifficulty, chosenSeed, chosenMap, chosenNight, false, activeMutators, chosenMode);
       this.net.broadcast({
         type: 'start_game',
         seed: chosenSeed,
         difficulty: this.selectedDifficulty,
         mapId: chosenMap,
+        gameMode: chosenMode,
         nightMode: chosenNight,
         mutators: activeMutators,
         members: this.net.members,
@@ -970,13 +1097,14 @@ export class GameEngine {
         useAltSpecial: masteryEntry.useAltSpecial,
         classMasteryLevel: masteryEntry.level,
         coopUniqueClasses,
+        gameMode: chosenMode,
       }
     );
     if (mealBuff) {
-      this.callbacks.onAnnouncement(`🍽️ ${mealBuff.dishName}`, 'Pre-run meal buff active!');
+      this.callbacks.onAnnouncement(`🍽️ ${mealBuff.dishName}`, '');
     }
     if (isDaily) {
-      this.callbacks.onAnnouncement('📅 IL-VJAĠĠ TAL-ĠURNATA!', 'Daily Challenge active! +60% Stipendju bonus!');
+      this.callbacks.onAnnouncement('📅 IL-VJAĠĠ TAL-ĠURNATA', '');
     }
     this.recordDiscoveredWeapon(this.run.weapons.keys().next().value!);
     this.recordDiscoveredRelic(this.run.relics[0]);
@@ -1014,24 +1142,28 @@ export class GameEngine {
     difficulty: DifficultyId,
     mapId: MapId,
     nightMode: boolean,
-    mutators: MutatorId[] = []
+    mutators: MutatorId[] = [],
+    gameMode: GameModeId = 'standard_10m'
   ): void {
     this.sound.playZoomStart();
     this.selectedMap = mapId;
+    this.selectedGameMode = gameMode;
     this.nightMode = nightMode;
     this.isDailyRun = false;
     this.activateArena(mapId);
+    const mealBuff = consumePreRunDishForRun(this.saveData);
     const masteryEntry = getClassMasteryEntry(this.saveData, this.selectedClass);
     const coopUniqueClasses = new Set<ClassId>([
       this.selectedClass,
       ...this.net.members.map((m) => m.classId),
     ]).size;
-    this.run = new RunState(seed, difficulty, this.selectedClass, this.saveData, mapId, nightMode, null, {
+    this.run = new RunState(seed, difficulty, this.selectedClass, this.saveData, mapId, nightMode, mealBuff, {
       mutators,
       isDailyChallenge: false,
       useAltSpecial: masteryEntry.useAltSpecial,
       classMasteryLevel: masteryEntry.level,
       coopUniqueClasses,
+      gameMode,
     });
     this.run.setCoopPlayerCount(Math.max(1, this.net.members.length));
     this.effects.clearAll();
@@ -1208,14 +1340,30 @@ export class GameEngine {
     }
 
     // Client handling messages from Host
-    if (msg.type === 'start_game') {
+    if (msg.type === 'open_dish_select') {
+      this.selectedMap = msg.mapId;
+      this.selectedGameMode = msg.gameMode;
+      this.selectedDifficulty = msg.difficulty;
+      this.nightMode = msg.nightMode;
+      this.selectedMutators = Array.isArray(msg.mutators) ? [...msg.mutators] : [];
+      const staged = this.saveData.selectedPreRunDish;
+      if (staged) {
+        const stillOwned = getDishInventoryQty(this.saveData, staged.dishId, staged.quality) > 0;
+        this.pendingDishSelection = stillOwned ? { ...staged } : null;
+      } else {
+        this.pendingDishSelection = null;
+      }
+      this.net.updateLocalDish(this.pendingDishSelection);
+      this.setState('DISH_SELECT');
+    } else if (msg.type === 'start_game') {
       this.clientMirror.setLobbyMembers(msg.members);
       this.startClientRun(
         msg.seed,
         msg.difficulty,
         msg.mapId ?? 'valletta',
         Boolean(msg.nightMode),
-        msg.mutators ?? []
+        msg.mutators ?? [],
+        msg.gameMode ?? 'standard_10m'
       );
     } else if (msg.type === 'world_snapshot') {
       if (!this.run) return;
@@ -1947,7 +2095,17 @@ export class GameEngine {
     if (!this.run) return;
     this.saveData.stipendju += earned;
     this.saveData.totalRuns += 1;
-    if (victory) this.saveData.totalVictories += 1;
+    if (victory) {
+      this.saveData.totalVictories += 1;
+      const idx = MAP_ORDER.indexOf(this.run.mapId);
+      if (idx >= 0 && idx + 1 < MAP_ORDER.length) {
+        const nextMap = MAP_ORDER[idx + 1];
+        if (!this.saveData.unlockedMaps.includes(nextMap)) {
+          this.saveData.unlockedMaps.push(nextMap);
+          this.callbacks.onAnnouncement(`🗺️ ${MAP_CONFIGS[nextMap].name} Unlocked!`, '');
+        }
+      }
+    }
     if (this.run.score > this.saveData.bestScore) {
       this.saveData.bestScore = this.run.score;
     }
@@ -2091,12 +2249,12 @@ export class GameEngine {
     this.sound.update(dt);
     AssetRegistry.getInstance().updateMixers(dt);
 
-    if (this.state === 'TITLE' || this.state === 'MENU' || this.state === 'MAP_SELECT') {
+    if (this.state === 'TITLE' || this.state === 'MENU' || this.state === 'MAP_SELECT' || this.state === 'DISH_SELECT') {
       const autoRotSpd = this.dioramaDragActive
         ? 0
         : this.state === 'TITLE'
           ? 0.085
-          : this.state === 'MAP_SELECT'
+          : this.state === 'MAP_SELECT' || this.state === 'DISH_SELECT'
             ? 0.015
             : 0.04;
       if (!this.dioramaDragActive && Math.abs(this.dioramaAngularVel) > 0.0005) {
@@ -2169,6 +2327,9 @@ export class GameEngine {
     }
 
     if (this.state === 'PLAYING' && this.run) {
+      if (this.fullMapPaused && this.net.role === 'solo') {
+        return;
+      }
       const gp = this.pollGamepad();
       if (this.net.role === 'client') {
         this.updateClientPlaying(dt, gp);
@@ -2718,7 +2879,17 @@ export class GameEngine {
           this.openPlayMenu();
         } else if (e.code === 'Enter') {
           e.preventDefault();
-          this.startNewRun();
+          this.openDishSelect();
+        }
+        return;
+      }
+
+      if (this.state === 'DISH_SELECT') {
+        if (e.code === 'Escape' && this.net.role !== 'client') {
+          this.openMapSelect();
+        } else if (e.code === 'Enter' && this.net.role !== 'client') {
+          e.preventDefault();
+          this.confirmStartRunFromDishSelect();
         }
         return;
       }

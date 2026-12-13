@@ -498,7 +498,7 @@ export function renderShopTab(
         engine.sound.playPickupEuro();
         const def = SCRATCH_TICKETS[ticketId];
         shopFeedback = {
-          text: `Purchased ${def?.name ?? 'Scratch Card'}! Head to Gamble → Scratch Cards to scratch it.`,
+          text: `Purchased ${def?.name ?? 'Scratch Card'}! Head to Super 5 → Scratch Cards to scratch it.`,
           isError: false,
         };
         engine.notifySaveMutated();
@@ -2142,7 +2142,6 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
     <div class="pickup-callout-title" style="font-size:clamp(18px, 2.8vw, 30px);">
       🎉 Congratulations, you’ve won ${esc(rewardLabel)}!
     </div>
-    <div style="font-size:11px;opacity:0.78;margin-top:4px;font-weight:700;">Tap, Space or Esc to dismiss</div>
   `;
   layer.appendChild(banner);
   document.body.appendChild(layer);
@@ -2243,6 +2242,25 @@ export function showGamblingWinCelebrate(rewardLabel: string): void {
     e.stopPropagation();
     cleanup();
   });
+  let swipeStartY: number | null = null;
+  banner.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length === 1) swipeStartY = e.touches[0].clientY;
+    },
+    { passive: true }
+  );
+  banner.addEventListener(
+    'touchend',
+    (e) => {
+      if (swipeStartY !== null && e.changedTouches.length > 0) {
+        const dy = e.changedTouches[0].clientY - swipeStartY;
+        if (dy > 38) cleanup();
+      }
+      swipeStartY = null;
+    },
+    { passive: true }
+  );
   window.addEventListener('keydown', onKeyDismiss, true);
 
   const onResize = (): void => {

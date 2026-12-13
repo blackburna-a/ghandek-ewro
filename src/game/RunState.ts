@@ -4,6 +4,7 @@ import type {
   ClassId,
   DifficultyId,
   EvolutionId,
+  GameModeId,
   MapId,
   MutatorId,
   OzSofraDealId,
@@ -20,6 +21,7 @@ import type {
 import {
   BASE_PLAYER_STATS,
   DIFFICULTIES,
+  GAME_MODES,
   META_UPGRADES,
   RARITY_TIERS,
   STUDENT_CLASSES,
@@ -42,6 +44,8 @@ export class RunState implements RunSnapshotMutator {
   readonly difficultyId: DifficultyId;
   readonly classId: ClassId;
   readonly mapId: MapId;
+  readonly gameMode: GameModeId;
+  readonly targetDurationSec: number;
   readonly nightMode: boolean;
   readonly rng: SeededRNG;
 
@@ -86,6 +90,7 @@ export class RunState implements RunSnapshotMutator {
 
   cigSpeedTimer = 0;
   skateSpeedTimer = 0;
+  scooterSpeedTimer = 0;
 
   damageDealt = 0;
   damageTaken = 0;
@@ -152,6 +157,7 @@ export class RunState implements RunSnapshotMutator {
       useAltSpecial?: boolean;
       classMasteryLevel?: number;
       coopUniqueClasses?: number;
+      gameMode?: GameModeId;
     }
   ) {
     this.seed = seed;
@@ -159,6 +165,9 @@ export class RunState implements RunSnapshotMutator {
     this.difficultyId = difficultyId;
     this.classId = classId;
     this.mapId = mapId;
+    const requestedMode: GameModeId = options?.gameMode ?? 'standard_10m';
+    this.gameMode = requestedMode;
+    this.targetDurationSec = GAME_MODES[requestedMode].durationSec;
     this.nightMode = nightMode;
     this.saveData = saveData;
     this.activeMealBuff = mealBuff;
@@ -168,13 +177,13 @@ export class RunState implements RunSnapshotMutator {
     this.classMasteryLevel = Math.max(1, options?.classMasteryLevel ?? saveData.classMastery?.[classId]?.level ?? 1);
     this.coopUniqueClasses = Math.max(1, options?.coopUniqueClasses ?? 1);
 
-    const mapCfg = MAP_CONFIGS[mapId];
-    if (mapCfg.endlessOnly) {
+    if (requestedMode === 'endless') {
       this.endlessMode = true;
       this.endlessWave = 1;
     }
 
     const meta = saveData.metaUpgrades;
+    const mapCfg = MAP_CONFIGS[mapId];
     const cls = STUDENT_CLASSES[classId];
     this.weapons.set(cls.startingWeapon, 1);
     this.weaponRarityMult.set(cls.startingWeapon, 1);
@@ -290,6 +299,10 @@ export class RunState implements RunSnapshotMutator {
       this.skateSpeedTimer = Math.max(0, this.skateSpeedTimer - dt);
       if (this.skateSpeedTimer === 0) changed = true;
     }
+    if (this.scooterSpeedTimer > 0) {
+      this.scooterSpeedTimer = Math.max(0, this.scooterSpeedTimer - dt);
+      if (this.scooterSpeedTimer === 0) changed = true;
+    }
     if (this.killStreak > 0) {
       this.killStreakTimer -= dt;
       if (this.killStreakTimer <= 0) {
@@ -347,7 +360,16 @@ export class RunState implements RunSnapshotMutator {
   }
 
   applySkateboardBuff(): void {
+    // Do not downgrade an active push e-scooter
+    if (this.scooterSpeedTimer > 0) return;
     this.skateSpeedTimer = 13.0;
+    this.recalculateStats(false);
+  }
+
+  applyScooterBuff(): void {
+    // E-scooter overrides skateboard, does not override cigarette
+    this.skateSpeedTimer = 0;
+    this.scooterSpeedTimer = 15.0;
     this.recalculateStats(false);
   }
 
@@ -382,7 +404,7 @@ export class RunState implements RunSnapshotMutator {
       Math.round((this.level - 1) * 1.5);
 
     const cigBoost = this.cigSpeedTimer > 0 ? 0.22 : 0;
-    const skateBoost = this.skateSpeedTimer > 0 ? 0.55 : 0;
+    const wheeledBoost = this.scooterSpeedTimer > 0 ? 0.85 : this.skateSpeedTimer > 0 ? 0.55 : 0;
     let speedMult =
       1 +
       (meta.move_speed ?? 0) * META_UPGRADES.move_speed.perRankValue +
@@ -390,7 +412,7 @@ export class RunState implements RunSnapshotMutator {
       (meal?.speed ?? 0) +
       this.tempSpeedBonus +
       cigBoost +
-      skateBoost;
+      wheeledBoost;
 
     let damageMult =
       1 +
@@ -668,7 +690,8 @@ export class RunState implements RunSnapshotMutator {
     this.euroDropMult = euroDropMult;
     this.healDropMult = healDropMult;
 
-    const speed = Math.min(16.5, (BASE_PLAYER_STATS.speed + cls.speedBonus) * speedMult);
+    const maxSpeedCap = this.scooterSpeedTimer > 0 ? 19.5 : 16.5;
+    const speed = Math.min(maxSpeedCap, (BASE_PLAYER_STATS.speed + cls.speedBonus) * speedMult);
 
     this.stats.maxHp = Math.round(maxHp);
     if (fillHp) {

@@ -27,9 +27,9 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     subtitle: 'Endless Only • Low Coin Drops',
     description:
       'Trapped in the Rabat car park outside Is-Serkin! Aggressive high-vis parking assistants demand tips while beggars ask for a euro for a bala te\'.',
-    difficultyLabel: 'High Intensity • Endless Only',
-    durationSec: 0,
-    endlessOnly: true,
+    difficultyLabel: 'All Modes',
+    durationSec: 600,
+    endlessOnly: false,
     hasZones: false,
     coinDropMult: 0.28,
     dioramaPos: { x: -3.25, z: 1.38 },
@@ -115,6 +115,25 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     victoryTitle: '🍔 Ħrabt mill-Maħmuġa!',
     victoryDesc: 'You outlasted Pjazza Raħal Ġdid and boarded the bus right outside MCAST Paola!',
   },
+  marsa_park_ride: {
+    id: 'marsa_park_ride',
+    name: 'Marsa Park & Ride',
+    malteseName: 'Park & Ride, Il-Marsa',
+    subtitle: 'Tallinja Bus Lanes & Transport Malta Hub',
+    description:
+      'Surrounded by rows of parked Tallinja buses while inspectors and Transport Malta wardens swarm the terminal lanes.',
+    difficultyLabel: 'Bus Depot Finale',
+    durationSec: 600,
+    endlessOnly: false,
+    hasZones: false,
+    coinDropMult: 0.92,
+    dioramaPos: { x: 1.55, z: 1.15 },
+    spawnHighlight: 'Marsa Bus Terminal Lanes',
+    enemyTypes: ['tm_officer', 'bus_inspector', 'bus_driver', 'blocker', 'swarmer'],
+    bossPool: ['boss_tm_chief', 'boss_uom_driver', 'boss_terminus'],
+    victoryTitle: '🚌 Qbadt il-Park & Ride!',
+    victoryDesc: 'You cleared Transport Malta checkpoints and escaped on the express shuttle!',
+  },
 };
 
-export const MAP_ORDER: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta', 'aldo_moro', 'rahal_gdid'];
+export const MAP_ORDER: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta', 'aldo_moro', 'rahal_gdid', 'marsa_park_ride'];

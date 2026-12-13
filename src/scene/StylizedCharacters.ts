@@ -14,7 +14,7 @@ import { BEGGARS } from '../data/beggars';
 import { createDefaultClassCustomisation, GEAR_CATALOG } from '../data/items';
 
 export type BodySilhouette = 'male' | 'female' | 'stocky' | 'hunched';
-export type CharacterAnimState = 'idle' | 'walk' | 'run' | 'attack' | 'skateboard' | 'smoking' | 'downed';
+export type CharacterAnimState = 'idle' | 'walk' | 'run' | 'attack' | 'skateboard' | 'scooter' | 'smoking' | 'downed';
 
 interface ChestDims {
   w: number;
@@ -58,6 +58,8 @@ export interface StylizedRiggedCharacter {
   rightFoot: THREE.Group;
   skateboardGroup: THREE.Group;
   skateboardWheels: THREE.Object3D[];
+  scooterGroup: THREE.Group;
+  rarityAuraGroup?: THREE.Group;
   cigaretteGroup: THREE.Group;
   cigEmber: THREE.Mesh;
   flashMaterials: THREE.MeshStandardMaterial[];
@@ -538,6 +540,39 @@ function buildRigSkeleton(silhouette: BodySilhouette, colors: RigColors): Styliz
   skateboardGroup.add(deck, grip);
   root.add(skateboardGroup);
 
+  // Pushable E-Scooter prop (visible during 'scooter' boost state)
+  const scooterGroup = new THREE.Group();
+  scooterGroup.visible = false;
+  const scDeck = makeTaperedPrism(0.28, 0.92, 0.28, 0.92, 0.055, flatMat(0x1b232d), 6);
+  scDeck.position.set(0, 0.12, 0.02);
+  const scAccentMat = flatMat(0x39ff88, { emissive: 0x16a34a, emissiveIntensity: 0.72, roughness: 0.3 });
+  const scRail = makeTaperedPrism(0.31, 0.84, 0.31, 0.84, 0.025, scAccentMat, 6);
+  scRail.position.set(0, 0.135, 0.02);
+  const scStem = new THREE.Mesh(
+    sharedGeo('scStem', () => new THREE.CylinderGeometry(0.032, 0.038, 0.94, 8)),
+    scAccentMat
+  );
+  scStem.position.set(0, 0.56, 0.42);
+  scStem.rotation.x = -0.14;
+  const scBar = new THREE.Mesh(
+    sharedGeo('scBar', () => new THREE.CylinderGeometry(0.026, 0.026, 0.50, 8)),
+    flatMat(0x161c24)
+  );
+  scBar.rotation.z = Math.PI / 2;
+  scBar.position.set(0, 1.00, 0.35);
+  const scWheelGeo = sharedGeo('scWheel', () => {
+    const g = new THREE.CylinderGeometry(0.10, 0.10, 0.06, 10);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  });
+  for (const wz of [-0.36, 0.40]) {
+    const sw = new THREE.Mesh(scWheelGeo, flatMat(0x15181e));
+    sw.position.set(0, 0.10, wz);
+    scooterGroup.add(sw);
+  }
+  scooterGroup.add(scDeck, scRail, scStem, scBar);
+  root.add(scooterGroup);
+
   const cigaretteGroup = new THREE.Group();
   cigaretteGroup.visible = false;
   cigaretteGroup.rotation.set(0.18, 0.2, 0);
@@ -597,6 +632,7 @@ function buildRigSkeleton(silhouette: BodySilhouette, colors: RigColors): Styliz
     rightFoot: legR.foot,
     skateboardGroup,
     skateboardWheels,
+    scooterGroup,
     cigaretteGroup,
     cigEmber,
     flashMaterials,
@@ -1062,6 +1098,53 @@ export function createStylizedStudent(
   }
 
   attachClassWeapon(char.weaponSocket, classId);
+
+  // Subtle sparkles & ground glow aura for Rare / Epic / Legendary equipped gear
+  let bestRarityScore = 0;
+  const checkGearRarity = (id: string | undefined): void => {
+    if (!id) return;
+    const rar = GEAR_CATALOG[id]?.rarity;
+    if (rar === 'legendary') bestRarityScore = Math.max(bestRarityScore, 3);
+    else if (rar === 'epic' || rar === 'rare') bestRarityScore = Math.max(bestRarityScore, 2);
+  };
+  for (const id of Object.values(cust.statEquipment ?? {})) checkGearRarity(id);
+  for (const id of Object.values(cust.cosmeticEquipment ?? {})) checkGearRarity(id);
+  if (bestRarityScore >= 2) {
+    const isLeg = bestRarityScore >= 3;
+    const auraColor = isLeg ? 0xffd94a : 0x7ce8ff;
+    const auraGroup = new THREE.Group();
+    const ring = new THREE.Mesh(
+      sharedGeo('rarityHaloRing', () => new THREE.RingGeometry(0.46, 0.54, 24)),
+      new THREE.MeshBasicMaterial({
+        color: auraColor,
+        transparent: true,
+        opacity: isLeg ? 0.34 : 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    auraGroup.add(ring);
+
+    const sparkGeo = sharedGeo('raritySparkDiamond', () => new THREE.OctahedronGeometry(0.055, 0));
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: auraColor,
+      transparent: true,
+      opacity: isLeg ? 0.72 : 0.56,
+      depthWrite: false,
+    });
+    const sparkCount = isLeg ? 5 : 3;
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = (i / sparkCount) * Math.PI * 2;
+      const spark = new THREE.Mesh(sparkGeo, sparkMat);
+      spark.position.set(Math.cos(ang) * 0.52, 0.65 + (i % 2) * 0.42, Math.sin(ang) * 0.52);
+      auraGroup.add(spark);
+    }
+    char.root.add(auraGroup);
+    char.rarityAuraGroup = auraGroup;
+  }
+
   animateStylizedCharacter(char, 'idle', 0);
   return char;
 }
@@ -1111,7 +1194,8 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
     type === 'blocker' ||
     type === 'boss_terminus' ||
     type === 'boss_bouncer_knisja' ||
-    type === 'boss_uom_driver';
+    type === 'boss_uom_driver' ||
+    type === 'boss_tm_chief';
   const isHunched = type === 'swarmer' || type === 'boss_stinky';
 
   const silhouette: BodySilhouette = isNanna || isFemaleArt
@@ -1133,6 +1217,9 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
     parker: 0x263242,
     bus_driver: 0x1b2738,
     boss_uom_driver: 0x1b2738,
+    tm_officer: 0x172436,
+    bus_inspector: 0x1c2836,
+    boss_tm_chief: 0x141e2e,
     boss_bouncer_knisja: 0x161922,
     boss_sindku: 0x212836,
     hustler_street: 0x222a36,
@@ -1147,6 +1234,9 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
     art_student: 0x4b74a8,
     paola_local: 0x317c9c,
     mahmuga_regular: 0xa44735,
+    tm_officer: 0xc8e62e,
+    bus_inspector: 0x268c5c,
+    boss_tm_chief: 0xb7df22,
     boss_stinky: 0x4f6d24,
     boss_smoker: 0x626870,
     boss_two_euro: 0x8c294f,
@@ -1218,6 +1308,7 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
     boss_flyover_warden: 1.52,
     boss_bouncer_knisja: 1.52,
     boss_sindku: 1.56,
+    boss_tm_chief: 1.54,
   };
   char.baseScale = scaleMap[type] ?? 1.0;
   char.root.scale.setScalar(char.baseScale);
@@ -1449,6 +1540,46 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
     cone.rotation.x = Math.PI / 2;
     cone.position.set(0, 0.02, 0.14);
     char.weaponSocket.add(cone);
+  } else if (type === 'tm_officer' || type === 'boss_tm_chief') {
+    buildLowPolyHair(char.hairSocket, 'buzz', 0x22262e, true);
+    attachGearHat(
+      char.hatSocket,
+      'inspector_cap',
+      type === 'boss_tm_chief' ? PALETTE.HARBOUR_BLUE : 0xf2f4f7,
+      type === 'boss_tm_chief' ? PALETTE.EURO_GOLD : 0x162436
+    );
+    attachGearOutfitAndJewelry(
+      char.chest,
+      char.chestDims,
+      undefined,
+      {
+        slot: 'jewelry',
+        style: 'velvet_sash',
+        primaryColor: type === 'boss_tm_chief' ? PALETTE.EURO_GOLD : 0xeef533,
+        accentColor: 0x1b2d47,
+      },
+      PALETTE.EURO_GOLD
+    );
+    if (type === 'boss_tm_chief') {
+      attachGearGlasses(char.glassesSocket, 'knight_shades', 0x16181e, PALETTE.EURO_GOLD);
+      const clamp = new THREE.Mesh(
+        sharedGeo('tmClamp', () => new THREE.CylinderGeometry(0.05, 0.14, 0.42, 8)),
+        flatMat(PALETTE.EURO_GOLD, { metalness: 0.55 })
+      );
+      clamp.rotation.x = Math.PI / 2;
+      clamp.position.set(0, 0.02, 0.2);
+      char.weaponSocket.add(clamp);
+    } else {
+      const pad = new THREE.Mesh(sharedGeo('tmPad', () => new THREE.BoxGeometry(0.14, 0.03, 0.20)), flatMat(0x28354a));
+      pad.position.set(0, 0, 0.1);
+      char.weaponSocket.add(pad);
+    }
+  } else if (type === 'bus_inspector') {
+    buildLowPolyHair(char.hairSocket, 'short', 0x2b221c, true);
+    attachGearHat(char.hatSocket, 'inspector_cap', 0x1c7349, 0x39ff88);
+    const scanner = new THREE.Mesh(sharedGeo('tallinjaScanner', () => new THREE.BoxGeometry(0.08, 0.04, 0.16)), flatMat(0x16202a));
+    scanner.position.set(0, 0.01, 0.08);
+    char.weaponSocket.add(scanner);
   }
 
   if (def.isBoss) {
@@ -1542,6 +1673,7 @@ export function animateStylizedCharacter(
   char.rightFoot.rotation.set(0, 0, 0);
 
   char.skateboardGroup.visible = anim === 'skateboard';
+  char.scooterGroup.visible = anim === 'scooter';
   if (char.cigEmber) {
     char.cigEmber.scale.setScalar(1 + Math.sin(t * 9) * 0.3);
   }
@@ -1670,6 +1802,23 @@ export function animateStylizedCharacter(
     for (const w of char.skateboardWheels) {
       w.rotation.x = t * 14;
     }
+    return;
+  }
+
+  if (anim === 'scooter') {
+    const lean = Math.sin(t * 7.5) * 0.05;
+    char.hips.position.y = char.baseHipY + 0.12;
+    char.hips.rotation.set(0.10, 0, lean);
+    char.torso.rotation.x = 0.14;
+    char.head.rotation.x = -0.06;
+    char.leftThigh.rotation.x = -0.14;
+    char.rightThigh.rotation.x = 0.22;
+    char.leftKnee.rotation.x = 0.22;
+    char.rightKnee.rotation.x = 0.30;
+    char.leftUpperArm.rotation.set(-0.78, 0.1, -0.18);
+    char.rightUpperArm.rotation.set(-0.78, -0.1, 0.18);
+    char.leftElbow.rotation.x = -0.25;
+    char.rightElbow.rotation.x = -0.25;
     return;
   }
 

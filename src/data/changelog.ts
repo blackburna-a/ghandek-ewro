@@ -6,68 +6,61 @@ export interface ChangelogEntry {
   highlights: string[];
 }
 
-export const LATEST_VERSION = 'v2.4';
+export const LATEST_VERSION = 'v2.5';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
-    version: 'v2.4',
+    version: 'v2.5',
     dateLabel: '13 Dec 2026',
-    title: 'Roguelike Expansion & Main Menu Overhaul',
+    title: 'Mowbajl Overhaul, Park & Ride & Game Modes',
     badge: 'LATEST',
     highlights: [
-      '🌧️🐟 Torrential Rain & Falling Fish random storm event — dodge falling fish (12 DMG) before they flap on the street.',
-      '⚡ Enemalta Powercuts — daytime heatwaves slow movement (-22%) & attack speed; nighttime blackouts shut down streetlamps while keeping your flashlight cone active.',
-      '🥙 Oz Sofra Turkish Kebab stall mid-run event — choose from 4 high-risk, high-reward Kebab Pacts (buff + street curse).',
-      '★ 5 Item Set Bonuses (Festa, Street Food, Harbour, Campus Tech, Brawler) unlocking passive 2-piece boosts & active 3-piece combat procs.',
-      '🔥 Elite Enemy Modifiers (Enraged, Armoured, Siphoning, Volatile) with colored ground rings & bonus loot drops.',
-      '🌋 6 Xirokk Heat Run Mutators (including Double Boss) + 📅 Daily Challenge (Il-Vjaġġ tal-Ġurnata) + 10-Level Class Masteries with Lv. 5 Alternate Specials.',
-      '🏅 14 Malta Medals (Achievements), Kill-Streak Festa Fever bursts, Boss Chest 1/3/5 reward roulette, Co-op callouts (1–4), Gamepad support & downloadable 1200×675 PNG Victory Card.',
-      '📱 Replaced cluttered Main Menu with a "Pull Up Your Phone" Maltese smartphone OS housing Shop, Gamble, Inventory, Kitchen, Customise, Quests, Medals, Stats & ⚙️ Settings — plus 📜 Changelog.',
-      '⚖️ Nerfed per-level stat/rarity scaling and slowed single-player EXP pacing so builds max out around the 12–15 minute mark.',
+      'Added the Marsa Park & Ride bus terminal arena alongside map-by-map campaign progression.',
+      'Introduced selectable game modes per map including the brisk Qiegħed/a Tard rush.',
+      'Added an E-Scooter power-up pickup for rapid temporary street speed.',
+      'Redesigned the main screen around the Mowbajl smartphone interface, adding Super 5, Guide, and Bala’ Te support.',
+      'Updated boss encounters with a dedicated top-of-screen bar and strengthened combat pacing.',
+      'Added explicit character gender selection and subtle visual auras on rare and legendary gear.',
+      'Added pre-run dish selection right before commuting, with independent meals per co-op player.',
+    ],
+  },
+  {
+    version: 'v2.4',
+    dateLabel: '13 Dec 2026',
+    title: 'Mediterranean Roguelike Expansion',
+    highlights: [
+      'Introduced Torrential Fish Rain storms and Enemalta daytime heatwaves or night blackouts.',
+      'Added the mid-run Oz Sofra Turkish kebab stall offering risky trade-off pacts.',
+      'Added item set synergies, glowing Elite enemy variants, and toggleable Xirokk run mutators.',
+      'Added Class Masteries with alternate specials, Daily Challenges, Boss Chests, Medals, and controller support.',
     ],
   },
   {
     version: 'v2.3',
     dateLabel: '12 Dec 2026',
-    title: 'Scratch-Modeled Cast & Power-Up Polish',
+    title: 'Cast & Power-Up Polish',
     highlights: [
-      '🐎 Hitched traditional Maltese Karozzini carriages to stampeding horses.',
-      '🏢 Slowed apartment drop fall speed so you see the 4-storey block descend before shattering into crumbling dust & 2s debris.',
-      '🎟️ Fixed scratch card persistence inside the modal after completion on desktop.',
-      '🎨 Modeled custom Quaternius-style 3D student & beggar casts with 3 distinct variants per enemy + varied street trees, bushes & signs.',
+      'Hitched traditional Maltese Karozzini carriages to stampeding horse squads.',
+      'Slowed falling apartment buildings before crumbling into animated rubble.',
+      'Expanded custom low-poly characters and enemy street variants.',
     ],
   },
   {
     version: 'v2.2',
     dateLabel: '11 Dec 2026',
-    title: 'Aldo Moro Bridge, Tactical Map & Faċendi Quests',
+    title: 'Aldo Moro Bridge & Quests',
     highlights: [
-      '🌉 Made the Aldo Moro flyover bridge climbable as an elevated choke point.',
-      '🗺️ Added tap-to-expand Tactical Minimap showing ground loot & player names.',
-      '📈 Replaced hardcoded level cap with dynamic item-max EXP bar ((MAX) once all equipped weapons, accessories & evolutions are maxed).',
-      '📋 Added rotating Daily, Weekly & Monthly Faċendi Quests with Stipendju & cosmetic rewards.',
-      '🔍 Added vertical mobile zoom slider, Terranova 3D rotating item modal & 10× shop economy rebalance.',
+      'Made the Aldo Moro bridge climbable and added a tap-to-expand live tactical map.',
+      'Added rotating Faċendi quests and cosmetic milestone rewards.',
     ],
   },
   {
     version: 'v2.1',
     dateLabel: '10 Dec 2026',
-    title: 'Mediterranean Mayhem Overhaul',
+    title: 'Mediterranean Mayhem',
     highlights: [
-      '🇲🇹 Rebuilt rotating 3D Malta diorama with Gozo & Comino, harbour boats, passing plane & looping festa fireworks.',
-      '🛍️ Added Maypole grocery, Terranova clothing store, ScratchiZ interactive scratch cards & Super 5 lottery.',
-      '🍳 Added Maltese Cooking Kitchen for pre-run dish buffs + 3D Character Customisation (Stat & Cosmetic layers).',
-      '🛣️ Added Aldo Moro Road (Marsa) & Raħal Ġdid MCAST maps, overhauled Night Mode with directional 1.25× flashlight cones, and added (?) Stat Encyclopaedia.',
-    ],
-  },
-  {
-    version: 'v2.0',
-    dateLabel: '08 Dec 2026',
-    title: 'Multi-Map Commute & 8-Player Co-op',
-    highlights: [
-      '📍 Added Rabat Is-Serkin, University of Malta Msida, and MCAST Mosta arenas.',
-      '🤝 Expanded PeerJS Co-op up to 8 players with in-room settings & shared pause.',
-      '📖 Added 3D rotatable Malta Codex, rarity-tiered level-up cards ("Tad-duluri!"), Sunglasses Vendor, and street drops.',
+      'Launched Maypole grocery, Terranova clothing, ScratchiZ tickets, Super 5, and Maltese cooking.',
+      'Added Aldo Moro Road and Raħal Ġdid MCAST maps alongside overhauled night lighting.',
     ],
   },
 ];

@@ -4,6 +4,7 @@ export type GameState =
   | 'TITLE'
   | 'MENU'
   | 'MAP_SELECT'
+  | 'DISH_SELECT'
   | 'ZOOMING'
   | 'PLAYING'
   | 'LEVEL_UP'
@@ -66,7 +67,21 @@ export interface AchievementDef {
   getProgress: (save: SaveData) => number;
 }
 
-export type MapId = 'valletta' | 'rabat' | 'uom' | 'mcast_mosta' | 'aldo_moro' | 'rahal_gdid';
+export type MapId =
+  | 'valletta'
+  | 'rabat'
+  | 'uom'
+  | 'mcast_mosta'
+  | 'aldo_moro'
+  | 'rahal_gdid'
+  | 'marsa_park_ride';
+
+export type GameModeId = 'late_5m' | 'standard_10m' | 'long_20m' | 'endless';
+
+export interface PreRunDishSelection {
+  dishId: string;
+  quality: IngredientQuality;
+}
 
 export type DifficultyId = 'festa' | 'rush_hour' | 'xirokk' | 'stipendju_day';
 
@@ -148,6 +163,8 @@ export type BeggarType =
   | 'hustler_dealer'
   | 'paola_local'
   | 'mahmuga_regular'
+  | 'tm_officer'
+  | 'bus_inspector'
   | 'boss_stinky'
   | 'boss_smoker'
   | 'boss_two_euro'
@@ -160,7 +177,8 @@ export type BeggarType =
   | 'boss_aldo_kingpin'
   | 'boss_flyover_warden'
   | 'boss_bouncer_knisja'
-  | 'boss_sindku';
+  | 'boss_sindku'
+  | 'boss_tm_chief';
 
 export type MetaUpgradeId =
   | 'max_hp'
@@ -535,6 +553,7 @@ export interface Super5State {
 }
 
 export interface ClassCustomisation {
+  gender?: 'male' | 'female';
   hairStyle: HairStyleId;
   hairColor: number;
   skinTone: number;
@@ -623,12 +642,14 @@ export interface SaveData {
   effectOpacity: number;
   nightMode: boolean;
   selectedMap: MapId;
+  unlockedMaps: MapId[];
+  swapTouchControls: boolean;
   inventory: Record<string, number>;
   ownedGear: string[];
   scratchCards: ScratchCardInstance[];
   super5: Super5State;
   classCustomisation: Partial<Record<ClassId, ClassCustomisation>>;
-  selectedPreRunDish: { dishId: string; quality: IngredientQuality } | null;
+  selectedPreRunDish: PreRunDishSelection | null;
   defeatedBosses: BeggarType[];
   activeCheckpoint: RunCheckpoint | null;
   quests: QuestsSaveState;
@@ -678,6 +699,8 @@ export interface CharacterVisualHandle {
   bossRing?: THREE.Object3D;
   skateboardGroup?: THREE.Group;
   skateboardWheels?: THREE.Object3D[];
+  scooterGroup?: THREE.Group;
+  rarityAuraGroup?: THREE.Group;
   cigaretteGroup?: THREE.Group;
   cigEmber?: THREE.Mesh;
   flashMaterials: THREE.MeshStandardMaterial[];
@@ -743,6 +766,7 @@ export interface LobbyMember {
   classId: ClassId;
   isHost: boolean;
   customisation?: ClassCustomisation;
+  selectedDish?: PreRunDishSelection | null;
 }
 
 export interface ClientInputPacket {
@@ -813,6 +837,7 @@ export interface SnapshotPlayer {
   skillCd: number;
   cigTimer?: number;
   skateTimer?: number;
+  scooterTimer?: number;
   orbitCount?: number;
   orbitRadius?: number;
   orbitAngle?: number;
@@ -870,6 +895,7 @@ export interface SnapshotPickup {
     | 'bcrs_ticket'
     | 'cigarette'
     | 'skateboard'
+    | 'e_scooter'
     | 'carrot'
     | 'brick'
     | 'fireworks_box'
@@ -937,8 +963,8 @@ export interface NetRouteChoiceSummary {
 }
 
 export type NetMessage =
-  | { type: 'hello'; name: string; classId: ClassId; customisation?: ClassCustomisation }
-  | { type: 'update_profile'; name: string; classId: ClassId; customisation?: ClassCustomisation }
+  | { type: 'hello'; name: string; classId: ClassId; customisation?: ClassCustomisation; selectedDish?: PreRunDishSelection | null }
+  | { type: 'update_profile'; name: string; classId: ClassId; customisation?: ClassCustomisation; selectedDish?: PreRunDishSelection | null }
   | {
       type: 'lobby_state';
       roomCode: string;
@@ -946,15 +972,26 @@ export type NetMessage =
       seed: string;
       mapId: MapId;
       nightMode: boolean;
+      gameMode?: GameModeId;
       mutators?: MutatorId[];
       members: LobbyMember[];
     }
+  | {
+      type: 'open_dish_select';
+      mapId: MapId;
+      gameMode: GameModeId;
+      difficulty: DifficultyId;
+      nightMode: boolean;
+      mutators?: MutatorId[];
+    }
+  | { type: 'select_dish'; dish: PreRunDishSelection | null }
   | {
       type: 'start_game';
       seed: string;
       difficulty: DifficultyId;
       mapId: MapId;
       nightMode: boolean;
+      gameMode?: GameModeId;
       mutators?: MutatorId[];
       members: LobbyMember[];
     }

@@ -22,8 +22,6 @@ import {
   canCookDish,
   cookDish,
   getDishInventoryQty,
-  getSelectedPreRunBuffPreview,
-  selectPreRunDish,
 } from '../game/CookingSystem';
 import type { GameEngine } from '../game/GameEngine';
 
@@ -228,33 +226,6 @@ export function renderInventoryTab(
     )
     .join('');
 
-  const mealPreview = getSelectedPreRunBuffPreview(save);
-  const mealRecipe = mealPreview ? DISH_RECIPES[mealPreview.dishId] : undefined;
-  const mealBannerHtml = mealPreview
-    ? `
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:rgba(50,102,90,0.34);border:1px solid #4cc9a7">
-        ${
-          mealRecipe
-            ? `<img src="${esc(mealRecipe.icon)}" alt="${esc(mealPreview.dishName)}" style="width:32px;height:32px;border-radius:7px;object-fit:cover;border:1px solid rgba(255,255,255,0.22)" />`
-            : ''
-        }
-        <div style="display:flex;flex-direction:column;gap:2px">
-          <div style="font-size:12.5px;font-weight:800;color:#fcf7eb">
-            🍽️ Pre-Run Meal Ready: <span style="color:#ffd94a">${esc(mealPreview.dishName)}</span>
-            ${renderQualityBadge(mealPreview.quality)}
-          </div>
-          ${renderStatChipsHtml(mealPreview.bonuses, 1)}
-        </div>
-        <button class="btn-secondary" id="btn-inv-unequip-meal" style="margin-left:auto;padding:5px 10px;font-size:11.5px">Unequip</button>
-      </div>
-    `
-    : `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px dashed rgba(255,255,255,0.18)">
-        <span style="font-size:12px;color:#b6c7d9">🍽️ <strong>Pre-Run Meal Slot:</strong> Empty — cook or equip a Maltese dish to boost your next run.</span>
-        <button class="btn-secondary" id="btn-inv-go-cook" style="padding:5px 10px;font-size:11.5px">Open Kitchen →</button>
-      </div>
-    `;
-
   const showTickets = activeFilter === 'all' || activeFilter === 'ticket';
   const showIngredients = activeFilter === 'all' || activeFilter === 'ingredient';
   const showDishes = activeFilter === 'all' || activeFilter === 'dish';
@@ -299,10 +270,8 @@ export function renderInventoryTab(
       .map(({ def, quality, qty }) => {
         const rMeta = ITEM_RARITY_META[def.rarity];
         const qMeta = QUALITY_META[quality];
-        const isSelected =
-          save.selectedPreRunDish?.dishId === def.id && save.selectedPreRunDish?.quality === quality;
         return `
-          <div class="select-card ${isSelected ? 'selected' : ''}" style="cursor:default;border-color:${isSelected ? '#ffd94a' : rMeta.borderColor};background:linear-gradient(160deg, ${rMeta.bgTint}, rgba(15,31,49,0.92))">
+          <div class="select-card" style="cursor:default;border-color:${rMeta.borderColor};background:linear-gradient(160deg, ${rMeta.bgTint}, rgba(15,31,49,0.92))">
             <div class="card-title-row">
               <div style="display:flex;align-items:center;gap:9px;min-width:0">
                 <img src="${esc(def.icon)}" alt="${esc(def.name)}" style="width:42px;height:42px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
@@ -320,16 +289,6 @@ export function renderInventoryTab(
             </div>
             <div class="card-desc">${esc(def.description)}</div>
             ${renderStatChipsHtml(def.baseBuffs, qMeta.buffMult)}
-            <div style="margin-top:auto;padding-top:8px">
-              <button
-                class="${isSelected ? 'btn-gold' : 'btn-secondary'}"
-                data-inv-select-dish="${esc(def.id)}"
-                data-inv-select-quality="${quality}"
-                style="width:100%;padding:7px 12px;font-size:12px"
-              >
-                ${isSelected ? '✓ Selected for Next Run' : 'Equip for Next Run'}
-              </button>
-            </div>
           </div>
         `;
       })
@@ -435,11 +394,11 @@ export function renderInventoryTab(
           </span>
         </div>
       </div>
-      ${mealBannerHtml}
     </div>
 
-    <div class="tab-bar" style="margin-bottom:14px">
-      ${filterBarHtml}
+    <div class="tab-bar" style="margin-bottom:14px;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${filterBarHtml}</div>
+      <button class="btn-secondary" id="btn-inv-go-cook" style="padding:5px 10px;font-size:11.5px">Open Kitchen →</button>
     </div>
 
     ${sectionsHtml.join('')}
@@ -451,12 +410,6 @@ export function renderInventoryTab(
       const nextFilter = (btn as HTMLElement).dataset.invFilter as InventoryFilter;
       onFilterChange(nextFilter);
     });
-  });
-
-  container.querySelector('#btn-inv-unequip-meal')?.addEventListener('click', () => {
-    engine.sound.playMenuClick();
-    selectPreRunDish(engine.saveData, null);
-    engine.notifySaveMutated();
   });
 
   container.querySelector('#btn-inv-go-cook')?.addEventListener('click', () => {
@@ -490,26 +443,6 @@ export function renderInventoryTab(
         activeCookingQuality = q;
       }
       onGoToCooking();
-    });
-  });
-
-  container.querySelectorAll('[data-inv-select-dish]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const el = btn as HTMLElement;
-      const dishId = el.dataset.invSelectDish;
-      const quality = el.dataset.invSelectQuality as IngredientQuality | undefined;
-      if (!dishId || !quality) return;
-      const currentlySelected =
-        engine.saveData.selectedPreRunDish?.dishId === dishId &&
-        engine.saveData.selectedPreRunDish?.quality === quality;
-      const res = selectPreRunDish(
-        engine.saveData,
-        currentlySelected ? null : { dishId, quality }
-      );
-      if (res.ok) {
-        engine.sound.playMenuClick();
-        engine.notifySaveMutated();
-      }
     });
   });
 
@@ -576,48 +509,6 @@ export function renderCookingTab(
   const save = engine.saveData;
   const activeQuality = activeCookingQuality;
   const activeQMeta = QUALITY_META[activeQuality];
-  const preRunPreview = getSelectedPreRunBuffPreview(save);
-  const preRunRecipe = preRunPreview ? DISH_RECIPES[preRunPreview.dishId] : undefined;
-
-  const preRunCardHtml = preRunPreview
-    ? `
-      <div class="select-card selected" style="cursor:default;margin-bottom:14px;border-color:#ffd94a;background:linear-gradient(135deg, rgba(50,102,90,0.45), rgba(16,44,64,0.92))">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-          <div style="display:flex;align-items:center;gap:12px;min-width:0">
-            ${
-              preRunRecipe
-                ? `<img src="${esc(preRunRecipe.icon)}" alt="${esc(preRunPreview.dishName)}" style="width:48px;height:48px;border-radius:10px;object-fit:cover;border:1.5px solid #ffd94a;flex-shrink:0" />`
-                : ''
-            }
-            <div>
-              <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#ffd94a">
-                Active Pre-Run Meal Slot
-              </div>
-              <div class="card-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <span>${esc(preRunPreview.dishName)}</span>
-                ${renderQualityBadge(preRunPreview.quality)}
-              </div>
-              ${renderStatChipsHtml(preRunPreview.bonuses, 1)}
-            </div>
-          </div>
-          <button class="btn-secondary" id="btn-cook-unequip-meal" style="padding:7px 14px;font-size:12px">
-            Unequip
-          </button>
-        </div>
-        <div class="card-desc" style="margin-top:4px;color:#d8e6f2">
-          Temporary pre-run meal buff: <strong>1 dish active at a time</strong>, consumed when your commute starts (no infinite stacking).
-        </div>
-      </div>
-    `
-    : `
-      <div class="select-card" style="cursor:default;margin-bottom:14px;border-style:dashed;border-color:rgba(245,198,68,0.4)">
-        <div class="card-title-row">
-          <span class="card-title">🍽️ Pre-Run Meal Slot</span>
-          <span class="card-tag">1 Active Max • Consumed on Start</span>
-        </div>
-        <div class="card-desc">No dish selected — cook below to boost your next commute! Dishes grant temporary pre-run buffs (no infinite stacking).</div>
-      </div>
-    `;
 
   const qualityPillsHtml = QUALITY_ORDER.map((q) => {
     const meta = QUALITY_META[q];
@@ -638,9 +529,6 @@ export function renderCookingTab(
       const rMeta = ITEM_RARITY_META[recipe.rarity];
       const cookable = canCookDish(save, recipe.id, activeQuality);
       const ownedDishQty = getDishInventoryQty(save, recipe.id, activeQuality);
-      const isSelected =
-        save.selectedPreRunDish?.dishId === recipe.id &&
-        save.selectedPreRunDish?.quality === activeQuality;
 
       const ingredientsHtml = recipe.ingredients
         .map((req) => {
@@ -711,19 +599,6 @@ export function renderCookingTab(
             >
               🍳 Cook Dish
             </button>
-            ${
-              ownedDishQty >= 1
-                ? `
-                  <button
-                    class="${isSelected ? 'btn-primary' : 'btn-secondary'}"
-                    data-cook-select-dish="${esc(recipe.id)}"
-                    style="flex:1;min-width:130px;padding:8px 12px;font-size:12px"
-                  >
-                    ${isSelected ? '✓ Selected for Next Run' : '🍽️ Select for Next Run'}
-                  </button>
-                `
-                : ''
-            }
           </div>
         </div>
       `;
@@ -731,21 +606,13 @@ export function renderCookingTab(
     .join('');
 
   container.innerHTML = `
-    ${preRunCardHtml}
-
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-      <div class="section-label" style="margin-bottom:0">Maltese Kitchen — Select Ingredient Quality Tier</div>
+      <div class="section-label" style="margin-bottom:0">Maltese Kitchen — Cook Dishes (Picked Before Commute)</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">${qualityPillsHtml}</div>
     </div>
 
     <div class="grid-2">${recipeCardsHtml}</div>
   `;
-
-  container.querySelector('#btn-cook-unequip-meal')?.addEventListener('click', () => {
-    engine.sound.playMenuClick();
-    selectPreRunDish(engine.saveData, null);
-    engine.notifySaveMutated();
-  });
 
   container.querySelectorAll('[data-cook-quality]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -762,24 +629,6 @@ export function renderCookingTab(
       const dishId = (btn as HTMLElement).dataset.cookRecipe;
       if (!dishId) return;
       const res = cookDish(engine.saveData, dishId, activeCookingQuality);
-      if (res.ok) {
-        engine.sound.playMenuClick();
-        engine.notifySaveMutated();
-      }
-    });
-  });
-
-  container.querySelectorAll('[data-cook-select-dish]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const dishId = (btn as HTMLElement).dataset.cookSelectDish;
-      if (!dishId) return;
-      const alreadySelected =
-        engine.saveData.selectedPreRunDish?.dishId === dishId &&
-        engine.saveData.selectedPreRunDish?.quality === activeCookingQuality;
-      const res = selectPreRunDish(
-        engine.saveData,
-        alreadySelected ? null : { dishId, quality: activeCookingQuality }
-      );
       if (res.ok) {
         engine.sound.playMenuClick();
         engine.notifySaveMutated();

@@ -48,6 +48,7 @@ interface MirrorPlayer {
   walkPhase: number;
   cigTimer: number;
   skateTimer: number;
+  scooterTimer: number;
   smokePuffTimer: number;
   skateTrailTimer: number;
   orbitCount: number;
@@ -247,6 +248,7 @@ export class ClientMirror {
           walkPhase: 0,
           cigTimer: sp.cigTimer ?? 0,
           skateTimer: sp.skateTimer ?? 0,
+          scooterTimer: sp.scooterTimer ?? 0,
           smokePuffTimer: 0,
           skateTrailTimer: 0,
           orbitCount: sp.orbitCount ?? 0,
@@ -269,6 +271,7 @@ export class ClientMirror {
       mp.flashlightOn = Boolean(sp.flashlightOn);
       mp.cigTimer = sp.cigTimer ?? 0;
       mp.skateTimer = sp.skateTimer ?? 0;
+      mp.scooterTimer = sp.scooterTimer ?? 0;
 
       const prevCount = mp.orbitCount;
       mp.orbitCount = sp.orbitCount ?? 0;
@@ -641,8 +644,20 @@ export class ClientMirror {
       p.facing = shortestAngleLerp(p.facing, p.targetFacing, rotAlpha);
       p.visual.root.position.set(p.x, p.y, p.z);
 
-      const skating = !p.downed && p.skateTimer > 0;
+      const scooting = !p.downed && p.scooterTimer > 0;
+      const skating = !p.downed && !scooting && p.skateTimer > 0;
       const smoking = !p.downed && p.cigTimer > 0;
+
+      if (p.visual.scooterGroup) {
+        p.visual.scooterGroup.visible = scooting;
+        if (scooting) {
+          p.visual.scooterGroup.rotation.y = p.facing;
+        }
+      }
+      if (p.visual.rarityAuraGroup) {
+        p.visual.rarityAuraGroup.visible = !p.downed;
+        p.visual.rarityAuraGroup.rotation.y += dt * 1.4;
+      }
 
       if (p.visual.skateboardGroup) {
         p.visual.skateboardGroup.visible = skating;
@@ -667,6 +682,16 @@ export class ClientMirror {
       if (p.downed) {
         p.visual.bodyGroup.rotation.set(0.65, p.facing, 0);
         p.visual.bodyGroup.position.y = -0.35;
+      } else if (scooting) {
+        const lean = Math.sin(this.animElapsed * 8.0) * 0.05;
+        p.visual.bodyGroup.rotation.set(0.10, p.facing, lean);
+        p.visual.bodyGroup.position.y = 0.14;
+        p.visual.leftLeg.rotation.x = -0.14;
+        p.visual.rightLeg.rotation.x = 0.22;
+        p.visual.leftArm.rotation.x = -0.78;
+        p.visual.rightArm.rotation.x = -0.78;
+        p.visual.leftArm.rotation.z = -0.16;
+        p.visual.rightArm.rotation.z = 0.16;
       } else if (skating) {
         const carve = Math.sin(this.animElapsed * 7.5) * 0.14;
         p.visual.bodyGroup.rotation.set(0.14, p.facing + 0.56, carve);

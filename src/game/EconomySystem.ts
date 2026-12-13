@@ -177,7 +177,7 @@ export function getClassCustomisation(save: SaveData, classId: ClassId): ClassCu
 }
 
 export type AppearancePatch = Partial<
-  Pick<ClassCustomisation, 'hairStyle' | 'hairColor' | 'skinTone' | 'faceStyle' | 'facialHair'>
+  Pick<ClassCustomisation, 'gender' | 'hairStyle' | 'hairColor' | 'skinTone' | 'faceStyle' | 'facialHair'>
 >;
 
 export function updateClassAppearance(
@@ -188,6 +188,7 @@ export function updateClassAppearance(
   const current = getClassCustomisation(save, classId);
   const updated: ClassCustomisation = {
     ...current,
+    ...(patch.gender !== undefined ? { gender: patch.gender } : {}),
     ...(patch.hairStyle !== undefined ? { hairStyle: patch.hairStyle } : {}),
     ...(patch.hairColor !== undefined ? { hairColor: patch.hairColor } : {}),
     ...(patch.skinTone !== undefined ? { skinTone: patch.skinTone } : {}),

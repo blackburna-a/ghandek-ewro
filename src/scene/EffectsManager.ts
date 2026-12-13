@@ -81,6 +81,7 @@ export type PickupKind =
   | 'bcrs_ticket'
   | 'cigarette'
   | 'skateboard'
+  | 'e_scooter'
   | 'carrot'
   | 'brick'
   | 'fireworks_box'
@@ -111,6 +112,7 @@ const SPECIAL_PICKUP_BEACON_COLORS: Record<Exclude<PickupKind, 'xp' | 'euro'>, n
   bcrs_ticket: 0x26d97f,
   cigarette: 0xd9f7ff,
   skateboard: 0xff5a36,
+  e_scooter: 0x39ff88,
   carrot: 0xff8c2b,
   brick: 0xf5b851,
   fireworks_box: 0xff4d6d,
@@ -226,6 +228,36 @@ export function buildPickupVisualMesh(
       propGroup.add(w);
     }
     propGroup.add(deck, grip);
+  } else if (kind === 'e_scooter') {
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.075, 0.28),
+      new THREE.MeshStandardMaterial({ color: 0x19232c, roughness: 0.42 })
+    );
+    const mintAccent = new THREE.MeshStandardMaterial({
+      color: 0x39ff88,
+      emissive: 0x14994b,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+    });
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.03, 0.31), mintAccent);
+    strip.position.y = 0.01;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.88, 8), mintAccent);
+    stem.position.set(0.38, 0.44, 0);
+    stem.rotation.z = 0.15;
+    const bar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.03, 0.46, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.5 })
+    );
+    bar.rotation.x = Math.PI / 2;
+    bar.position.set(0.32, 0.86, 0);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x11151a, roughness: 0.8 });
+    for (const wx of [-0.36, 0.38]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10), wheelMat);
+      w.rotation.x = Math.PI / 2;
+      w.position.set(wx, -0.06, 0);
+      propGroup.add(w);
+    }
+    propGroup.add(deck, strip, stem, bar);
   } else if (kind === 'imqaret') {
     const crust = new THREE.Mesh(
       new THREE.BoxGeometry(0.52, 0.18, 0.52),
@@ -1894,6 +1926,17 @@ export class EffectsManager {
       }
     }
     for (const w of this.heatWisps) w.visible = showHeat;
+  }
+
+  /** World-space positions of landed flapping fish currently hazarding the floor. */
+  getActiveFlappingFish(): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    for (const ff of this.fallingFish) {
+      if (ff.impacted) {
+        out.push({ x: ff.x, z: ff.z });
+      }
+    }
+    return out;
   }
 
   /** Drops a 3D Mediterranean fish from storm clouds that splashes on impact and flaps on the ground for 3.5s. */

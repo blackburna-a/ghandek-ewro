@@ -14,11 +14,14 @@ export type PhoneAppId =
   | 'codex'
   | 'unlocks'
   | 'stats'
-  | 'changelog';
+  | 'changelog'
+  | 'guide'
+  | 'kofi';
 
 export interface PhoneAppMeta {
   id: PhoneAppId;
   icon: string;
+  iconImg?: string;
   label: string;
   subtitle: string;
   bg: string;
@@ -34,8 +37,9 @@ export const PHONE_APP_META: Record<PhoneAppId, PhoneAppMeta> = {
   },
   gamble: {
     id: 'gamble',
-    icon: '🎟️',
-    label: 'Gamble',
+    icon: '🔵',
+    iconImg: './icons/super5_emblem.png',
+    label: 'Super 5',
     subtitle: 'ScratchiZ & Super 5',
     bg: 'linear-gradient(145deg, #dfaf39, #9c6a12)',
   },
@@ -109,6 +113,20 @@ export const PHONE_APP_META: Record<PhoneAppId, PhoneAppMeta> = {
     subtitle: `Patch ${LATEST_VERSION}`,
     bg: 'linear-gradient(145deg, #5f6f85, #344052)',
   },
+  guide: {
+    id: 'guide',
+    icon: '❓',
+    label: 'Guide',
+    subtitle: 'Stat Encyclopaedia',
+    bg: 'linear-gradient(145deg, #2d87a8, #194d63)',
+  },
+  kofi: {
+    id: 'kofi',
+    icon: '🫖',
+    label: "Bala’ Te",
+    subtitle: 'Support the Game',
+    bg: 'linear-gradient(145deg, #b85d2b, #703012)',
+  },
 };
 
 const PHONE_APP_ORDER: PhoneAppId[] = [
@@ -124,6 +142,8 @@ const PHONE_APP_ORDER: PhoneAppId[] = [
   'unlocks',
   'stats',
   'changelog',
+  'guide',
+  'kofi',
 ];
 
 function getPhoneClockText(): string {
@@ -138,6 +158,7 @@ export function renderPhoneHomeModal(
   callbacks: {
     onOpenApp: (appId: PhoneAppId) => void;
     onOpenSettings: () => void;
+    onToggleMute: () => void;
     onOpenPlay: () => void;
     onClose: () => void;
   }
@@ -155,10 +176,13 @@ export function renderPhoneHomeModal(
   const appsHtml = PHONE_APP_ORDER.map((id) => {
     const app = PHONE_APP_META[id];
     const b = badgeFor(id);
+    const visual = app.iconImg
+      ? `<img src="${app.iconImg}" alt="${esc(app.label)}" class="phone-app-img" />`
+      : `<span>${app.icon}</span>`;
     return `
       <button type="button" class="phone-app-tile" data-phone-app="${id}" title="${esc(app.subtitle)}">
         <div class="phone-app-squircle" style="background:${app.bg}">
-          <span>${app.icon}</span>
+          ${visual}
           ${b > 0 ? `<span class="phone-app-badge">${b}</span>` : ''}
         </div>
         <span class="phone-app-label">${esc(app.label)}</span>
@@ -169,11 +193,11 @@ export function renderPhoneHomeModal(
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-overlay title-modal-overlay phone-backdrop ui-interactive';
   backdrop.innerHTML = `
-    <div class="phone-shell" role="dialog" aria-label="Student Phone Menu">
+    <div class="phone-shell" role="dialog" aria-label="Student Mowbajl Menu">
       <div class="phone-status-bar">
         <span>MELITA 5G</span>
         <div class="phone-notch" aria-hidden="true"><span></span></div>
-        <span>${getPhoneClockText()} • 🔋 88%</span>
+        <span>${getPhoneClockText()} • ${save.muted ? '🔇' : '🔊'} 88%</span>
       </div>
 
       <div class="phone-wallet-card">
@@ -190,13 +214,17 @@ export function renderPhoneHomeModal(
       <div class="phone-app-grid">${appsHtml}</div>
 
       <div class="phone-dock">
+        <button type="button" class="phone-dock-btn ${save.muted ? 'is-muted' : ''}" id="btn-phone-mute" title="Toggle Audio">
+          <span>${save.muted ? '🔇' : '🔊'}</span>
+          <small>${save.muted ? 'Muted' : 'Audio'}</small>
+        </button>
         <button type="button" class="phone-dock-btn" id="btn-phone-settings" title="Game Settings">
           <span>⚙️</span>
           <small>Settings</small>
         </button>
-        <button type="button" class="phone-dock-btn is-home" id="btn-phone-putaway" title="Put Away Phone (Esc)">
+        <button type="button" class="phone-dock-btn is-home" id="btn-phone-putaway" title="Put Away Mowbajl (Esc)">
           <span>📱</span>
-          <small>Put Away</small>
+          <small>Close</small>
         </button>
         <button type="button" class="phone-dock-btn is-play" id="btn-phone-play" title="Start Commute">
           <span>🚌</span>
@@ -211,6 +239,7 @@ export function renderPhoneHomeModal(
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) callbacks.onClose();
   });
+  backdrop.querySelector('#btn-phone-mute')?.addEventListener('click', callbacks.onToggleMute);
   backdrop.querySelector('#btn-phone-putaway')?.addEventListener('click', callbacks.onClose);
   backdrop.querySelector('#btn-phone-settings')?.addEventListener('click', callbacks.onOpenSettings);
   backdrop.querySelector('#btn-phone-play')?.addEventListener('click', callbacks.onOpenPlay);
@@ -219,6 +248,46 @@ export function renderPhoneHomeModal(
       const appId = (btn as HTMLElement).dataset.phoneApp as PhoneAppId | undefined;
       if (appId) callbacks.onOpenApp(appId);
     });
+  });
+}
+
+export function renderKofiConfirmModal(uiRoot: HTMLDivElement, onClose: () => void): void {
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay title-modal-overlay ui-interactive';
+  modal.innerHTML = `
+    <div class="modal-box kofi-modal-box" role="dialog" aria-label="Support on Ko-fi">
+      <div class="modal-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;text-align:left">
+        <div>
+          <div class="modal-title">🫖 Bala’ Te?</div>
+          <div class="modal-sub" style="color:#ffd94a">External webpage: https://ko-fi.com/ghandekewro</div>
+        </div>
+        <button type="button" class="icon-btn" id="btn-kofi-x" aria-label="Close">✕</button>
+      </div>
+      <div class="select-card" style="cursor:default;margin-top:8px;padding:16px;text-align:center">
+        <div style="font-size:15px;font-weight:800;color:#f4e9d4;line-height:1.5">
+          Enjoying the game and got an extra ewro? Buy me a bala’ te 🫖, supports the game!
+        </div>
+        <div style="font-size:12px;color:#b6c7d9;margin-top:8px">
+          Continuing will open Ko-fi in a new browser tab outside the game.
+        </div>
+      </div>
+      <div class="modal-footer" style="margin-top:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <button type="button" class="btn-secondary" id="btn-kofi-cancel">M’għandix ewro</button>
+        <a href="https://ko-fi.com/ghandekewro" target="_blank" rel="noopener noreferrer" class="btn-gold" id="btn-kofi-go" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px">
+          Buy a Bala’ Te 🫖 ↗
+        </a>
+      </div>
+    </div>
+  `;
+  uiRoot.appendChild(modal);
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) onClose();
+  });
+  modal.querySelector('#btn-kofi-x')?.addEventListener('click', onClose);
+  modal.querySelector('#btn-kofi-cancel')?.addEventListener('click', onClose);
+  modal.querySelector('#btn-kofi-go')?.addEventListener('click', () => {
+    window.setTimeout(onClose, 120);
   });
 }
 

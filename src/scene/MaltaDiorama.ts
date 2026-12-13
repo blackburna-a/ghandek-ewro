@@ -1130,7 +1130,15 @@ export class MaltaDiorama {
   }
 
   private buildMapBeacons(): void {
-    const ALL_MAP_IDS: MapId[] = ['valletta', 'rabat', 'uom', 'mcast_mosta', 'aldo_moro', 'rahal_gdid'];
+    const ALL_MAP_IDS: MapId[] = [
+      'valletta',
+      'rabat',
+      'uom',
+      'mcast_mosta',
+      'aldo_moro',
+      'rahal_gdid',
+      'marsa_park_ride',
+    ];
     const DEFAULT_DIORAMA_POS: Record<MapId, { x: number; z: number }> = {
       valletta: { x: 2.38, z: -1.62 },
       rabat: { x: -3.25, z: 1.38 },
@@ -1138,6 +1146,7 @@ export class MaltaDiorama {
       mcast_mosta: { x: -2.15, z: -0.92 },
       aldo_moro: { x: 1.85, z: -0.25 },
       rahal_gdid: { x: 2.65, z: 0.95 },
+      marsa_park_ride: { x: 1.48, z: 0.48 },
     };
     const colors: Record<MapId, number> = {
       valletta: PALETTE.EURO_GOLD,
@@ -1146,6 +1155,7 @@ export class MaltaDiorama {
       mcast_mosta: 0x57d4ff,
       aldo_moro: 0xff9f43,
       rahal_gdid: 0xd47cff,
+      marsa_park_ride: 0x26b872,
     };
 
     const configs = MAP_CONFIGS as Partial<Record<MapId, { dioramaPos?: { x: number; z: number } }>>;
@@ -1494,7 +1504,7 @@ export class MaltaDiorama {
     this.planeGroup.scale.setScalar(1.15);
     this.planeX = 32;
     this.planeGroup.position.set(this.planeX, 5.1, -3.5);
-    this.root.add(this.planeGroup);
+    this.islandGroup.add(this.planeGroup);
 
     const puffGeo = new THREE.SphereGeometry(0.14, 7, 6);
     for (let i = 0; i < 20; i++) {
@@ -1506,7 +1516,7 @@ export class MaltaDiorama {
       });
       const mesh = new THREE.Mesh(puffGeo, mat);
       mesh.visible = false;
-      this.root.add(mesh);
+      this.islandGroup.add(mesh);
       this.planeContrails.push({ mesh, mat, age: 99, maxAge: 2.8 });
     }
   }
@@ -1611,7 +1621,7 @@ export class MaltaDiorama {
       const [x, y, z, sc] = localLayout[i];
       const g = this.createCloudCluster(sc, i % 2 === 1, 0.86);
       g.position.set(x, y, z);
-      this.root.add(g);
+      this.islandGroup.add(g);
       this.clouds.push({
         group: g,
         speed: 0.42 + (i % 3) * 0.16,
@@ -1633,7 +1643,7 @@ export class MaltaDiorama {
       const g = this.createCloudCluster(sc, warmTowardSun, 0.76);
       g.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
       g.rotation.y = -angle + Math.PI / 2;
-      this.root.add(g);
+      this.islandGroup.add(g);
       this.clouds.push({
         group: g,
         speed: 0.008 + (i % 2) * 0.004,
