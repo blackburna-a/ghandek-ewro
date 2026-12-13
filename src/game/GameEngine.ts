@@ -3,11 +3,14 @@ import type {
   BeggarType,
   BossChestReward,
   ClassId,
+  CursedDealId,
   DifficultyId,
+  EndlessEscalationId,
   GameModeId,
   GameState,
   MapId,
   MetaUpgradeId,
+  MiniObjectiveKind,
   MutatorId,
   NetEvent,
   NetMessage,
@@ -20,6 +23,7 @@ import type {
   RunCheckpoint,
   SaveData,
   ShopItem,
+  TalLinjaModId,
   UpgradeOption,
   WeaponId,
   WeatherEventKind,
@@ -32,7 +36,7 @@ import {
   isWeaponUnlocked,
 } from '../data/config';
 import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
-import { getDailyChallengeSpec } from '../data/roguelike';
+import { ENDLESS_ESCALATIONS, TAL_LINJA_MODS, getDailyChallengeSpec } from '../data/roguelike';
 import { buildKioskShopItems, buildVendorShopItems, RELICS, ROUTE_CHOICES, WEAPONS } from '../data/upgrades';
 import { AssetRegistry } from '../assets/AssetRegistry';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
@@ -145,6 +149,7 @@ export class GameEngine {
   currentShopItems: ShopItem[] = [];
   currentShopReason: 'zone' | 'level_cap' | 'vendor' = 'zone';
   currentBossChestRewards: BossChestReward[] = [];
+  currentEscalationChoices: EndlessEscalationId[] = [];
   gamepadConnected = false;
   lastRunMasteryReport: {
     classId: ClassId;
@@ -341,6 +346,8 @@ export class GameEngine {
       onPostCapShop: () => this.openPostCapShopModal(),
       onVendorInteract: () => this.openVendorShop(),
       onOzSofraInteract: () => this.openOzSofraModal(),
+      onTmCheckpointInteract: () => this.openTmCheckpointModal(),
+      onMiniObjectiveCompleted: (kind) => this.handleMiniObjectiveCompleted(kind),
       onBossChestPickup: () => this.openBossChestModal(),
       onWeatherChanged: (kind) => this.handleWeatherChanged(kind),
       onAnnouncement: (t, s) => {
@@ -373,6 +380,7 @@ export class GameEngine {
         }
       },
       onZoneCleared: () => this.openRouteChoiceModal(),
+      onEndlessEscalation: () => this.openEndlessEscalationModal(),
       onBusArrived: () => {
         this.sound.playBusArrival();
         if (this.net.role === 'host') {
@@ -696,6 +704,75 @@ export class GameEngine {
     this.setState('PLAYING');
   }
 
+  openTmCheckpointModal(): void {
+    if (!this.run || this.state !== 'PLAYING' || this.net.role === 'client') return;
+    this.sound.playMenuClick();
+    this.setState('TM_CHECKPOINT');
+  }
+
+  pickCursedDeal(dealId: CursedDealId): boolean {
+    if (!this.run || this.state !== 'TM_CHECKPOINT') return false;
+    const applied = this.run.applyCursedDeal(dealId);
+    if (!applied) return false;
+    this.sound.playLevelUp();
+    this.combat.dismissTmCheckpoint(true);
+    this.setState('PLAYING');
+    this.callbacks.onHudTick();
+    return true;
+  }
+
+  closeTmCheckpointModal(): void {
+    if (this.state !== 'TM_CHECKPOINT') return;
+    this.combat.dismissTmCheckpoint(false);
+    this.sound.playMenuClick();
+    this.setState('PLAYING');
+  }
+
+  openEndlessEscalationModal(): void {
+    if (!this.run || this.state !== 'PLAYING' || this.net.role === 'client') return;
+    const pool = ENDLESS_ESCALATIONS.map((e) => e.id).filter((id) => !this.run!.endlessEscalations.includes(id));
+    if (pool.length === 0) return;
+    this.currentEscalationChoices = this.run.rng.shuffle([...pool]).slice(0, 2);
+    this.sound.playBossHorn();
+    this.setState('ENDLESS_ESCALATION');
+  }
+
+  pickEndlessEscalation(escId: EndlessEscalationId): boolean {
+    if (!this.run || this.state !== 'ENDLESS_ESCALATION') return false;
+    const ok = this.run.applyEndlessEscalation(escId);
+    if (!ok) return false;
+    if (escId === 'permanent_fish_rain') {
+      this.handleWeatherChanged('fish_rain');
+    }
+    const escDef = ENDLESS_ESCALATIONS.find((e) => e.id === escId);
+    this.currentEscalationChoices = [];
+    this.sound.playLevelUp();
+    this.callbacks.onAnnouncement(`🔥 ${escDef?.name ?? escId}`, escDef?.boonDesc ?? '');
+    this.setState('PLAYING');
+    this.callbacks.onHudTick();
+    return true;
+  }
+
+  closeEndlessEscalationModal(): void {
+    if (this.state !== 'ENDLESS_ESCALATION') return;
+    const first = this.currentEscalationChoices[0];
+    if (first && this.run) {
+      this.run.applyEndlessEscalation(first);
+    }
+    this.currentEscalationChoices = [];
+    this.setState('PLAYING');
+  }
+
+  private handleMiniObjectiveCompleted(kind: MiniObjectiveKind): void {
+    this.saveData.stipendju += 8;
+    saveProgress(this.saveData);
+    this.callbacks.onPickupBanner('🚌 OBJECTIVE CLEARED!', `+8 🎓 Stipendju${this.run?.gameMode === 'late_5m' ? ' & -15s Boss Timer' : ''}`, 'achievement');
+    if (this.run?.gameMode === 'late_5m') {
+      this.waveDirector.reduceNextBossTimer(15);
+    }
+    void kind;
+  }
+
   openBossChestModal(): void {
     if (!this.run || this.state !== 'PLAYING' || this.net.role === 'client') return;
     this.currentBossChestRewards = rollBossChestRewards(this.run, this.saveData);
@@ -770,6 +847,8 @@ export class GameEngine {
       prev === 'LEVEL_UP' ||
       prev === 'SHOP' ||
       prev === 'OZ_SOFRA' ||
+      prev === 'TM_CHECKPOINT' ||
+      prev === 'ENDLESS_ESCALATION' ||
       prev === 'BOSS_CHEST' ||
       prev === 'ROUTE_CHOICE' ||
       prev === 'PAUSED'
@@ -855,6 +934,9 @@ export class GameEngine {
 
   openMapSelect(): void {
     if (this.net.role === 'client') return;
+    if (this.net.role === 'host' && this.state === 'DISH_SELECT') {
+      this.net.broadcast({ type: 'close_dish_select' });
+    }
     if (!this.isMapUnlocked(this.selectedMap)) {
       this.selectedMap = 'valletta';
     }
@@ -1355,6 +1437,10 @@ export class GameEngine {
       }
       this.net.updateLocalDish(this.pendingDishSelection);
       this.setState('DISH_SELECT');
+    } else if (msg.type === 'close_dish_select') {
+      if (this.state === 'DISH_SELECT') {
+        this.setState('MENU');
+      }
     } else if (msg.type === 'start_game') {
       this.clientMirror.setLobbyMembers(msg.members);
       this.startClientRun(
@@ -1587,6 +1673,42 @@ export class GameEngine {
     this.saveData.metaUpgrades[id] = rank + 1;
     saveProgress(this.saveData);
     this.sound.playPickupEuro();
+    this.callbacks.onSaveChanged();
+    return true;
+  }
+
+  unlockCardMod(id: TalLinjaModId): boolean {
+    const spec = TAL_LINJA_MODS[id];
+    if (!spec) return false;
+    if (!this.saveData.unlockedCardMods) this.saveData.unlockedCardMods = [];
+    if (this.saveData.unlockedCardMods.includes(id)) return false;
+    if (this.saveData.stipendju < spec.cost) return false;
+    this.saveData.stipendju -= spec.cost;
+    this.saveData.unlockedCardMods.push(id);
+    if (!this.saveData.equippedCardMods) this.saveData.equippedCardMods = [];
+    if (this.saveData.equippedCardMods.length < 2) {
+      this.saveData.equippedCardMods.push(id);
+    }
+    saveProgress(this.saveData);
+    this.sound.playLevelUp();
+    this.callbacks.onSaveChanged();
+    return true;
+  }
+
+  toggleCardMod(id: TalLinjaModId): boolean {
+    if (!this.saveData.unlockedCardMods?.includes(id)) return false;
+    if (!this.saveData.equippedCardMods) this.saveData.equippedCardMods = [];
+    const idx = this.saveData.equippedCardMods.indexOf(id);
+    if (idx !== -1) {
+      this.saveData.equippedCardMods.splice(idx, 1);
+    } else {
+      if (this.saveData.equippedCardMods.length >= 2) {
+        this.saveData.equippedCardMods.shift();
+      }
+      this.saveData.equippedCardMods.push(id);
+    }
+    saveProgress(this.saveData);
+    this.sound.playMenuClick();
     this.callbacks.onSaveChanged();
     return true;
   }
@@ -2310,7 +2432,13 @@ export class GameEngine {
       return;
     }
 
-    if (this.state === 'SHOP' || this.state === 'OZ_SOFRA' || this.state === 'BOSS_CHEST') {
+    if (
+      this.state === 'SHOP' ||
+      this.state === 'OZ_SOFRA' ||
+      this.state === 'TM_CHECKPOINT' ||
+      this.state === 'ENDLESS_ESCALATION' ||
+      this.state === 'BOSS_CHEST'
+    ) {
       if (this.state === 'SHOP' && this.net.role === 'host' && this.hostShopDone && this.pendingShopPeers.size > 0) {
         this.teamShopDeadline -= dt;
         if (this.teamShopDeadline <= 0) {
@@ -2933,6 +3061,18 @@ export class GameEngine {
         }
         return;
       }
+      if (this.state === 'TM_CHECKPOINT') {
+        if (e.code === 'Escape') {
+          this.closeTmCheckpointModal();
+        }
+        return;
+      }
+      if (this.state === 'ENDLESS_ESCALATION') {
+        if (e.code === 'Escape') {
+          this.closeEndlessEscalationModal();
+        }
+        return;
+      }
 
       if (this.state === 'BOSS_CHEST') {
         if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') {
@@ -2990,6 +3130,7 @@ export class GameEngine {
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (this.state === 'PLAYING') {
+          if (this.fullMapPaused) return;
           this.togglePause();
         }
         return;

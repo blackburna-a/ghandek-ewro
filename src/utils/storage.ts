@@ -19,6 +19,7 @@ import type {
   ScratchTileOutcome,
   Super5Entry,
   Super5State,
+  TalLinjaModId,
   WeaponId,
 } from '../types';
 import { DIFFICULTIES, META_UPGRADES } from '../data/config';
@@ -26,7 +27,7 @@ import { MAP_ORDER } from '../data/maps';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import { createDefaultQuestsState, getPeriodKeys } from '../game/QuestSystem';
-import { getMasteryLevel, RUN_MUTATORS } from '../data/roguelike';
+import { getMasteryLevel, RUN_MUTATORS, TAL_LINJA_MODS } from '../data/roguelike';
 import {
   GEAR_CATALOG,
   INGREDIENTS,
@@ -145,6 +146,8 @@ export function createDefaultSave(): SaveData {
     activeCheckpoint: null,
     quests: createDefaultQuestsState(),
     activeMutators: [],
+    unlockedCardMods: [],
+    equippedCardMods: [],
     classMastery: {},
     unlockedAchievements: [],
     claimedAchievements: [],
@@ -563,6 +566,24 @@ export function loadSave(): SaveData {
             )
           )
         : [],
+      unlockedCardMods: Array.isArray(parsed.unlockedCardMods)
+        ? Array.from(
+            new Set(
+              parsed.unlockedCardMods.filter(
+                (m): m is TalLinjaModId => typeof m === 'string' && m in TAL_LINJA_MODS
+              )
+            )
+          )
+        : [],
+      equippedCardMods: Array.isArray(parsed.equippedCardMods)
+        ? Array.from(
+            new Set(
+              parsed.equippedCardMods.filter(
+                (m): m is TalLinjaModId => typeof m === 'string' && m in TAL_LINJA_MODS
+              )
+            )
+          ).slice(0, 2)
+        : [],
       classMastery: (() => {
         const res: Partial<Record<ClassId, ClassMasteryEntry>> = {};
         if (isPlainRecord(parsed.classMastery)) {
@@ -731,6 +752,7 @@ export function unlockEverythingSave(current: SaveData): SaveData {
     stipendju: Math.max(current.stipendju, 99999),
     unlockedClasses: [...ALL_CLASS_IDS],
     unlockedMaps: [...MAP_ORDER],
+    unlockedCardMods: Object.keys(TAL_LINJA_MODS) as TalLinjaModId[],
     metaUpgrades: nextMeta,
     discoveredBeggars: Object.keys(BEGGARS) as BeggarType[],
     discoveredWeapons: Object.keys(WEAPONS) as WeaponId[],

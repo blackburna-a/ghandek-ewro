@@ -11,6 +11,7 @@ export interface WaveCallbacks {
   onZoneCleared: (clearedZoneIndex: number) => void;
   onBusArrived: () => void;
   onVictoryBoarded: () => void;
+  onEndlessEscalation?: () => void;
 }
 
 interface BossScheduleEntry {
@@ -44,6 +45,8 @@ export class WaveDirector {
   private surgeTimer = 42;
   private nextBossScheduleIdx = 0;
   private nextEndlessBossAt = 0;
+  private nextEscalationAt = 180;
+  private bossTimeShiftSec = 0;
   private activeBossOpensZone = false;
   private extractionUnlocked = false;
   private zoneTransitionPending = false;
@@ -77,7 +80,9 @@ export class WaveDirector {
     this.spawnTimer = 0.6;
     this.surgeTimer = run.gameMode === 'late_5m' ? 28 : 42;
     this.nextBossScheduleIdx = 0;
+    this.bossTimeShiftSec = 0;
     this.nextEndlessBossAt = isEndless ? 110 : run.targetDurationSec + BOSS_INTERVAL_SEC;
+    this.nextEscalationAt = isEndless ? 180 : Number.POSITIVE_INFINITY;
     this.activeBossOpensZone = false;
     this.extractionUnlocked = false;
     this.zoneTransitionPending = false;
@@ -120,9 +125,19 @@ export class WaveDirector {
     this.spawnTimer = 0.5;
     this.lastEndlessAnnouncementMin = Math.floor(run.elapsedSec / 60);
     this.nextEndlessBossAt = run.elapsedSec + Math.max(70, BOSS_INTERVAL_SEC - 10);
+    this.nextEscalationAt = run.elapsedSec + 180;
     this.callbacks.onAnnouncement(
       'L-Aħħar Linja — Endless Mode',
       'All zones remain open! Enemies scale exponentially every minute!'
+    );
+  }
+
+  reduceNextBossTimer(seconds: number): void {
+    this.bossTimeShiftSec += seconds;
+    this.nextEndlessBossAt = Math.max(10, this.nextEndlessBossAt - seconds);
+    this.callbacks.onAnnouncement(
+      '⏱️ DELAY COMPENSATED!',
+      `Next boss arrival moved ${Math.round(seconds)}s closer!`
     );
   }
 
@@ -134,8 +149,7 @@ export class WaveDirector {
     }
 
     const schedule = buildDynamicBossSchedule(run);
-    const finalBossType = schedule[schedule.length - 1]?.type;
-    if (bossType === finalBossType) {
+    if (this.nextBossScheduleIdx >= schedule.length && !this.combat.getActiveBoss()) {
       this.extractionUnlocked = true;
       this.arena.triggerExtractionBus();
       this.callbacks.onBusArrived();
@@ -165,7 +179,7 @@ export class WaveDirector {
     }
     const schedule = buildDynamicBossSchedule(run);
     if (this.nextBossScheduleIdx >= schedule.length) return 0;
-    return Math.max(0, Math.ceil(schedule[this.nextBossScheduleIdx].timeSec - run.elapsedSec));
+    return Math.max(0, Math.ceil(schedule[this.nextBossScheduleIdx].timeSec - (run.elapsedSec + this.bossTimeShiftSec)));
   }
 
   update(dt: number, run: RunState): void {
@@ -195,7 +209,7 @@ export class WaveDirector {
     if (!run.endlessMode && schedule.length > 0) {
       if (
         this.nextBossScheduleIdx < schedule.length &&
-        run.elapsedSec >= schedule[this.nextBossScheduleIdx].timeSec &&
+        run.elapsedSec + this.bossTimeShiftSec >= schedule[this.nextBossScheduleIdx].timeSec &&
         !this.combat.getActiveBoss()
       ) {
         const entry = schedule[this.nextBossScheduleIdx];
@@ -212,6 +226,10 @@ export class WaveDirector {
     }
 
     if (run.endlessMode) {
+      if (run.elapsedSec >= this.nextEscalationAt && !this.combat.getActiveBoss()) {
+        this.nextEscalationAt = run.elapsedSec + 180;
+        this.callbacks.onEndlessEscalation?.();
+      }
       const curMin = Math.floor(run.elapsedSec / 60);
       if (curMin >= this.lastEndlessAnnouncementMin + 2) {
         this.lastEndlessAnnouncementMin = curMin;

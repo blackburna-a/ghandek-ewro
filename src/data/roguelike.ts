@@ -1,14 +1,17 @@
 import type {
   AchievementDef,
   ClassId,
+  CursedDealId,
   DifficultyId,
   EliteModifierId,
+  EndlessEscalationId,
   GameModeId,
   MapId,
   MutatorId,
   OzSofraDealId,
   RelicId,
   SetTagId,
+  TalLinjaModId,
   WeaponId,
 } from '../types';
 import { SeededRNG } from '../utils/rng';
@@ -24,6 +27,7 @@ export interface SetBonusDef {
   color: string;
   twoPieceDesc: string;
   threePieceDesc: string;
+  fourPieceDesc: string;
 }
 
 export const SET_BONUSES: Record<SetTagId, SetBonusDef> = {
@@ -34,6 +38,7 @@ export const SET_BONUSES: Record<SetTagId, SetBonusDef> = {
     color: '#ff6b4a',
     twoPieceDesc: '+15% Crit Chance & +12% Area Size.',
     threePieceDesc: 'Every crit triggers a mini-petard blast dealing +45% bonus AoE damage.',
+    fourPieceDesc: 'L-Aħħar Talba: Every 25 kills erupts a cascading Festa murtal barrage.',
   },
   street_food: {
     id: 'street_food',
@@ -42,6 +47,7 @@ export const SET_BONUSES: Record<SetTagId, SetBonusDef> = {
     color: '#f5b942',
     twoPieceDesc: '+20 Max HP & +1.5 HP/s Regen.',
     threePieceDesc: 'Food & Euro pickups spill a golden grease slick that slows and burns chasing mobs.',
+    fourPieceDesc: 'L-Aħħar Talba: Pickups ignite huge sizzling frying-oil rings that torch crowds.',
   },
   harbour: {
     id: 'harbour',
@@ -50,6 +56,7 @@ export const SET_BONUSES: Record<SetTagId, SetBonusDef> = {
     color: '#34b4eb',
     twoPieceDesc: '+15% Knockback, +12% Speed & +1 Armour.',
     threePieceDesc: 'Every 6s unleash a harbour wave knocking back and drenching nearby enemies.',
+    fourPieceDesc: 'L-Aħħar Talba: Dashing sends a crashing harbour shockwave that blasts pursuers back.',
   },
   campus_tech: {
     id: 'campus_tech',
@@ -58,6 +65,7 @@ export const SET_BONUSES: Record<SetTagId, SetBonusDef> = {
     color: '#52e6b0',
     twoPieceDesc: '-12% Weapon Cooldown & +15% Pickup Radius.',
     threePieceDesc: 'Every 8th attack fires a chain-lightning arc jumping across up to 4 enemies.',
+    fourPieceDesc: 'L-Aħħar Talba: Arcs chain further and stun-slow shocked enemies briefly.',
   },
   brawler: {
     id: 'brawler',
@@ -66,6 +74,7 @@ export const SET_BONUSES: Record<SetTagId, SetBonusDef> = {
     color: '#c97cff',
     twoPieceDesc: '+18% Damage & +10% Move Speed.',
     threePieceDesc: 'Moving continuously ramps up to +35% bonus Damage.',
+    fourPieceDesc: 'L-Aħħar Talba: Full momentum adds heavy Crit Damage and steals HP on kills.',
   },
 };
 
@@ -348,6 +357,147 @@ export const OZ_SOFRA_DEALS: OzSofraDealDef[] = [
     curseDesc: 'Heal drops halved & +20% Incoming Damage',
     damageDelta: 0.5,
     incomingDamageDelta: 0.2,
+  },
+];
+
+// ============================================================================
+// 4B. TRANSPORT MALTA CHECKPOINT — CONTRABAND CURSED DEALS
+// ============================================================================
+
+export interface CursedDealDef {
+  id: CursedDealId;
+  name: string;
+  tagline: string;
+  icon: string;
+  boonDesc: string;
+  curseDesc: string;
+}
+
+export const CURSED_DEALS: CursedDealDef[] = [
+  {
+    id: 'fine_ticket',
+    name: 'Contraband Fine Citation',
+    tagline: 'Torn-up yellow Transport Malta ticket',
+    icon: '🚧',
+    boonDesc: '+45% Crit Damage & +10% Crit Chance',
+    curseDesc: '-35% Euro coin drops this run',
+  },
+  {
+    id: 'broken_ac',
+    name: 'Busted Bus AC Unit',
+    tagline: 'Ripped compressor wired straight to your bat',
+    icon: '♨️',
+    boonDesc: '-22% Weapon Cooldown',
+    curseDesc: '-14% Base Move Speed',
+  },
+  {
+    id: 'unlicensed_exhaust',
+    name: 'Unlicensed VRT Exhaust',
+    tagline: 'Roars loud enough to shake Floriana',
+    icon: '💨',
+    boonDesc: '+25% Area Size & +20% Move Speed',
+    curseDesc: '+25% Incoming Damage',
+  },
+  {
+    id: 'overloaded_bus',
+    name: 'Overloaded X4 Axle',
+    tagline: 'Standing room only, full throttle',
+    icon: '🚌',
+    boonDesc: '+35% All Damage & +4 Armour',
+    curseDesc: '+25% Enemy Rush Speed',
+  },
+];
+
+// ============================================================================
+// 4C. TAL-LINJA CARD MODS (PRE-RUN RULE PERKS)
+// ============================================================================
+
+export interface TalLinjaModDef {
+  id: TalLinjaModId;
+  name: string;
+  icon: string;
+  cost: number;
+  description: string;
+}
+
+export const TAL_LINJA_MODS: Record<TalLinjaModId, TalLinjaModDef> = {
+  student_discount: {
+    id: 'student_discount',
+    name: 'Student Discount',
+    icon: '💳',
+    cost: 4200,
+    description: '25% cheaper mid-run Kiosk shops and +1 extra Reroll.',
+  },
+  night_owl: {
+    id: 'night_owl',
+    name: 'Night Owl Torch',
+    icon: '🦉',
+    cost: 4800,
+    description: 'Wider flashlight beam & +15% Damage during Night Mode commutes.',
+  },
+  lucky_commuter: {
+    id: 'lucky_commuter',
+    name: 'Lucky Cardholder',
+    icon: '🍀',
+    cost: 5500,
+    description: 'Each remaining Banish boosts active run Luck & item Rarity.',
+  },
+  express_boarding: {
+    id: 'express_boarding',
+    name: 'Express Boarding',
+    icon: '⚡',
+    cost: 6000,
+    description: 'Begin every run with your starter weapon already upgraded to Lv.2.',
+  },
+  pastizz_radar: {
+    id: 'pastizz_radar',
+    name: 'Pastizz Radar',
+    icon: '🧭',
+    cost: 5000,
+    description: 'Boosts special power-up drops and wider XP/Euro pickup magnet reach.',
+  },
+};
+
+// ============================================================================
+// 4D. ENDLESS FESTA ESCALATION DRAFTS
+// ============================================================================
+
+export interface EndlessEscalationDef {
+  id: EndlessEscalationId;
+  name: string;
+  icon: string;
+  boonDesc: string;
+  riskDesc: string;
+}
+
+export const ENDLESS_ESCALATIONS: EndlessEscalationDef[] = [
+  {
+    id: 'elite_gold_rush',
+    name: 'Golden Elite Rush',
+    icon: '🪙',
+    boonDesc: '+45% Stipendju payout & guaranteed Scratch Card on boss kills',
+    riskDesc: 'Double Elite spawn rate',
+  },
+  {
+    id: 'permanent_fish_rain',
+    name: 'Eternal Xita tal-Ħut',
+    icon: '🐟',
+    boonDesc: '+30% All Damage & +25% Crit Damage',
+    riskDesc: 'Permanent Fish Rain storm all run',
+  },
+  {
+    id: 'glass_festa',
+    name: 'Festa Fireworks Pact',
+    icon: '🎆',
+    boonDesc: '+40% Attack Speed & +30% Area Size',
+    riskDesc: '+35% Incoming Damage taken',
+  },
+  {
+    id: 'turbo_horde',
+    name: 'Qiegħed/a Tard Swarm',
+    icon: '⚡',
+    boonDesc: '+25% Move Speed & +35% XP Gain',
+    riskDesc: 'Enemies sprint +25% faster',
   },
 ];
 

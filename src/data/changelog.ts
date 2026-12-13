@@ -6,9 +6,22 @@ export interface ChangelogEntry {
   highlights: string[];
 }
 
-export const LATEST_VERSION = 'v2.5';
+export const LATEST_VERSION = 'v2.6';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v2.6',
+    dateLabel: '13 Dec 2026',
+    title: 'Roguelike Depth & Polish Patch',
+    badge: 'LATEST',
+    highlights: [
+      'Added Transport Malta checkpoint contraband deals and live mid-run Tal-Linja delay mini-objectives.',
+      'Expanded item family synergies with four-piece capstone bonuses and Class Mastery progression perks.',
+      'Added equippable Tal-Linja Card Mods and three-minute Endless Festa Escalation votes.',
+      'Added Co-op revive shockwaves, cross-beam flashlight reactions, and a Boss Trophy cabinet inside Mowbajl.',
+      'Fixed timed boss extraction pacing, dish selection live sync, and mobile portrait touch button spacing.',
+    ],
+  },
   {
     version: 'v2.5',
     dateLabel: '13 Dec 2026',

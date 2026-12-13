@@ -1,6 +1,9 @@
 import { CHANGELOG_ENTRIES, LATEST_VERSION } from '../data/changelog';
+import { BEGGARS } from '../data/beggars';
 import { STUDENT_CLASSES } from '../data/config';
+import { GEAR_CATALOG } from '../data/items';
 import type { GameEngine } from '../game/GameEngine';
+import type { ItemRarity } from '../types';
 
 export type PhoneAppId =
   | 'shop'
@@ -16,6 +19,7 @@ export type PhoneAppId =
   | 'stats'
   | 'changelog'
   | 'guide'
+  | 'trophies'
   | 'kofi';
 
 export interface PhoneAppMeta {
@@ -120,6 +124,13 @@ export const PHONE_APP_META: Record<PhoneAppId, PhoneAppMeta> = {
     subtitle: 'Stat Encyclopaedia',
     bg: 'linear-gradient(145deg, #2d87a8, #194d63)',
   },
+  trophies: {
+    id: 'trophies',
+    icon: '🏆',
+    label: 'Trophies',
+    subtitle: 'Boss Trophy Room',
+    bg: 'linear-gradient(145deg, #c7921e, #6e4e0a)',
+  },
   kofi: {
     id: 'kofi',
     icon: '🫖',
@@ -143,6 +154,7 @@ const PHONE_APP_ORDER: PhoneAppId[] = [
   'stats',
   'changelog',
   'guide',
+  'trophies',
   'kofi',
 ];
 
@@ -289,6 +301,73 @@ export function renderKofiConfirmModal(uiRoot: HTMLDivElement, onClose: () => vo
   modal.querySelector('#btn-kofi-go')?.addEventListener('click', () => {
     window.setTimeout(onClose, 120);
   });
+}
+
+export function renderTrophyRoomModal(
+  uiRoot: HTMLDivElement,
+  engine: GameEngine,
+  onClose: () => void
+): void {
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay title-modal-overlay ui-interactive';
+  const save = engine.saveData;
+  const ownedGear = new Set(save.ownedGear ?? []);
+  const bossItems = Object.values(GEAR_CATALOG).filter((g) => g.source === 'boss' || Boolean(g.bossSource));
+  const unlockedCount = bossItems.filter((g) => ownedGear.has(g.id)).length;
+  const luckBonusPct = Math.min(15, unlockedCount * 1.2).toFixed(1);
+  const stipBonusPct = Math.min(25, unlockedCount * 2);
+  const itemRarities: Record<ItemRarity, { color: string; label: string }> = {
+    common: { color: '#b6c7d9', label: 'Common' },
+    uncommon: { color: '#4cc9a7', label: 'Uncommon' },
+    rare: { color: '#57a6ff', label: 'Rare' },
+    epic: { color: '#c47dff', label: 'Epic' },
+    legendary: { color: '#dfaf39', label: 'Legendary' },
+  };
+
+  const cardsHtml = bossItems
+    .map((g) => {
+      const unlocked = ownedGear.has(g.id);
+      const rar = itemRarities[g.rarity];
+      const bossName = g.bossSource ? BEGGARS[g.bossSource]?.name ?? g.bossSource : 'Boss';
+      return `
+        <div class="trophy-card ${unlocked ? 'is-unlocked' : 'is-locked'}" style="border-color:${unlocked ? rar.color : 'rgba(130,150,175,0.22)'}">
+          <div class="trophy-icon-wrap">
+            ${unlocked ? `<img class="shop-icon-img" style="width:44px;height:44px" src="${g.icon}" alt="${esc(g.name)}" />` : `<span style="font-size:26px;opacity:0.45">🔒</span>`}
+          </div>
+          <div class="trophy-body">
+            <div class="trophy-title" style="color:${unlocked ? rar.color : '#8da6bf'}">${unlocked ? esc(g.name) : '???'}</div>
+            <div class="trophy-boss">${esc(bossName)} • <span style="color:${rar.color}">${esc(rar.label)}</span></div>
+            <div class="trophy-desc">${unlocked ? esc(g.description) : esc(g.unlockHint)}</div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  modal.innerHTML = `
+    <div class="modal-box" role="dialog" aria-label="Boss Trophy Room" style="max-width:860px">
+      <div class="modal-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;text-align:left">
+        <div>
+          <div class="modal-title">🏆 BOSS TROPHY CABINET (${unlockedCount}/${bossItems.length})</div>
+          <div class="modal-sub" style="color:#ffd94a">
+            Passive Flair Active: +${luckBonusPct}% Luck • +${stipBonusPct}% Stipendju Bonus across all runs!
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="btn-trophy-close" aria-label="Close">✕</button>
+      </div>
+      <div class="trophy-room-grid">${cardsHtml}</div>
+      <div class="modal-footer" style="margin-top:14px">
+        <button type="button" class="btn-secondary" id="btn-trophy-back">← Back to Mowbajl</button>
+      </div>
+    </div>
+  `;
+  uiRoot.appendChild(modal);
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) onClose();
+  });
+  modal.querySelector('#btn-trophy-close')?.addEventListener('click', onClose);
+  modal.querySelector('#btn-trophy-back')?.addEventListener('click', onClose);
 }
 
 function esc(str: string): string {

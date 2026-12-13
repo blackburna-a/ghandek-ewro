@@ -17,6 +17,7 @@ import type {
   RouteOption,
   ShopItem,
   SetTagId,
+  TalLinjaModId,
   UpgradeOption,
   WeaponId,
 } from '../types';
@@ -39,8 +40,11 @@ import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
 import {
   CLASS_ALT_SPECIALS,
   COOP_CALLOUTS,
+  CURSED_DEALS,
+  ENDLESS_ESCALATIONS,
   RUN_MUTATORS,
   SET_BONUSES,
+  TAL_LINJA_MODS,
   computeMutatorEffects,
   getDailyChallengeSpec,
   getMasteryProgress,
@@ -54,8 +58,10 @@ import {
   countUnclaimedAchievements,
   exportRunVictoryCardPng,
   renderBossChestModal,
+  renderEndlessEscalationModal,
   renderMedalsTab,
   renderOzSofraModal,
+  renderTmCheckpointModal,
 } from './AchievementsUI';
 import { closeHelpEncyclopaediaModal, openHelpEncyclopaediaModal } from './HelpEncyclopaediaUI';
 import {
@@ -65,6 +71,7 @@ import {
   renderKofiConfirmModal,
   renderPhoneHomeModal,
   renderSettingsModal,
+  renderTrophyRoomModal,
 } from './MainMenuModalsUI';
 import {
   renderCustomiseTab,
@@ -127,7 +134,7 @@ export class UIController {
   private globalToastEl: HTMLDivElement | null = null;
   private globalToastClearTimer: number | null = null;
   private globalToastKeyHandler: ((e: KeyboardEvent) => void) | null = null;
-  private titleModal: 'none' | 'phone' | 'settings' | 'changelog' | 'kofi' = 'none';
+  private titleModal: 'none' | 'phone' | 'settings' | 'changelog' | 'trophies' | 'kofi' = 'none';
   private reopenPhoneOnTitle = false;
   private titleModalKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private resetConfirmPending = false;
@@ -155,6 +162,7 @@ export class UIController {
   private activeBuffKey: string | null = null;
   private lastBuffSignature = '';
   private hudWeatherBanner: HTMLDivElement | null = null;
+  private hudObjectiveBanner: HTMLDivElement | null = null;
   private hudTimerText: HTMLDivElement | null = null;
   private hudWaveText: HTMLDivElement | null = null;
   private hudBossWrap: HTMLDivElement | null = null;
@@ -510,6 +518,23 @@ export class UIController {
         (dealId) => this.engine.pickOzSofraDeal(dealId),
         () => this.engine.closeOzSofraModal()
       );
+    } else if (state === 'TM_CHECKPOINT') {
+      this.renderHud(false);
+      this.updateHud();
+      renderTmCheckpointModal(
+        this.uiRoot,
+        this.engine.run?.cursedDeals ?? [],
+        (dealId) => this.engine.pickCursedDeal(dealId),
+        () => this.engine.closeTmCheckpointModal()
+      );
+    } else if (state === 'ENDLESS_ESCALATION') {
+      this.renderHud(false);
+      this.updateHud();
+      renderEndlessEscalationModal(
+        this.uiRoot,
+        this.engine.currentEscalationChoices,
+        (escId) => this.engine.pickEndlessEscalation(escId)
+      );
     } else if (state === 'BOSS_CHEST') {
       this.renderHud(false);
       this.updateHud();
@@ -632,6 +657,11 @@ export class UIController {
               this.renderState('TITLE');
               return;
             }
+            if (appId === 'trophies') {
+              this.titleModal = 'trophies';
+              this.renderState('TITLE');
+              return;
+            }
             this.menuTab = appId;
             this.menuScrollByTab[appId] = 0;
             this.engine.openPlayMenu();
@@ -675,13 +705,21 @@ export class UIController {
       renderChangelogModal(this.uiRoot, backToPhoneHome);
     } else if (this.titleModal === 'kofi') {
       renderKofiConfirmModal(this.uiRoot, backToPhoneHome);
+    } else if (this.titleModal === 'trophies') {
+      renderTrophyRoomModal(this.uiRoot, this.engine, backToPhoneHome);
     }
 
     if (this.titleModal !== 'none') {
       this.titleModalKeyHandler = (e: KeyboardEvent) => {
         if (e.code === 'Escape') {
+          if (document.getElementById('help-encyclopaedia-modal')) return;
           e.preventDefault();
-          if (this.titleModal === 'settings' || this.titleModal === 'changelog' || this.titleModal === 'kofi') {
+          if (
+            this.titleModal === 'settings' ||
+            this.titleModal === 'changelog' ||
+            this.titleModal === 'trophies' ||
+            this.titleModal === 'kofi'
+          ) {
             backToPhoneHome();
           } else {
             closeModal();
@@ -982,7 +1020,7 @@ export class UIController {
         return `
           <div class="select-card ${sel}" data-class="${id}" data-unlocked="1" title="${this.esc(`${c.institute} — ${c.description}`)}">
             <div class="card-title-row">
-              <span class="card-title">${this.esc(c.name.replace(' Student', ''))}</span>
+              <span class="card-title ${mEntry.level >= 10 ? 'mastery-crown' : ''}">${mEntry.level >= 10 ? '👑 ' : ''}${this.esc(c.name.replace(' Student', ''))}</span>
               <img class="shop-icon-img" style="width:30px;height:30px" src="${wDef.icon}" alt="${this.esc(wDef.name)}" />
             </div>
             <div class="card-sub">${this.esc(c.subtitle)}</div>
@@ -995,6 +1033,11 @@ export class UIController {
                 <span>${mEntry.level >= 10 ? 'MAX' : `${Math.round(mProg.pct)}%`}</span>
               </div>
               <div class="mastery-track"><div class="mastery-fill" style="width:${mProg.pct}%"></div></div>
+              <div class="mastery-perks-strip">
+                <span class="mastery-perk-chip ${mEntry.level >= 3 ? 'unlocked' : ''}">Lv.3 Relic Lv.2</span>
+                <span class="mastery-perk-chip ${mEntry.level >= 7 ? 'unlocked' : ''}">Lv.7 +1 Reroll</span>
+                <span class="mastery-perk-chip ${mEntry.level >= 10 ? 'unlocked' : ''}">Lv.10 +8% Crit</span>
+              </div>
             </div>
             ${altToggleHtml}
           </div>
@@ -1067,6 +1110,27 @@ export class UIController {
       })
       .join('');
 
+    const unlockedMods = this.engine.saveData.unlockedCardMods ?? [];
+    const equippedMods = this.engine.saveData.equippedCardMods ?? [];
+    const modCards = (Object.keys(TAL_LINJA_MODS) as TalLinjaModId[])
+      .map((modId) => {
+        const mod = TAL_LINJA_MODS[modId];
+        const owned = unlockedMods.includes(modId);
+        const equipped = equippedMods.includes(modId);
+        return `
+          <div class="card-mod-card ${equipped ? 'equipped' : ''} ${owned ? '' : 'locked'}" data-card-mod="${modId}">
+            <div class="card-title-row">
+              <span class="card-title" style="font-size:13px">${mod.icon} ${this.esc(mod.name)}</span>
+              <span class="card-tag" style="color:${equipped ? '#ffd94a' : owned ? '#4cc9a7' : '#e5c69b'}">
+                ${equipped ? 'EQUIPPED' : owned ? 'EQUIP' : `${mod.cost} 🎓`}
+              </span>
+            </div>
+            <div class="card-desc" style="margin-top:2px">${this.esc(mod.description)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
     container.innerHTML = `
       ${checkpointBanner}
       ${dailyCard}
@@ -1081,9 +1145,23 @@ export class UIController {
       </div>
       <div class="section-label">MCAST Course</div>
       <div class="grid-3">${classCards}</div>
+      <div class="section-label" style="margin-top:14px">💳 Tal-Linja Card Mods (${equippedMods.length}/2 Equipped)</div>
+      <div class="card-mod-grid">${modCards}</div>
       <div class="section-label" style="margin-top:14px">🔥 Xirokk Heat — Run Mutators ${mutBonusPct > 0 ? `(+${mutBonusPct}% 🎓 • +${Math.round(mutFx.luckBonus * 100)}% Luck)` : '(Optional Challenge)'}</div>
       <div class="mutator-grid">${mutCards}</div>
     `;
+
+    container.querySelectorAll('[data-card-mod]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const modId = (el as HTMLElement).dataset.cardMod as TalLinjaModId | undefined;
+        if (!modId) return;
+        if (this.engine.saveData.unlockedCardMods?.includes(modId)) {
+          this.engine.toggleCardMod(modId);
+        } else {
+          this.engine.unlockCardMod(modId);
+        }
+      });
+    });
 
     container.querySelector('#btn-resume-checkpoint')?.addEventListener('click', () => {
       this.engine.resumeFromCheckpoint();
@@ -1144,13 +1222,21 @@ export class UIController {
     const net = this.engine.net;
     const isClient = net.role === 'client';
     const activeMap = isClient ? net.hostMapId : this.engine.selectedMap;
+    const activeMode = isClient ? net.hostGameMode : this.engine.selectedGameMode;
     const activeDiff = isClient ? net.hostDifficulty : this.engine.selectedDifficulty;
     const activeNight = isClient ? net.hostNightMode : this.engine.nightMode;
 
-    const mapBtns = MAP_ORDER.map(
-      (id) =>
-        `<button class="speed-pill-btn ${activeMap === id ? 'active' : ''}" data-room-map="${id}" ${isClient ? 'disabled' : ''}>${MAP_CONFIGS[id].name}</button>`
-    ).join('');
+    const mapBtns = MAP_ORDER.map((id) => {
+      const unlocked = this.engine.isMapUnlocked(id);
+      return `<button class="speed-pill-btn ${activeMap === id ? 'active' : ''} ${unlocked ? '' : 'is-locked'}" data-room-map="${id}" ${isClient || !unlocked ? 'disabled' : ''}>${unlocked ? '' : '🔒 '}${MAP_CONFIGS[id].name}</button>`;
+    }).join('');
+
+    const modeBtns = (Object.keys(GAME_MODES) as GameModeId[])
+      .map((gmId) => {
+        const gm = GAME_MODES[gmId];
+        return `<button class="speed-pill-btn ${activeMode === gmId ? 'active' : ''}" data-room-mode="${gmId}" ${isClient ? 'disabled' : ''}>${gm.icon} ${this.esc(gm.label)}</button>`;
+      })
+      .join('');
 
     const diffBtns = (Object.keys(DIFFICULTIES) as DifficultyId[])
       .map(
@@ -1255,6 +1341,8 @@ export class UIController {
         </div>
         <div class="card-sub" style="margin-top:4px">Malta Location</div>
         <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">${mapBtns}</div>
+        <div class="card-sub" style="margin-top:6px">Game Mode</div>
+        <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(105px,1fr))">${modeBtns}</div>
         <div class="card-sub" style="margin-top:6px">Difficulty</div>
         <div class="speed-pill-row" style="grid-template-columns:repeat(4,1fr)">${diffBtns}</div>
         <div class="card-sub" style="margin-top:6px">Xirokk Mutators</div>
@@ -1297,7 +1385,8 @@ export class UIController {
         this.engine.selectedMap,
         this.engine.nightMode,
         getClassCustomisation(this.engine.saveData, this.engine.selectedClass),
-        this.engine.selectedMutators
+        this.engine.selectedMutators,
+        this.engine.selectedGameMode
       );
     });
 
@@ -1315,8 +1404,19 @@ export class UIController {
     container.querySelectorAll('[data-room-map]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (isClient) return;
+        const mid = (btn as HTMLElement).dataset.roomMap as MapId;
+        if (!this.engine.isMapUnlocked(mid)) return;
         this.engine.sound.playMenuClick();
-        this.engine.setSelectedMap((btn as HTMLElement).dataset.roomMap as MapId);
+        this.engine.setSelectedMap(mid);
+      });
+    });
+
+    container.querySelectorAll('[data-room-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isClient) return;
+        this.engine.sound.playMenuClick();
+        this.engine.setSelectedGameMode((btn as HTMLElement).dataset.roomMode as GameModeId);
+        this.renderState('MENU');
       });
     });
 
@@ -2234,6 +2334,7 @@ export class UIController {
             <div class="hud-timer-sub" id="hud-wave-txt">Next Boss in 02:00</div>
           </div>
           <div class="hud-weather-banner" id="hud-weather-banner" style="display:none"></div>
+          <div class="hud-objective-banner hidden" id="hud-objective-banner"></div>
           <div class="toast-banner" id="hud-toast" style="display:none"></div>
         </div>
 
@@ -2308,6 +2409,7 @@ export class UIController {
     this.hudBuffsWrap = hud.querySelector('#hud-buffs');
     this.hudBuffPopover = hud.querySelector('#hud-buff-popover');
     this.hudWeatherBanner = hud.querySelector('#hud-weather-banner');
+    this.hudObjectiveBanner = hud.querySelector('#hud-objective-banner');
     this.hudTimerText = hud.querySelector('#hud-timer-txt');
     this.hudWaveText = hud.querySelector('#hud-wave-txt');
     this.hudBossWrap = hud.querySelector('#hud-boss-wrap');
@@ -2426,6 +2528,18 @@ export class UIController {
       if (run.ozSofraDeals.length > 0) {
         buffEntries.push({ key: 'oz', icon: '🥙', desc: `${run.ozSofraDeals.length} Oz Sofra Kebab Pact(s) active` });
       }
+      if (run.cursedDeals.length > 0) {
+        const names = run.cursedDeals.map((id) => CURSED_DEALS.find((d) => d.id === id)?.name ?? id).join(', ');
+        buffEntries.push({ key: 'tm_curse', icon: '🚧', desc: `TM Cursed Deals: ${names}`, border: '#317c9c' });
+      }
+      if (run.endlessEscalations.length > 0) {
+        const names = run.endlessEscalations.map((id) => ENDLESS_ESCALATIONS.find((e) => e.id === id)?.name ?? id).join(', ');
+        buffEntries.push({ key: 'esc', icon: '🔥', desc: `Endless Escalations: ${names}`, border: '#d94f45' });
+      }
+      if (run.equippedCardMods.length > 0) {
+        const names = run.equippedCardMods.map((id) => TAL_LINJA_MODS[id]?.name ?? id).join(', ');
+        buffEntries.push({ key: 'mods', icon: '💳', desc: `Tal-Linja Mods: ${names}`, border: '#4cc9a7' });
+      }
       if (run.coopUniqueClasses > 1) {
         buffEntries.push({ key: 'coop', icon: '🎓', desc: `Co-op Squad Bonus: +${(run.coopUniqueClasses - 1) * 5}% DMG & EXP` });
       }
@@ -2487,6 +2601,20 @@ export class UIController {
           : `⚡☀️ HEATWAVE POWERCUT (-22% SPD) • ${Math.max(0, Math.ceil(run.weatherTimer))}s`;
       } else {
         this.hudWeatherBanner.style.display = 'none';
+      }
+    }
+
+    if (this.hudObjectiveBanner) {
+      const obj = this.engine.combat.getActiveObjectiveSnapshot();
+      if (obj) {
+        this.hudObjectiveBanner.classList.remove('hidden');
+        const pct = Math.max(0, Math.min(100, Math.round(obj.progress * 100)));
+        this.hudObjectiveBanner.innerHTML = `
+          <div>${this.esc(obj.title)} • ${Math.max(0, Math.ceil(obj.timeLeft))}s</div>
+          <div class="hud-objective-bar"><div class="hud-objective-fill" style="width:${pct}%"></div></div>
+        `;
+      } else {
+        this.hudObjectiveBanner.classList.add('hidden');
       }
     }
 

@@ -694,6 +694,21 @@ export const GEAR_CATALOG: Record<string, GearItemDef> = {
     description: 'Crisp ceremonial Maltese blazer & municipal tri-band sash.',
     visual: { slot: 'outfit', style: 'sindku_suit', primaryColor: 0x262b35, accentColor: 0xdfaf39 },
   },
+  gear_tm_chief_cap: {
+    id: 'gear_tm_chief_cap',
+    name: 'TM Chief Marshal Cap',
+    malteseName: 'Beritta tal-Kummissarju TM',
+    category: 'equipment',
+    slot: 'hat',
+    rarity: 'epic',
+    icon: './icons/terranova_tag.png',
+    source: 'boss',
+    bossSource: 'boss_tm_chief',
+    unlockHint: 'Defeat L-Ispettur Kap TM (Marsa Park & Ride)',
+    description: 'High-visibility gold-trimmed inspector cap confiscated after clearing the Marsa depot.',
+    stats: { speed: 0.05, armor: 2 },
+    visual: { slot: 'hat', style: 'inspector_cap', primaryColor: 0x317c9c, accentColor: 0xdfaf39 },
+  },
 
   // === GAMBLING-EXCLUSIVE TOP EQUIPMENT & PRESTIGIOUS COSMETICS ===
   gear_golden_beritta: {

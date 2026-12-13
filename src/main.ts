@@ -92,11 +92,13 @@ const engine = new GameEngine(canvasHost, worldOverlay, sunFade, {
     if (engine.state === 'TITLE') ui.renderState('TITLE');
     else if (engine.state === 'MENU') ui.renderState('MENU');
     else if (engine.state === 'MAP_SELECT') ui.renderState('MAP_SELECT');
+    else if (engine.state === 'DISH_SELECT') ui.renderState('DISH_SELECT');
     else if (engine.state === 'PAUSED') ui.renderState('PAUSED');
     else if (engine.state === 'PLAYING') ui.syncHudToggles();
   },
   onLobbyChanged: () => {
     if (engine.state === 'MENU') ui.renderState('MENU');
+    else if (engine.state === 'DISH_SELECT') ui.renderState('DISH_SELECT');
   },
   onLevelUpTimerTick: (secondsLeft) => ui.updateLevelUpTimer(secondsLeft),
   onMapSelectHoverChanged: () => {

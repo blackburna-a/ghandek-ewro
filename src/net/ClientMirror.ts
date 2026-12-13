@@ -736,6 +736,13 @@ export class ClientMirror {
           this.effects.spawnBurst(p.x, 0.14, p.z, 0x57d4ff, 2, 2.2, true);
         }
       }
+      if (scooting && p.moving) {
+        p.skateTrailTimer -= dt;
+        if (p.skateTrailTimer <= 0) {
+          p.skateTrailTimer = 0.08;
+          this.effects.spawnBurst(p.x, 0.16, p.z, 0x39ff88, 2, 2.6, true);
+        }
+      }
       p.reviveRing.visible = p.downed;
       p.flashlightGroup.visible = p.flashlightOn && !p.downed;
       p.flashlightGroup.rotation.y = p.facing;

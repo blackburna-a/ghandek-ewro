@@ -1,7 +1,9 @@
 import type {
   BossChestReward,
   ClassId,
+  CursedDealId,
   DifficultyId,
+  EndlessEscalationId,
   MapId,
   MutatorId,
   OzSofraDealId,
@@ -10,7 +12,7 @@ import type {
 import { DIFFICULTIES, RARITY_TIERS, STUDENT_CLASSES } from '../data/config';
 import { GEAR_CATALOG } from '../data/items';
 import { MAP_CONFIGS } from '../data/maps';
-import { ACHIEVEMENTS, OZ_SOFRA_DEALS, RUN_MUTATORS } from '../data/roguelike';
+import { ACHIEVEMENTS, CURSED_DEALS, ENDLESS_ESCALATIONS, OZ_SOFRA_DEALS, RUN_MUTATORS } from '../data/roguelike';
 import type { GameEngine } from '../game/GameEngine';
 
 function esc(str: string): string {
@@ -342,4 +344,111 @@ export function exportRunVictoryCardPng(data: RunSummaryCardExportData): void {
   link.download = `ghandek-ewro-${data.mapId}-${Date.now()}.png`;
   link.href = canvas.toDataURL('image/png');
   link.click();
+}
+
+export function renderTmCheckpointModal(
+  uiRoot: HTMLDivElement,
+  dealsTaken: CursedDealId[],
+  onPick: (id: CursedDealId) => void,
+  onSkip: () => void
+): void {
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay ui-interactive';
+
+  const cards = CURSED_DEALS.map((deal) => {
+    const taken = dealsTaken.includes(deal.id);
+    return `
+      <div class="select-card oz-deal-card ${taken ? 'is-taken' : ''}" data-tm-deal="${deal.id}">
+        <div class="card-title-row">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:24px">${deal.icon}</span>
+            <div>
+              <div class="card-title">${esc(deal.name)}</div>
+              <div class="card-sub">${esc(deal.tagline)}</div>
+            </div>
+          </div>
+          <span class="card-tag">${taken ? 'SIGNED' : 'CURSE'}</span>
+        </div>
+        <div class="oz-buff-line">▲ ${esc(deal.boonDesc)}</div>
+        <div class="oz-curse-line">▼ ${esc(deal.curseDesc)}</div>
+        <button class="${taken ? 'btn-secondary' : 'btn-gold'}" data-tm-pick="${deal.id}" ${taken ? 'disabled' : ''}>
+          ${taken ? 'Already Signed' : 'Accept Cursed Deal'}
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  modal.innerHTML = `
+    <div class="modal-box oz-modal-box" style="border-color:#317c9c">
+      <div class="modal-header">
+        <div class="modal-title">🚧 TM CONTRABAND CHECKPOINT</div>
+        <div class="modal-sub">Transport Malta inspectors offer illicit roadside mods — huge upsides with permanent penalties!</div>
+      </div>
+      <div class="oz-sofra-grid">${cards}</div>
+      <div class="modal-footer" style="margin-top:14px">
+        <button class="btn-secondary" id="btn-tm-skip">Keep Driving <span class="key-badge">Esc</span></button>
+      </div>
+    </div>
+  `;
+  uiRoot.appendChild(modal);
+
+  modal.querySelectorAll('[data-tm-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = (btn as HTMLElement).dataset.tmPick as CursedDealId | undefined;
+      if (id) onPick(id);
+    });
+  });
+  modal.querySelector('#btn-tm-skip')?.addEventListener('click', onSkip);
+}
+
+export function renderEndlessEscalationModal(
+  uiRoot: HTMLDivElement,
+  choices: EndlessEscalationId[],
+  onPick: (id: EndlessEscalationId) => void
+): void {
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay ui-interactive';
+  const defs = choices
+    .map((cid) => ENDLESS_ESCALATIONS.find((e) => e.id === cid))
+    .filter((d): d is NonNullable<typeof d> => Boolean(d));
+
+  const cards = defs
+    .map(
+      (escItem) => `
+      <div class="select-card oz-deal-card" data-esc-deal="${escItem.id}">
+        <div class="card-title-row">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:26px">${escItem.icon}</span>
+            <div>
+              <div class="card-title">${esc(escItem.name)}</div>
+              <div class="card-sub">${esc(escItem.boonDesc)}</div>
+            </div>
+          </div>
+          <span class="card-tag" style="color:#ffd94a">FESTA DRAFT</span>
+        </div>
+        <div class="oz-buff-line">▲ ${esc(escItem.boonDesc)}</div>
+        <div class="oz-curse-line">▼ ${esc(escItem.riskDesc)}</div>
+        <button class="btn-gold" data-esc-pick="${escItem.id}">Accept Escalation</button>
+      </div>
+    `
+    )
+    .join('');
+
+  modal.innerHTML = `
+    <div class="modal-box oz-modal-box" style="border-color:#d94f45">
+      <div class="modal-header">
+        <div class="modal-title">🔥 ENDLESS FESTA ESCALATION</div>
+        <div class="modal-sub">Every 3 minutes of Endless mayhem demands a volatile pact. Choose how Malta escalates!</div>
+      </div>
+      <div class="oz-sofra-grid">${cards}</div>
+    </div>
+  `;
+  uiRoot.appendChild(modal);
+
+  modal.querySelectorAll('[data-esc-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = (btn as HTMLElement).dataset.escPick as EndlessEscalationId | undefined;
+      if (id) onPick(id);
+    });
+  });
 }

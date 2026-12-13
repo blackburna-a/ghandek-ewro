@@ -12,6 +12,8 @@ export type GameState =
   | 'SHOP'
   | 'OZ_SOFRA'
   | 'BOSS_CHEST'
+  | 'TM_CHECKPOINT'
+  | 'ENDLESS_ESCALATION'
   | 'PAUSED'
   | 'VICTORY'
   | 'GAME_OVER';
@@ -31,6 +33,32 @@ export type EliteModifierId = 'enraged' | 'armoured' | 'siphoning' | 'volatile';
 export type WeatherEventKind = 'none' | 'fish_rain' | 'powercut';
 
 export type OzSofraDealId = 'extra_chili' | 'double_garlic' | 'mixed_grill' | 'mystery_wrap';
+
+export type CursedDealId = 'fine_ticket' | 'broken_ac' | 'unlicensed_exhaust' | 'overloaded_bus';
+
+export type TalLinjaModId =
+  | 'student_discount'
+  | 'night_owl'
+  | 'lucky_commuter'
+  | 'express_boarding'
+  | 'pastizz_radar';
+
+export type EndlessEscalationId =
+  | 'elite_gold_rush'
+  | 'permanent_fish_rain'
+  | 'glass_festa'
+  | 'turbo_horde';
+
+export type MiniObjectiveKind = 'hold_bus_stop' | 'catch_inspector';
+
+export interface MiniObjectiveSnapshot {
+  kind: MiniObjectiveKind;
+  title: string;
+  progress: number;
+  timeLeft: number;
+  x: number;
+  z: number;
+}
 
 export interface ClassMasteryEntry {
   xp: number;
@@ -654,6 +682,8 @@ export interface SaveData {
   activeCheckpoint: RunCheckpoint | null;
   quests: QuestsSaveState;
   activeMutators: MutatorId[];
+  unlockedCardMods: TalLinjaModId[];
+  equippedCardMods: TalLinjaModId[];
   classMastery: Partial<Record<ClassId, ClassMasteryEntry>>;
   unlockedAchievements: string[];
   claimedAchievements: string[];
@@ -985,6 +1015,7 @@ export type NetMessage =
       mutators?: MutatorId[];
     }
   | { type: 'select_dish'; dish: PreRunDishSelection | null }
+  | { type: 'close_dish_select' }
   | {
       type: 'start_game';
       seed: string;

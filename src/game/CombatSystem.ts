@@ -8,6 +8,8 @@ import type {
   ClientInputPacket,
   EliteModifierId,
   LobbyMember,
+  MiniObjectiveKind,
+  MiniObjectiveSnapshot,
   NetEvent,
   PickupBannerTheme,
   PlayerCombatStats,
@@ -47,6 +49,8 @@ export interface CombatCallbacks {
   onBossDefeated: (type: BeggarType) => void;
   onBeggarEncountered: (type: BeggarType) => void;
   onCameraShake: (amount: number) => void;
+  onTmCheckpointInteract?: () => void;
+  onMiniObjectiveCompleted?: (kind: MiniObjectiveKind) => void;
   isPointOnScreen?: (x: number, z: number) => boolean;
 }
 
@@ -162,6 +166,27 @@ export class CombatSystem {
     mesh: THREE.Group;
   } | null = null;
   private ozSofraSpawnTimer = 78;
+  activeTmCheckpoint: {
+    x: number;
+    z: number;
+    timeLeft: number;
+    speechTimer: number;
+    pulsePhase: number;
+    mesh: THREE.Group;
+  } | null = null;
+  private tmCheckpointTimer = 90;
+  private activeObjective: {
+    kind: MiniObjectiveKind;
+    x: number;
+    z: number;
+    timeLeft: number;
+    duration: number;
+    progress: number;
+    targetBeggarId?: number;
+    marker?: THREE.Group;
+  } | null = null;
+  private nextObjectiveTimer = 58;
+  private crossBeamAccum = 0;
   private nextRandomEventTimer = 68;
   private eventRotationIndex = 0;
   private fishDropTimer = 0;
@@ -198,14 +223,17 @@ export class CombatSystem {
     this.arena = arena;
   }
 
-  private buildFlashlightGroup(nightMode: boolean): THREE.Group {
+  private buildFlashlightGroup(nightMode: boolean, wide = false): THREE.Group {
     const g = new THREE.Group();
+    const coneRadius = wide ? 7.3 : 5.8;
+    const beamRadius = wide ? 15.2 : 14.5;
+    const arcHalf = wide ? 0.62 : 0.44;
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(5.8, 15.2, 22, 1, true),
+      new THREE.ConeGeometry(coneRadius, 15.2, 22, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0xffe49e,
         transparent: true,
-        opacity: 0.14,
+        opacity: wide ? 0.16 : 0.14,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -214,11 +242,11 @@ export class CombatSystem {
     cone.rotation.x = -Math.PI / 2;
     cone.position.set(0, 1.05, 7.6);
     const groundBeam = new THREE.Mesh(
-      new THREE.CircleGeometry(14.5, 22, Math.PI * 0.5 - 0.44, 0.88),
+      new THREE.CircleGeometry(beamRadius, 22, Math.PI * 0.5 - arcHalf, arcHalf * 2),
       new THREE.MeshBasicMaterial({
         color: 0xffe6a3,
         transparent: true,
-        opacity: 0.16,
+        opacity: wide ? 0.19 : 0.16,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
@@ -254,7 +282,56 @@ export class CombatSystem {
     if (dist < 0.6) return true;
     const angTo = Math.atan2(dx, dz);
     const diff = Math.abs(Math.atan2(Math.sin(angTo - facing), Math.cos(angTo - facing)));
-    return diff <= 0.49; // ~28 deg half-angle cone
+    const coneLimit = !ownerId || ownerId === this.hostId
+      ? (run.hasCardMod('night_owl') ? 0.65 : 0.49)
+      : 0.49;
+    return diff <= coneLimit;
+  }
+
+  private updateCrossBeamFlashlights(dt: number, run: RunState): void {
+    if (!run.nightMode || this.coopPeers.size === 0 || this.beggars.length === 0) return;
+    this.crossBeamAccum += dt;
+    if (this.crossBeamAccum < 0.25) return;
+    this.crossBeamAccum = 0;
+
+    const beams: { x: number; z: number; facing: number; cone: number; ownerId: string }[] = [];
+    if (!this.playerDowned) {
+      beams.push({
+        x: this.playerX,
+        z: this.playerZ,
+        facing: this.playerFacingAngle,
+        cone: run.hasCardMod('night_owl') ? 0.65 : 0.49,
+        ownerId: this.hostId,
+      });
+    }
+    for (const p of this.coopPeers.values()) {
+      if (!p.downed) {
+        beams.push({ x: p.x, z: p.z, facing: p.facingAngle, cone: 0.49, ownerId: p.id });
+      }
+    }
+    if (beams.length < 2) return;
+
+    for (const b of [...this.beggars]) {
+      let hitCount = 0;
+      for (const bm of beams) {
+        const dx = b.x - bm.x;
+        const dz = b.z - bm.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 15.5 + b.radius) continue;
+        if (dist < 0.6) {
+          hitCount += 1;
+          continue;
+        }
+        const angTo = Math.atan2(dx, dz);
+        const diff = Math.abs(Math.atan2(Math.sin(angTo - bm.facing), Math.cos(angTo - bm.facing)));
+        if (diff <= bm.cone) hitCount += 1;
+      }
+      if (hitCount >= 2) {
+        const burnDmg = Math.max(4, Math.round(14 * run.stats.damageMult));
+        this.emitBurst(b.x, 1.1, b.z, 0xffd94a, 3, 2.5);
+        this.damageBeggar(b, burnDmg, 0, 0, run, false, this.hostId, 'pickups', true);
+      }
+    }
   }
 
   getPlayerY(): number {
@@ -290,7 +367,7 @@ export class CombatSystem {
     this.hostReviveRing.visible = false;
     this.playerVisual.root.add(this.hostReviveRing);
 
-    this.hostFlashlightGroup = this.buildFlashlightGroup(run.nightMode);
+    this.hostFlashlightGroup = this.buildFlashlightGroup(run.nightMode, run.hasCardMod('night_owl'));
     this.playerVisual.root.add(this.hostFlashlightGroup);
 
     this.playerDowned = false;
@@ -302,6 +379,9 @@ export class CombatSystem {
     this.weaponTimers.clear();
     this.orbitHitTimers.clear();
     this.vendorSpawnTimer = 55 + run.rng.range(0, 30);
+    this.tmCheckpointTimer = 85 + run.rng.range(0, 25);
+    this.nextObjectiveTimer = 55 + run.rng.range(0, 20);
+    this.crossBeamAccum = 0;
     this.ozSofraSpawnTimer = 74 + run.rng.range(0, 26);
     this.nextRandomEventTimer = 62 + run.rng.range(0, 20);
     this.eventRotationIndex = 0;
@@ -430,6 +510,8 @@ export class CombatSystem {
     this.pendingApartments.length = 0;
     this.dismissVendor(false);
     this.dismissOzSofra(false);
+    this.dismissTmCheckpoint(false);
+    this.clearActiveObjective();
     this.effects.setWeatherVisual('none', false);
   }
 
@@ -451,6 +533,54 @@ export class CombatSystem {
     this.actorGroup.remove(this.activeOzSofra.mesh);
     this.activeOzSofra = null;
     this.emitNetEvent({ kind: 'oz_sofra_dismiss' });
+  }
+
+  getTmCheckpointSnapshot(): SnapshotVendor | null {
+    if (!this.activeTmCheckpoint) return null;
+    return {
+      x: this.activeTmCheckpoint.x,
+      z: this.activeTmCheckpoint.z,
+      timeLeft: this.activeTmCheckpoint.timeLeft,
+    };
+  }
+
+  dismissTmCheckpoint(saidThanks = false): void {
+    if (!this.activeTmCheckpoint) return;
+    if (saidThanks) {
+      this.emitSpeech(this.activeTmCheckpoint.x, 2.6, this.activeTmCheckpoint.z, 'TM Contraband logged! Drive safe!', true, 2.2);
+      this.emitBurst(this.activeTmCheckpoint.x, 1.0, this.activeTmCheckpoint.z, 0x317c9c, 16, 6.0);
+    }
+    this.actorGroup.remove(this.activeTmCheckpoint.mesh);
+    this.activeTmCheckpoint = null;
+  }
+
+  private clearActiveObjective(): void {
+    if (this.activeObjective?.marker) {
+      this.actorGroup.remove(this.activeObjective.marker);
+    }
+    this.activeObjective = null;
+  }
+
+  getActiveObjectiveSnapshot(): MiniObjectiveSnapshot | null {
+    const obj = this.activeObjective;
+    if (!obj) return null;
+    let x = obj.x;
+    let z = obj.z;
+    if (obj.kind === 'catch_inspector' && obj.targetBeggarId !== undefined) {
+      const target = this.beggars.find((b) => b.id === obj.targetBeggarId);
+      if (target) {
+        x = target.x;
+        z = target.z;
+      }
+    }
+    return {
+      kind: obj.kind,
+      title: obj.kind === 'hold_bus_stop' ? '🚌 Hold Bus Bay (10s)' : '🎟️ Catch Ticket Inspector',
+      progress: obj.progress,
+      timeLeft: obj.timeLeft,
+      x,
+      z,
+    };
   }
 
   broadcastCoopCallout(idx: number, senderName: string, posX?: number, posZ?: number): void {
@@ -858,6 +988,19 @@ export class CombatSystem {
     this.sound.playDash();
     this.emitNetEvent({ kind: 'sfx', sound: 'dash' });
     this.emitBurst(this.playerX, 0.4, this.playerZ, 0xfff0c2, 8, 4.5);
+
+    if (run.activeSetCounts.harbour >= 4) {
+      this.emitShockDome(this.playerX, this.playerZ, 0x317c9c, 6.2, 0.38);
+      this.emitRing(this.playerX, this.playerZ, 0x70c7e8, 0.7, 6.2, 0.34);
+      for (const b of [...this.beggars]) {
+        const bdx = b.x - this.playerX;
+        const bdz = b.z - this.playerZ;
+        const bd = Math.hypot(bdx, bdz) || 0.01;
+        if (bd <= 6.2 + b.radius) {
+          this.damageBeggar(b, 36 * run.stats.damageMult, (bdx / bd) * 20, (bdz / bd) * 20, run, false, this.hostId, 'set_harbour', true);
+        }
+      }
+    }
 
     if (run.rng.chance(0.35)) {
       const quip = run.rng.pick(STUDENT_DASH_QUIPS);
@@ -1371,7 +1514,10 @@ export class CombatSystem {
     this.updateSpectacleEffects(dt, run);
     this.updateVendorEvent(dt, run, obstacles);
     this.updateOzSofraEvent(dt, run, obstacles);
+    this.updateTmCheckpointEvent(dt, run, obstacles);
+    this.updateMiniObjective(dt, run, bounds, obstacles);
     this.updateRandomEvents(dt, run);
+    this.updateCrossBeamFlashlights(dt, run);
 
     // Harbour 3pc Set Bonus: Tidal Shockwave pulse every 6s
     if (!this.playerDowned && run.activeSetCounts.harbour >= 3) {
@@ -1562,6 +1708,275 @@ export class CombatSystem {
     }
   }
 
+  private createTmBoothMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 2.55, 28),
+      new THREE.MeshBasicMaterial({ color: 0x317c9c, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.05;
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 1.4, 1.25),
+      new THREE.MeshStandardMaterial({ color: 0x1e4f6e, roughness: 0.6 })
+    );
+    base.position.y = 0.7;
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(1.8, 0.28, 1.3),
+      new THREE.MeshStandardMaterial({ color: 0xf4e9d4, roughness: 0.5 })
+    );
+    stripe.position.y = 1.02;
+    const roof = new THREE.Mesh(
+      new THREE.BoxGeometry(2.05, 0.24, 1.55),
+      new THREE.MeshStandardMaterial({ color: 0x262b35, roughness: 0.55 })
+    );
+    roof.position.y = 1.85;
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffc83d })
+    );
+    beacon.name = 'tmBeacon';
+    beacon.position.y = 2.18;
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, 0.55, 8),
+      new THREE.MeshStandardMaterial({ color: 0xd9e0e6, roughness: 0.4 })
+    );
+    post.position.set(1.25, 0.3, 0);
+    g.add(ring, base, stripe, roof, beacon, post);
+    return g;
+  }
+
+  private createBusBayMarkerMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const outer = new THREE.Mesh(
+      new THREE.RingGeometry(3.25, 3.65, 32),
+      new THREE.MeshBasicMaterial({ color: 0x4cc9a7, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
+    );
+    outer.rotation.x = -Math.PI / 2;
+    outer.position.y = 0.05;
+    const inner = new THREE.Mesh(
+      new THREE.CircleGeometry(3.2, 28),
+      new THREE.MeshBasicMaterial({ color: 0xdfaf39, transparent: true, opacity: 0.26, depthWrite: false })
+    );
+    inner.name = 'bayFill';
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.y = 0.04;
+    inner.scale.setScalar(0.05);
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 3.6, 10),
+      new THREE.MeshBasicMaterial({ color: 0xdfaf39, transparent: true, opacity: 0.45 })
+    );
+    pole.position.y = 1.8;
+    g.add(outer, inner, pole);
+    return g;
+  }
+
+  private updateTmCheckpointEvent(
+    dt: number,
+    run: RunState,
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    if (!this.activeTmCheckpoint) {
+      this.tmCheckpointTimer -= dt;
+      if (this.tmCheckpointTimer <= 0 && !this.getActiveBoss()) {
+        this.tmCheckpointTimer = 115 + run.rng.range(0, 45);
+        for (let tries = 0; tries < 14; tries++) {
+          const ang = run.rng.range(0, Math.PI * 2);
+          const dist = run.rng.range(10, 15);
+          const clamped = this.arena.constrainPoint(
+            this.playerX + Math.cos(ang) * dist,
+            this.playerZ + Math.sin(ang) * dist,
+            1.4,
+            run.zoneIndex
+          );
+          if (!this.pointHitsObstacle(clamped.x, clamped.z, obstacles)) {
+            const mesh = this.createTmBoothMesh();
+            mesh.position.set(clamped.x, 0, clamped.z);
+            this.actorGroup.add(mesh);
+            this.activeTmCheckpoint = {
+              x: clamped.x,
+              z: clamped.z,
+              timeLeft: 44,
+              speechTimer: 3.0,
+              pulsePhase: 0,
+              mesh,
+            };
+            this.sound.playBossHorn();
+            this.emitBurst(clamped.x, 1.2, clamped.z, 0x317c9c, 18, 7.0);
+            this.emitSpeech(clamped.x, 2.7, clamped.z, '🚧 TM Checkpoint! Contraband deals!', true, 2.8);
+            this.callbacks.onAnnouncement('🚧 TM CONTRABAND CHECKPOINT', 'Step in to trade a curse for power!');
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    const tm = this.activeTmCheckpoint;
+    tm.timeLeft -= dt;
+    tm.pulsePhase += dt * 4.2;
+    const beacon = tm.mesh.getObjectByName('tmBeacon');
+    if (beacon) {
+      const s = 0.85 + Math.sin(tm.pulsePhase) * 0.25;
+      beacon.scale.setScalar(s);
+    }
+    tm.speechTimer -= dt;
+    if (tm.speechTimer <= 0) {
+      tm.speechTimer = 6.5;
+      this.emitSpeech(tm.x, 2.7, tm.z, 'Licence & logbook? Sign a TM deal!', true, 2.1);
+    }
+    if (tm.timeLeft <= 0) {
+      this.dismissTmCheckpoint(false);
+      return;
+    }
+
+    let touched = !this.playerDowned && Math.hypot(this.playerX - tm.x, this.playerZ - tm.z) < 2.6;
+    if (!touched) {
+      for (const p of this.coopPeers.values()) {
+        if (!p.downed && Math.hypot(p.x - tm.x, p.z - tm.z) < 2.6) {
+          touched = true;
+          break;
+        }
+      }
+    }
+    if (touched) {
+      this.callbacks.onTmCheckpointInteract?.();
+    }
+  }
+
+  private updateMiniObjective(
+    dt: number,
+    run: RunState,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    if (!this.activeObjective) {
+      this.nextObjectiveTimer -= dt;
+      if (this.nextObjectiveTimer <= 0 && !this.getActiveBoss()) {
+        this.nextObjectiveTimer = 72 + run.rng.range(0, 26);
+        const kind: MiniObjectiveKind = run.rng.chance(0.55) ? 'hold_bus_stop' : 'catch_inspector';
+        for (let tries = 0; tries < 14; tries++) {
+          const ang = run.rng.range(0, Math.PI * 2);
+          const dist = run.rng.range(10, 16);
+          const clamped = this.arena.constrainPoint(
+            this.playerX + Math.cos(ang) * dist,
+            this.playerZ + Math.sin(ang) * dist,
+            2.0,
+            run.zoneIndex
+          );
+          if (!this.pointHitsObstacle(clamped.x, clamped.z, obstacles)) {
+            if (kind === 'hold_bus_stop') {
+              const marker = this.createBusBayMarkerMesh();
+              marker.position.set(clamped.x, 0, clamped.z);
+              this.actorGroup.add(marker);
+              this.activeObjective = {
+                kind,
+                x: clamped.x,
+                z: clamped.z,
+                timeLeft: 42,
+                duration: 10,
+                progress: 0,
+                marker,
+              };
+              this.callbacks.onAnnouncement('🚌 TAL-LINJA DELAY!', 'Hold the glowing bus bay for 10s!');
+            } else {
+              const b = this.spawnBeggar('tm_officer', clamped.x, clamped.z, run);
+              b.hp = Math.round(b.hp * 2.4);
+              b.maxHp = b.hp;
+              b.speed *= 1.32;
+              b.visual.root.scale.setScalar(1.22);
+              const goldRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.8, 1.15, 22),
+                new THREE.MeshBasicMaterial({ color: 0xffd94a, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+              );
+              goldRing.rotation.x = -Math.PI / 2;
+              goldRing.position.y = 0.07;
+              b.visual.root.add(goldRing);
+              this.activeObjective = {
+                kind,
+                x: b.x,
+                z: b.z,
+                timeLeft: 45,
+                duration: 45,
+                progress: 0,
+                targetBeggarId: b.id,
+              };
+              this.emitSpeech(b.x, 2.6, b.z, 'Tickets please! Catch me if you can!', false, 2.8);
+              this.callbacks.onAnnouncement('🎟️ ROGUE INSPECTOR!', 'Defeat the gold-ringed Inspector before he escapes!');
+            }
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    const obj = this.activeObjective;
+    obj.timeLeft -= dt;
+    if (obj.kind === 'hold_bus_stop') {
+      let holding = !this.playerDowned && Math.hypot(this.playerX - obj.x, this.playerZ - obj.z) <= 3.65;
+      if (!holding) {
+        for (const p of this.coopPeers.values()) {
+          if (!p.downed && Math.hypot(p.x - obj.x, p.z - obj.z) <= 3.65) {
+            holding = true;
+            break;
+          }
+        }
+      }
+      if (holding) {
+        obj.progress = Math.min(1, obj.progress + dt / obj.duration);
+      } else {
+        obj.progress = Math.max(0, obj.progress - dt * 0.12);
+      }
+      const fill = obj.marker?.getObjectByName('bayFill');
+      if (fill) {
+        fill.scale.setScalar(Math.max(0.05, obj.progress));
+      }
+      if (obj.progress >= 1) {
+        const rx = obj.x;
+        const rz = obj.z;
+        this.clearActiveObjective();
+        this.sound.playLevelUp();
+        this.emitShockDome(rx, rz, 0x4cc9a7, 7.0, 0.45);
+        this.emitBurst(rx, 1.0, rz, 0xdfaf39, 24, 8.0);
+        this.effects.spawnPickup('boss_chest', rx, rz, 1, 0);
+        for (let k = 0; k < 4; k++) {
+          const ang = (k / 4) * Math.PI * 2;
+          const pt = this.arena.constrainPoint(rx + Math.cos(ang) * 1.4, rz + Math.sin(ang) * 1.4, 0.5, run.zoneIndex);
+          this.effects.spawnPickup('euro', pt.x, pt.z, 2, 0);
+        }
+        this.effects.spawnPickup('ingredient', rx - 1.1, rz, 2, 0);
+        run.heal(15);
+        this.emitFloatText(rx, 2.5, rz, '🚌 BAY SECURED!', 'euro');
+        this.callbacks.onMiniObjectiveCompleted?.('hold_bus_stop');
+        return;
+      }
+    } else if (obj.kind === 'catch_inspector' && obj.targetBeggarId !== undefined) {
+      const target = this.beggars.find((b) => b.id === obj.targetBeggarId);
+      if (target) {
+        obj.x = target.x;
+        obj.z = target.z;
+        obj.progress = 1 - Math.max(0, target.hp) / Math.max(1, target.maxHp);
+      }
+    }
+
+    if (obj.timeLeft <= 0) {
+      if (obj.kind === 'catch_inspector' && obj.targetBeggarId !== undefined) {
+        const idx = this.beggars.findIndex((b) => b.id === obj.targetBeggarId);
+        if (idx >= 0) {
+          const escaped = this.beggars[idx];
+          this.emitBurst(escaped.x, 1.0, escaped.z, 0xffd94a, 12, 5.0);
+          this.actorGroup.remove(escaped.visual.root);
+          disposeCharacterVisual(escaped.visual);
+          this.beggars.splice(idx, 1);
+        }
+      }
+      this.clearActiveObjective();
+      this.callbacks.onAnnouncement('🚌 Bus Left Early', 'Mini-objective expired.');
+      void bounds;
+    }
+  }
+
   private updateOzSofraEvent(
     dt: number,
     run: RunState,
@@ -1646,6 +2061,14 @@ export class CombatSystem {
 
   private updateRandomEvents(dt: number, run: RunState): void {
     if (this.hostFishSplashCooldown > 0) this.hostFishSplashCooldown = Math.max(0, this.hostFishSplashCooldown - dt);
+    if (run.endlessEscalations.includes('permanent_fish_rain') && run.weatherEvent !== 'fish_rain') {
+      run.weatherEvent = 'fish_rain';
+      run.weatherTimer = 20;
+      this.fishDropTimer = 0.65;
+      this.effects.setWeatherVisual('fish_rain', run.nightMode);
+      this.emitNetEvent({ kind: 'weather', event: 'fish_rain', duration: 20, isNight: run.nightMode });
+      this.callbacks.onWeatherChanged('fish_rain');
+    }
     if (run.weatherEvent !== 'none') {
       run.weatherTimer = Math.max(0, run.weatherTimer - dt);
       if (run.weatherEvent === 'fish_rain') {
@@ -1711,6 +2134,11 @@ export class CombatSystem {
         }
       }
       if (run.weatherTimer <= 0) {
+        if (run.endlessEscalations.includes('permanent_fish_rain')) {
+          run.weatherEvent = 'fish_rain';
+          run.weatherTimer = 20;
+          return;
+        }
         if (run.weatherEvent === 'fish_rain') {
           run.fishStormsSurvivedInRun += 1;
         }
@@ -1916,6 +2344,9 @@ export class CombatSystem {
               this.damageBeggar(b, 45 * run.stats.damageMult, (dx / d) * 18, (dz / d) * 18, run, true, this.hostId, 'pickups');
             }
           }
+          run.festaFeverTimer = Math.max(run.festaFeverTimer, 5.0);
+          run.recalculateStats(false);
+          this.emitFloatText(this.playerX, 2.7, this.playerZ, '⚡ REVIVE OVERCHARGE!', 'heal');
           this.emitSpeech(this.playerX, 2.3, this.playerZ, 'Grazzi ħi, it-82 ġejja!', true, 2.0);
         }
       } else {
@@ -1944,6 +2375,9 @@ export class CombatSystem {
               this.damageBeggar(b, 45 * run.stats.damageMult, (dx / d) * 18, (dz / d) * 18, run, true, p.id, 'pickups');
             }
           }
+          run.festaFeverTimer = Math.max(run.festaFeverTimer, 5.0);
+          run.recalculateStats(false);
+          this.emitFloatText(p.x, 2.7, p.z, '⚡ REVIVE OVERCHARGE!', 'heal');
           this.emitSpeech(p.x, 2.3, p.z, 'Grazzi ħi, nimxu!', true, 2.0);
         }
       } else {
@@ -2050,20 +2484,22 @@ export class CombatSystem {
       const cdScale = hasEvo ? 0.72 : 1.0;
       timers.set(wId, spec.cooldown * cooldownMult * cdScale);
 
-      // Campus Tech 3pc Set Bonus: Chain lightning every 8th weapon volley
+      // Campus Tech 3pc / 4pc Set Bonus: Chain lightning every 8th weapon volley
       if (ownerId === this.hostId && run.activeSetCounts.campus_tech >= 3) {
         this.attackFireCount += 1;
+        const hasCap = run.activeSetCounts.campus_tech >= 4;
         if (this.attackFireCount % 8 === 0 && this.beggars.length > 0) {
           const targets = this.beggars
-            .filter((b) => Math.hypot(b.x - ox, b.z - oz) <= 13)
+            .filter((b) => Math.hypot(b.x - ox, b.z - oz) <= 13.5)
             .sort((a, b) => Math.hypot(a.x - ox, a.z - oz) - Math.hypot(b.x - ox, b.z - oz))
-            .slice(0, 4);
+            .slice(0, hasCap ? 6 : 4);
           if (targets.length > 0) {
             const pts = [{ x: ox, z: oz }, ...targets.map((t) => ({ x: t.x, z: t.z }))];
             this.effects.spawnChainLightning(pts);
             this.emitNetEvent({ kind: 'chain_lightning', points: pts });
             for (const tb of targets) {
-              this.damageBeggar(tb, 24 * run.stats.damageMult, 0, 0, run, true, ownerId, 'set_campus_tech');
+              if (hasCap) tb.slowTimer = Math.max(tb.slowTimer, 2.0);
+              this.damageBeggar(tb, (hasCap ? 32 : 24) * run.stats.damageMult, 0, 0, run, true, ownerId, 'set_campus_tech');
             }
           }
         }
@@ -2751,8 +3187,9 @@ export class CombatSystem {
       b.specialTimer -= dt;
       if (b.specialTimer <= 0 && b.confuseTimer <= 0) {
         const mobOnScreen = !this.callbacks.isPointOnScreen || this.callbacks.isPointOnScreen(b.x, b.z);
+        const targetingNearbyPeer = nearestTarget.kind === 'peer' && dist < 14;
         if ((b.type === 'nanna' && dist < 16) || (b.type === 'tm_officer' && dist < 14)) {
-          if (!mobOnScreen) {
+          if (!mobOnScreen && !targetingNearbyPeer) {
             b.specialTimer = 0.4;
           } else {
             b.specialTimer = b.type === 'tm_officer' ? 2.9 : 2.6;
@@ -3044,6 +3481,33 @@ export class CombatSystem {
     disposeCharacterVisual(b.visual);
 
     run.kills += 1;
+    if (run.activeSetCounts.brawler >= 4 && run.kills % 5 === 0) {
+      run.heal(1);
+    }
+    if (run.activeSetCounts.festa >= 4 && run.kills % 25 === 0) {
+      this.emitShockDome(this.playerX, this.playerZ, 0xffd147, 9.5, 0.55);
+      this.emitRing(this.playerX, this.playerZ, 0xd94f45, 0.9, 9.5, 0.45);
+      this.emitFloatText(this.playerX, 2.8, this.playerZ, '🎆 L-AĦĦAR TALBA!', 'crit');
+      for (const other of [...this.beggars]) {
+        if (other.id === b.id) continue;
+        if (Math.hypot(other.x - this.playerX, other.z - this.playerZ) <= 9.5 + other.radius) {
+          this.damageBeggar(other, 55 * run.stats.damageMult, 0, 0, run, true, this.hostId, 'set_festa', true);
+        }
+      }
+    }
+    if (this.activeObjective?.kind === 'catch_inspector' && this.activeObjective.targetBeggarId === b.id) {
+      this.clearActiveObjective();
+      this.sound.playLevelUp();
+      this.emitShockDome(b.x, b.z, 0xdfaf39, 6.8, 0.45);
+      for (let k = 0; k < 6; k++) {
+        const ang = (k / 6) * Math.PI * 2;
+        this.effects.spawnPickup('euro', b.x + Math.cos(ang) * 1.1, b.z + Math.sin(ang) * 1.1, 2, b.y);
+      }
+      this.effects.spawnPickup('ingredient', b.x - 0.8, b.z, 2, b.y);
+      this.effects.spawnPickup('lottery_ticket', b.x + 0.8, b.z, 1, b.y);
+      this.emitFloatText(b.x, 2.5, b.z, '🎟️ INSPECTOR CAUGHT!', 'euro');
+      this.callbacks.onMiniObjectiveCompleted?.('catch_inspector');
+    }
     run.score += b.def.scoreValue;
     if (run.recordKillStreak()) {
       this.sound.playLevelUp();
@@ -3367,7 +3831,8 @@ export class CombatSystem {
             this.emitFloatText(nearest.x, 2.4, nearest.z, '🍯 IMQARET!', 'heal');
           }
           if (nearest.kind === 'host' && run.activeSetCounts.street_food >= 3) {
-            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, 4.6, 24 * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
+            const wide = run.activeSetCounts.street_food >= 4;
+            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, wide ? 6.8 : 4.6, (wide ? 32 : 24) * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
             this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
           }
           this.emitPickupBanner('🍯 IMQARET!', '', 'imqaret');
@@ -3475,7 +3940,8 @@ export class CombatSystem {
             this.emitFloatText(nearest.x, 2.2, nearest.z, `+${healedAmt} Ħajja`, 'heal');
           }
           if (nearest.kind === 'host' && run.activeSetCounts.street_food >= 3) {
-            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, 4.6, 24 * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
+            const wide = run.activeSetCounts.street_food >= 4;
+            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, wide ? 6.8 : 4.6, (wide ? 32 : 24) * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
             this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
           }
           this.emitPickupBanner(`🥟 +${Math.max(1, healedAmt)} Ħajja`, '', 'heal');

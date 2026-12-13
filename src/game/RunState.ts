@@ -2,7 +2,9 @@ import type {
   ActiveMealBuff,
   BeggarType,
   ClassId,
+  CursedDealId,
   DifficultyId,
+  EndlessEscalationId,
   EvolutionId,
   GameModeId,
   MapId,
@@ -13,6 +15,7 @@ import type {
   RunSnapshotMutator,
   SaveData,
   SetTagId,
+  TalLinjaModId,
   UpgradeOption,
   UpgradeRarity,
   WeaponId,
@@ -29,6 +32,9 @@ import {
   isRelicUnlocked,
   isWeaponUnlocked,
 } from '../data/config';
+import {
+  GEAR_CATALOG,
+} from '../data/items';
 import {
   OZ_SOFRA_DEALS,
   computeActiveSetCounts,
@@ -111,6 +117,10 @@ export class RunState implements RunSnapshotMutator {
   coopUniqueClasses = 1;
 
   ozSofraDeals: OzSofraDealId[] = [];
+  cursedDeals: CursedDealId[] = [];
+  endlessEscalations: EndlessEscalationId[] = [];
+  equippedCardMods: TalLinjaModId[] = [];
+  trophyBonusCount = 0;
   weatherEvent: WeatherEventKind = 'none';
   weatherTimer = 0;
   fishStormsSurvivedInRun = 0;
@@ -185,10 +195,15 @@ export class RunState implements RunSnapshotMutator {
     const meta = saveData.metaUpgrades;
     const mapCfg = MAP_CONFIGS[mapId];
     const cls = STUDENT_CLASSES[classId];
-    this.weapons.set(cls.startingWeapon, 1);
+    this.equippedCardMods = [...(saveData.equippedCardMods ?? [])].slice(0, 2);
+    this.trophyBonusCount = (saveData.ownedGear ?? []).filter((gid) => GEAR_CATALOG[gid]?.source === 'boss').length;
+
+    const startWpnLv = this.equippedCardMods.includes('express_boarding') ? 2 : 1;
+    const startRelLv = this.classMasteryLevel >= 3 ? 2 : 1;
+    this.weapons.set(cls.startingWeapon, startWpnLv);
     this.weaponRarityMult.set(cls.startingWeapon, 1);
     this.relics.push(cls.startingRelic);
-    this.relicLevels.set(cls.startingRelic, 1);
+    this.relicLevels.set(cls.startingRelic, startRelLv);
     this.relicRarityMult.set(cls.startingRelic, 1);
 
     this.maxWeaponSlots = 4 + (meta.weapon_slots ?? 0) * META_UPGRADES.weapon_slots.perRankValue;
@@ -198,8 +213,10 @@ export class RunState implements RunSnapshotMutator {
       (cls.startingEuros + (meta.starting_euro ?? 0) * META_UPGRADES.starting_euro.perRankValue) *
         Math.max(0.5, mapCfg.coinDropMult)
     );
-    this.rerollsLeft = 1 + (meta.rerolls ?? 0) * META_UPGRADES.rerolls.perRankValue;
-    this.banishesLeft = 1 + (meta.banishes ?? 0) * META_UPGRADES.banishes.perRankValue;
+    const masteryUtilityBonus = this.classMasteryLevel >= 7 ? 1 : 0;
+    const discountReroll = this.equippedCardMods.includes('student_discount') ? 1 : 0;
+    this.rerollsLeft = 1 + (meta.rerolls ?? 0) * META_UPGRADES.rerolls.perRankValue + masteryUtilityBonus + discountReroll;
+    this.banishesLeft = 1 + (meta.banishes ?? 0) * META_UPGRADES.banishes.perRankValue + masteryUtilityBonus;
     this.revivalsLeft = (meta.revival ?? 0) * META_UPGRADES.revival.perRankValue;
 
     this.stats = {
@@ -344,6 +361,24 @@ export class RunState implements RunSnapshotMutator {
     this.ozSofraDeals.push(dealId);
     this.recalculateStats(false);
     return true;
+  }
+
+  applyCursedDeal(dealId: CursedDealId): boolean {
+    if (this.cursedDeals.includes(dealId)) return false;
+    this.cursedDeals.push(dealId);
+    this.recalculateStats(false);
+    return true;
+  }
+
+  applyEndlessEscalation(escId: EndlessEscalationId): boolean {
+    if (this.endlessEscalations.includes(escId)) return false;
+    this.endlessEscalations.push(escId);
+    this.recalculateStats(false);
+    return true;
+  }
+
+  hasCardMod(id: TalLinjaModId): boolean {
+    return this.equippedCardMods.includes(id);
   }
 
   setCoopUniqueClasses(count: number): void {
@@ -624,10 +659,36 @@ export class RunState implements RunSnapshotMutator {
       }
     }
 
-    // Class Mastery Passive (+1.5% Damage & +1% Speed per Mastery Level above 1)
+    // Class Mastery Milestones:
+    // Lv.3+: starter relic starts Lv.2 | Lv.5: Alt Special | Lv.7+: +1 Reroll & Banish | Lv.10: +8% Crit & Gold Title
     if (this.classMasteryLevel > 1) {
       damageMult += (this.classMasteryLevel - 1) * 0.015;
       speedMult += (this.classMasteryLevel - 1) * 0.01;
+    }
+    if (this.classMasteryLevel >= 10) {
+      critChance += 0.08;
+    }
+
+    // Tal-Linja Pre-Run Card Mods & Boss Trophy Flair
+    if (this.trophyBonusCount > 0) {
+      luck += Math.min(0.15, this.trophyBonusCount * 0.012);
+    }
+    if (this.hasCardMod('student_discount')) {
+      this.shopCostMult *= 0.75;
+    }
+    if (this.hasCardMod('night_owl') && this.nightMode) {
+      damageMult += 0.15;
+    }
+    if (this.hasCardMod('lucky_commuter') && this.banishesLeft > 0) {
+      luck += this.banishesLeft * 0.12;
+      rarityMod += this.banishesLeft * 0.12;
+    }
+    if (this.hasCardMod('pastizz_radar')) {
+      powerupFreqMult += 0.35;
+      pickupRadius *= 1.2;
+    }
+    if (this.activeSetCounts.brawler >= 4 && this.brawlerMomentum >= 0.8) {
+      critMult += 0.25;
     }
 
     // Co-op Squad Course Diversity Aura (+5% Damage & XP per additional unique course)
@@ -652,7 +713,7 @@ export class RunState implements RunSnapshotMutator {
     // Run Mutators (Xirokk Heat)
     const mutFx = computeMutatorEffects(this.mutators);
     this.enemySpeedMult = mutFx.enemySpeedMult;
-    this.shopCostMult = mutFx.shopCostMult;
+    this.shopCostMult *= mutFx.shopCostMult;
     this.doubleBossEnabled = mutFx.doubleBoss;
     this.eliteChanceMult = mutFx.eliteChanceMult;
     luck += mutFx.luckBonus;
@@ -661,6 +722,44 @@ export class RunState implements RunSnapshotMutator {
     let incomingDmgMult = mutFx.incomingDamageMult;
     let euroDropMult = 1.0;
     let healDropMult = mutFx.healMult;
+
+    // Transport Malta Cursed Deals
+    for (const cId of this.cursedDeals) {
+      if (cId === 'fine_ticket') {
+        critChance += 0.1;
+        critMult += 0.45;
+        euroDropMult = Math.max(0.25, euroDropMult - 0.35);
+      } else if (cId === 'broken_ac') {
+        cooldownMult *= 0.78;
+        speedMult *= 0.86;
+      } else if (cId === 'unlicensed_exhaust') {
+        areaMult += 0.25;
+        speedMult += 0.2;
+        incomingDmgMult += 0.25;
+      } else if (cId === 'overloaded_bus') {
+        damageMult += 0.35;
+        armor += 4;
+        this.enemySpeedMult *= 1.25;
+      }
+    }
+
+    // Endless Festa Escalations
+    for (const escId of this.endlessEscalations) {
+      if (escId === 'elite_gold_rush') {
+        this.eliteChanceMult *= 2.0;
+      } else if (escId === 'permanent_fish_rain') {
+        damageMult += 0.3;
+        critMult += 0.25;
+      } else if (escId === 'glass_festa') {
+        cooldownMult *= 0.72;
+        areaMult += 0.3;
+        incomingDmgMult += 0.35;
+      } else if (escId === 'turbo_horde') {
+        speedMult += 0.25;
+        xpMult += 0.35;
+        this.enemySpeedMult *= 1.25;
+      }
+    }
 
     // Oz Sofra Risk-Reward Kebab Pacts
     for (const dealId of this.ozSofraDeals) {
@@ -1050,13 +1149,16 @@ export class RunState implements RunSnapshotMutator {
     const nightMult = this.nightMode ? 1.5 : 1.0;
     const metaMult = 1 + (this.saveData.metaUpgrades.stipendju_bonus ?? 0) * META_UPGRADES.stipendju_bonus.perRankValue;
     const mutMult = computeMutatorEffects(this.mutators).stipendjuMult;
-    const dailyBonus = this.isDailyChallenge && victory ? 220 : this.isDailyChallenge ? 45 : 0;
+    const trophyMult = 1 + Math.min(0.25, this.trophyBonusCount * 0.02);
+    const escMult = this.endlessEscalations.includes('elite_gold_rush') ? 1.45 : 1.0;
+    const dailyMult = this.isDailyChallenge ? 1.6 : 1.0;
+    const dailyBonus = this.isDailyChallenge && victory ? 120 : this.isDailyChallenge ? 30 : 0;
     const base =
       10 +
       Math.floor(this.kills * 0.4) +
       this.zoneIndex * 14 +
       (victory ? 35 : 0) +
       this.endlessWave * 8;
-    return Math.max(2, Math.round(base * diffMult * nightMult * metaMult * mutMult * 0.2) + dailyBonus);
+    return Math.max(2, Math.round(base * diffMult * nightMult * metaMult * mutMult * trophyMult * escMult * dailyMult * 0.2) + dailyBonus);
   }
 }
