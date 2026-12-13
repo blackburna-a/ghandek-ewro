@@ -379,7 +379,7 @@ export class RunState implements RunSnapshotMutator {
       (eq.maxHp ?? 0) +
       (meal?.maxHp ?? 0) +
       this.tempMaxHpBonus +
-      (this.level - 1) * 3;
+      Math.round((this.level - 1) * 1.5);
 
     const cigBoost = this.cigSpeedTimer > 0 ? 0.22 : 0;
     const skateBoost = this.skateSpeedTimer > 0 ? 0.55 : 0;
@@ -398,7 +398,7 @@ export class RunState implements RunSnapshotMutator {
       (meta.damage ?? 0) * META_UPGRADES.damage.perRankValue +
       (eq.damageMult ?? 0) +
       (meal?.damageMult ?? 0) +
-      (this.level - 1) * 0.015;
+      (this.level - 1) * 0.006;
     let cooldownMult =
       1 -
       (meta.attack_speed ?? 0) * META_UPGRADES.attack_speed.perRankValue +
@@ -429,7 +429,7 @@ export class RunState implements RunSnapshotMutator {
     let xpMult =
       1 +
       (meta.xp_gain ?? 0) * META_UPGRADES.xp_gain.perRankValue +
-      (meta.crowd_curse ?? 0) * 0.1;
+      (meta.crowd_curse ?? 0) * 0.05;
     let enemyCountMult = 1 + (meta.crowd_curse ?? 0) * META_UPGRADES.crowd_curse.perRankValue;
     let rarityMod = 1 + (meta.rarity_luck ?? 0) * META_UPGRADES.rarity_luck.perRankValue;
     let critMult = 1.75 + (eq.critMult ?? 0) + (meal?.critMult ?? 0);
@@ -442,7 +442,7 @@ export class RunState implements RunSnapshotMutator {
     for (const r of this.relics) {
       const lv = this.relicLevels.get(r) ?? 1;
       const rBoost = this.relicRarityMult.get(r) ?? 1.0;
-      const scale = (1 + (lv - 1) * 0.34) * rBoost;
+      const scale = (1 + (lv - 1) * 0.22) * rBoost;
       switch (r) {
         case 'tallinja_card':
           speedMult += 0.09 * scale;
@@ -722,7 +722,8 @@ export class RunState implements RunSnapshotMutator {
       level <= 1
         ? 54
         : 50 + level * 28 + Math.pow(level, 1.46) * 7.2;
-    return Math.round(base * this.getCoopXpNeedMultiplier());
+    const soloRamp = this.coopPlayerCount === 1 ? 1 + Math.min(0.45, Math.max(0, level - 12) * 0.011) : 1;
+    return Math.round(base * soloRamp * this.getCoopXpNeedMultiplier());
   }
 
   setCoopPlayerCount(count: number): void {
@@ -735,7 +736,8 @@ export class RunState implements RunSnapshotMutator {
       this.xp = this.xpToNext;
       return false;
     }
-    this.xp += Math.max(1, Math.round(amount * this.stats.xpMult));
+    const soloXpRate = this.coopPlayerCount === 1 ? 0.56 : 1.0;
+    this.xp += Math.max(1, Math.round(amount * this.stats.xpMult * soloXpRate));
     let leveled = false;
     while (this.xp >= this.xpToNext) {
       this.xp -= this.xpToNext;
@@ -743,7 +745,7 @@ export class RunState implements RunSnapshotMutator {
       this.pendingLevelUps += 1;
       this.xpToNext = this.computeXpToNext(this.level);
       this.recalculateStats(false);
-      this.heal(4);
+      this.heal(2);
       leveled = true;
     }
     return leveled;
@@ -764,8 +766,8 @@ export class RunState implements RunSnapshotMutator {
     const festaLv = this.getRelicLevel('festa_murtali');
     const relicMult =
       1 +
-      (idLv > 0 ? 0.18 * (1 + (idLv - 1) * 0.34) : 0) +
-      (festaLv > 0 ? 0.12 * (1 + (festaLv - 1) * 0.34) : 0);
+      (idLv > 0 ? 0.18 * (1 + (idLv - 1) * 0.22) : 0) +
+      (festaLv > 0 ? 0.12 * (1 + (festaLv - 1) * 0.22) : 0);
     const mapMult = MAP_CONFIGS[this.mapId].coinDropMult;
     this.euroFracAccum += amount * relicMult * mapMult * this.euroDropMult;
     const whole = Math.floor(this.euroFracAccum);
@@ -933,12 +935,12 @@ export class RunState implements RunSnapshotMutator {
         statKey: 'heal_max',
         title: 'Fresh Pastizzi Box',
         subtitle: 'Instant Recovery',
-        description: 'Restore 40% Ħajja HP and gain +10 Max Ħajja.',
-        statPreview: '+40% Ħajja HP • +10 Max Ħajja',
+        description: 'Restore 40% Ħajja HP and gain +8 Max Ħajja.',
+        statPreview: '+40% Ħajja HP • +8 Max Ħajja',
         icon: './icons/pastizz.jpg',
         rarity: 'uncommon',
         rarityLabel: RARITY_TIERS.uncommon.label,
-        rarityMult: 1.15,
+        rarityMult: 1.12,
       },
       {
         id: 'stat_damage',
@@ -946,12 +948,12 @@ export class RunState implements RunSnapshotMutator {
         statKey: 'damage_up',
         title: 'Double Espresso',
         subtitle: 'Stat Boost',
-        description: '+12% All Weapon Damage for this run.',
-        statPreview: '+12% All Weapon Damage',
+        description: '+7% All Weapon Damage for this run.',
+        statPreview: '+7% All Weapon Damage',
         icon: './icons/espresso.jpg',
         rarity: 'rare',
         rarityLabel: RARITY_TIERS.rare.label,
-        rarityMult: 1.35,
+        rarityMult: 1.26,
       },
       {
         id: 'stat_euros',
@@ -984,8 +986,8 @@ export class RunState implements RunSnapshotMutator {
       const target = opt.nextLevel ?? cur + 1;
       this.weapons.set(opt.weaponId, Math.min(maxWpnLv, target));
       const prevBonus = this.weaponRarityMult.get(opt.weaponId) ?? 1.0;
-      const bonusAdd = Math.max(0, (rMult - 1) * 0.45);
-      this.weaponRarityMult.set(opt.weaponId, prevBonus + bonusAdd);
+      const bonusAdd = Math.max(0, (rMult - 1) * 0.22);
+      this.weaponRarityMult.set(opt.weaponId, Math.min(1.65, prevBonus + bonusAdd));
     } else if (opt.kind === 'relic' && opt.relicId) {
       const cur = this.getRelicLevel(opt.relicId);
       const target = opt.nextLevel ?? cur + 1;
@@ -994,8 +996,8 @@ export class RunState implements RunSnapshotMutator {
       }
       this.relicLevels.set(opt.relicId, Math.min(maxRelLv, target));
       const prevBonus = this.relicRarityMult.get(opt.relicId) ?? 1.0;
-      const bonusAdd = Math.max(0, (rMult - 1) * 0.35);
-      this.relicRarityMult.set(opt.relicId, prevBonus + bonusAdd);
+      const bonusAdd = Math.max(0, (rMult - 1) * 0.18);
+      this.relicRarityMult.set(opt.relicId, Math.min(1.45, prevBonus + bonusAdd));
       this.recalculateStats(false);
     } else if (opt.kind === 'evolution' && opt.evolutionId) {
       if (!this.evolutions.includes(opt.evolutionId)) {
@@ -1003,14 +1005,14 @@ export class RunState implements RunSnapshotMutator {
       }
     } else if (opt.kind === 'stat') {
       if (opt.statKey === 'heal_max') {
-        this.addTempMaxHpBonus(Math.round(10 * rMult));
+        this.addTempMaxHpBonus(Math.round(8 * rMult));
         this.healPercent(0.4);
       } else if (opt.statKey === 'damage_up') {
-        this.addTempDamageBonus(0.1 * rMult);
+        this.addTempDamageBonus(0.07 * rMult);
       } else if (opt.statKey === 'euro_stash') {
         this.euros += Math.round(10 * rMult);
       } else if (opt.statKey === 'speed_up') {
-        this.addTempSpeedBonus(0.08 * rMult);
+        this.addTempSpeedBonus(0.05 * rMult);
       }
     }
 

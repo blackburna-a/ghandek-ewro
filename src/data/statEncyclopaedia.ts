@@ -16,9 +16,9 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
     malteseName: 'Qawwa tal-Ħsara',
     category: 'Core Offense',
     formula: 'BaseWeaponDmg × WeaponRarityMult × (1 + StipendDamage + LevelBonus + Relics + Equipment + MealBuff)',
-    cap: 'No hard cap (equipment bonuses capped modestly; relic per-level scale is +34%/lv)',
+    cap: 'WeaponRarityMult capped at 1.65×; RelicRarityMult capped at 1.45×; relic per-level scale is +22%/lv',
     interactions:
-      'Additive across permanent Stipendju (+6%/rank), level scaling (+1.5%/lv), relics, Terranova/Gamble gear, and Maypole meal buffs. Multiplies with Critical Damage on crit.',
+      'Additive across permanent Stipendju (+6%/rank), level scaling (+0.6%/lv), relics, Terranova/Gamble gear, and Maypole meal buffs. Multiplies with Critical Damage on crit.',
     summary: 'Increases damage dealt by all equipped weapons, evolutions, and class specials.',
   },
   {
@@ -133,10 +133,10 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
     name: 'Scaling Potency & Max Items',
     malteseName: 'Potenza tal-Livelli',
     category: 'Utility & Progression',
-    formula: 'Unlimited player levels until every weapon, accessory & evolution is maxed; XPToNext scales each level & in Co-op',
+    formula: 'Single Player earns 0.56× EXP with a gentle late-level curve targeting build maxing around 12–15 minutes; Co-op scales XP requirements higher',
     cap: 'No hard player level cap — EXP bar displays (MAX) once all equipped items & evolutions hit max rank',
     interactions:
-      'Co-op increases per-player XP needed by lowering shared XP rate (2P: 0.5×, 3P: 0.25×, 4+P: 0.10×) to balance multi-player kill speed.',
+      'Solo runs use 0.56× EXP gain and up to 1.45× late-level XPToNext ramp; Co-op lowers shared XP rate (2P: 0.5×, 3P: 0.25×, 4+P: 0.10×) to balance multi-player kill speed.',
     summary: 'Governs level-up pacing until your entire loadout is maxed out.',
   },
   {

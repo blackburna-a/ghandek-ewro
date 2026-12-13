@@ -15,13 +15,13 @@ function expandWeaponLevels(base: WeaponLevelSpec[], lockRange = false): WeaponL
   const lv5 = levels[levels.length - 1];
   for (let step = 1; step <= 8; step++) {
     levels.push({
-      damage: Math.round(lv5.damage * Math.pow(lockRange ? 1.13 : 1.15, step)),
-      cooldown: Number(Math.max(0.18, lv5.cooldown * Math.pow(0.96, step)).toFixed(2)),
-      count: lv5.count + (step >= 3 ? 1 : 0) + (step >= 6 ? 1 : 0),
-      range: lockRange ? lv5.range : Number((lv5.range * (1 + step * 0.04)).toFixed(1)),
-      knockback: Number((lv5.knockback * (1 + step * 0.05)).toFixed(1)),
+      damage: Math.round(lv5.damage * Math.pow(lockRange ? 1.08 : 1.09, step)),
+      cooldown: Number(Math.max(0.18, lv5.cooldown * Math.pow(0.975, step)).toFixed(2)),
+      count: lv5.count + (step >= 4 ? 1 : 0),
+      range: lockRange ? lv5.range : Number((lv5.range * (1 + step * 0.022)).toFixed(1)),
+      knockback: Number((lv5.knockback * (1 + step * 0.03)).toFixed(1)),
       pierce: lv5.pierce >= 90 ? 99 : lv5.pierce + Math.ceil(step * 0.5),
-      areaScale: lockRange ? lv5.areaScale : Number((lv5.areaScale * (1 + step * 0.04)).toFixed(2)),
+      areaScale: lockRange ? lv5.areaScale : Number((lv5.areaScale * (1 + step * 0.022)).toFixed(2)),
     });
   }
   return levels;
