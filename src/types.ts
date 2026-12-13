@@ -14,6 +14,7 @@ export type GameState =
   | 'BOSS_CHEST'
   | 'TM_CHECKPOINT'
   | 'ENDLESS_ESCALATION'
+  | 'FLOWER_SELLER'
   | 'PAUSED'
   | 'VICTORY'
   | 'GAME_OVER';
@@ -827,6 +828,8 @@ export type NetEvent =
   | { kind: 'fish_drop'; x: number; z: number }
   | { kind: 'oz_sofra_spawn'; x: number; z: number }
   | { kind: 'oz_sofra_dismiss' }
+  | { kind: 'flower_seller_spawn'; x: number; z: number }
+  | { kind: 'flower_seller_dismiss' }
   | { kind: 'coop_callout'; x: number; y: number; z: number; text: string }
   | { kind: 'grease_slick'; x: number; z: number }
   | { kind: 'chain_lightning'; points: { x: number; z: number }[] }
@@ -972,6 +975,7 @@ export interface WorldSnapshot {
   weatherEvent?: WeatherEventKind;
   weatherTimer?: number;
   ozSofra?: SnapshotVendor | null;
+  flowerSeller?: SnapshotVendor | null;
   killStreak?: number;
   festaFever?: boolean;
   players: SnapshotPlayer[];
@@ -1039,6 +1043,9 @@ export type NetMessage =
   | { type: 'shop_buy'; itemIndex: number }
   | { type: 'shop_buy_ack'; itemIndex: number; wallet: number }
   | { type: 'shop_done' }
+  | { type: 'open_flower_seller'; costEuros: number }
+  | { type: 'close_flower_seller'; bought: boolean; buyerName?: string }
+  | { type: 'flower_seller_decision'; buy: boolean }
   | { type: 'coop_callout'; idx: number }
   | {
       type: 'run_ended';

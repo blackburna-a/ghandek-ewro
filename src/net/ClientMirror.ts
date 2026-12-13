@@ -13,7 +13,7 @@ import type {
 import type { GameArena } from '../scene/ArenaTypes';
 import { ELITE_MODIFIERS } from '../data/roguelike';
 import { createOzSofraStallMesh } from '../scene/ArenaProps';
-import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
+import { createBeggarMesh, createFlowerSellerMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import {
   EffectsManager,
   applyObjectOpacity,
@@ -96,6 +96,7 @@ export class ClientMirror {
   private hazards = new Map<number, THREE.Mesh>();
   private vendorMesh: THREE.Group | null = null;
   private ozSofraMesh: THREE.Group | null = null;
+  private flowerSellerMesh: THREE.Group | null = null;
   private memberCustomisations = new Map<string, ClassCustomisation>();
   private animElapsed = 0;
 
@@ -190,6 +191,11 @@ export class ClientMirror {
       this.root.remove(this.ozSofraMesh);
       disposeObject3D(this.ozSofraMesh);
       this.ozSofraMesh = null;
+    }
+    if (this.flowerSellerMesh) {
+      this.root.remove(this.flowerSellerMesh);
+      disposeObject3D(this.flowerSellerMesh);
+      this.flowerSellerMesh = null;
     }
     this.effects.setWeatherVisual('none', false);
     this.latestSnapshot = null;
@@ -493,6 +499,18 @@ export class ClientMirror {
       this.ozSofraMesh = null;
     }
 
+    if (snap.flowerSeller) {
+      if (!this.flowerSellerMesh) {
+        this.flowerSellerMesh = createFlowerSellerMesh();
+        this.root.add(this.flowerSellerMesh);
+      }
+      this.flowerSellerMesh.position.set(snap.flowerSeller.x, 0, snap.flowerSeller.z);
+    } else if (this.flowerSellerMesh) {
+      this.root.remove(this.flowerSellerMesh);
+      disposeObject3D(this.flowerSellerMesh);
+      this.flowerSellerMesh = null;
+    }
+
     for (const ev of snap.events) {
       if (ev.kind === 'speech') {
         this.effects.spawnSpeechBubble(ev.x, ev.y, ev.z, ev.text, ev.isStudent, ev.duration);
@@ -530,6 +548,18 @@ export class ClientMirror {
           this.root.remove(this.ozSofraMesh);
           disposeObject3D(this.ozSofraMesh);
           this.ozSofraMesh = null;
+        }
+      } else if (ev.kind === 'flower_seller_spawn') {
+        if (!this.flowerSellerMesh) {
+          this.flowerSellerMesh = createFlowerSellerMesh();
+          this.root.add(this.flowerSellerMesh);
+        }
+        this.flowerSellerMesh.position.set(ev.x, 0, ev.z);
+      } else if (ev.kind === 'flower_seller_dismiss') {
+        if (this.flowerSellerMesh) {
+          this.root.remove(this.flowerSellerMesh);
+          disposeObject3D(this.flowerSellerMesh);
+          this.flowerSellerMesh = null;
         }
       } else if (ev.kind === 'coop_callout') {
         this.effects.spawnSpeechBubble(ev.x, ev.y, ev.z, ev.text, true, 2.5);
@@ -830,6 +860,13 @@ export class ClientMirror {
     if (this.ozSofraMesh) {
       const spit = this.ozSofraMesh.getObjectByName('donerSpit');
       if (spit) spit.rotation.y += dt * 1.8;
+    }
+    if (this.flowerSellerMesh) {
+      const body = this.flowerSellerMesh.getObjectByName('flowerSellerBody');
+      if (body) {
+        body.position.y = Math.sin(performance.now() * 0.0026) * 0.05;
+        body.rotation.y += dt * 0.38;
+      }
     }
   }
 }

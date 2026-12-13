@@ -26,7 +26,7 @@ import { COOP_CALLOUTS, ELITE_MODIFIERS } from '../data/roguelike';
 import { WEAPONS } from '../data/upgrades';
 import type { GameArena } from '../scene/ArenaTypes';
 import { createOzSofraStallMesh } from '../scene/ArenaProps';
-import { createBeggarMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
+import { createBeggarMesh, createFlowerSellerMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import { EffectsManager, applyObjectOpacity, buildTallinjaCardMesh } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 import { saveProgress } from '../utils/storage';
@@ -50,6 +50,7 @@ export interface CombatCallbacks {
   onBeggarEncountered: (type: BeggarType) => void;
   onCameraShake: (amount: number) => void;
   onTmCheckpointInteract?: () => void;
+  onFlowerSellerInteract?: () => void;
   onMiniObjectiveCompleted?: (kind: MiniObjectiveKind) => void;
   isPointOnScreen?: (x: number, z: number) => boolean;
 }
@@ -175,6 +176,15 @@ export class CombatSystem {
     mesh: THREE.Group;
   } | null = null;
   private tmCheckpointTimer = 90;
+  activeFlowerSeller: {
+    x: number;
+    z: number;
+    timeLeft: number;
+    speechTimer: number;
+    bobPhase: number;
+    mesh: THREE.Group;
+  } | null = null;
+  private flowerSellerSpawnTimer = 68;
   private activeObjective: {
     kind: MiniObjectiveKind;
     x: number;
@@ -380,6 +390,7 @@ export class CombatSystem {
     this.orbitHitTimers.clear();
     this.vendorSpawnTimer = 55 + run.rng.range(0, 30);
     this.tmCheckpointTimer = 85 + run.rng.range(0, 25);
+    this.flowerSellerSpawnTimer = 68 + run.rng.range(0, 28);
     this.nextObjectiveTimer = 55 + run.rng.range(0, 20);
     this.crossBeamAccum = 0;
     this.ozSofraSpawnTimer = 74 + run.rng.range(0, 26);
@@ -511,6 +522,7 @@ export class CombatSystem {
     this.dismissVendor(false);
     this.dismissOzSofra(false);
     this.dismissTmCheckpoint(false);
+    this.dismissFlowerSeller(false);
     this.clearActiveObjective();
     this.effects.setWeatherVisual('none', false);
   }
@@ -552,6 +564,48 @@ export class CombatSystem {
     }
     this.actorGroup.remove(this.activeTmCheckpoint.mesh);
     this.activeTmCheckpoint = null;
+  }
+
+  getFlowerSellerSnapshot(): SnapshotVendor | null {
+    if (!this.activeFlowerSeller) return null;
+    return {
+      x: this.activeFlowerSeller.x,
+      z: this.activeFlowerSeller.z,
+      timeLeft: this.activeFlowerSeller.timeLeft,
+    };
+  }
+
+  dismissFlowerSeller(bought = false): void {
+    if (!this.activeFlowerSeller) return;
+    if (bought) {
+      this.emitSpeech(this.activeFlowerSeller.x, 2.6, this.activeFlowerSeller.z, 'Grazzi boss! Alla jbierek!', true, 2.4);
+      this.emitBurst(this.activeFlowerSeller.x, 1.2, this.activeFlowerSeller.z, 0xe63956, 22, 7.0);
+    }
+    this.actorGroup.remove(this.activeFlowerSeller.mesh);
+    this.activeFlowerSeller = null;
+    this.emitNetEvent({ kind: 'flower_seller_dismiss' });
+  }
+
+  applyPartyRoseBuff(run: RunState): void {
+    this.playerDowned = false;
+    this.playerReviveProgress = 0;
+    this.sound.playLevelUp();
+    this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+    this.emitShockDome(this.playerX, this.playerZ, 0xe63956, 8.2, 0.55);
+    this.emitBurst(this.playerX, 1.2, this.playerZ, 0xffd94a, 24, 7.5);
+    this.emitFloatText(this.playerX, 2.7, this.playerZ, '🌹 ROSE BLESSING!', 'heal');
+    for (const p of this.coopPeers.values()) {
+      p.downed = false;
+      p.reviveProgress = 0;
+      p.hp = p.maxHp;
+      p.damageMult *= 1.4;
+      p.cooldownMult = Math.max(0.35, p.cooldownMult * 0.8);
+      p.speed *= 1.2;
+      this.emitShockDome(p.x, p.z, 0xe63956, 7.0, 0.48);
+      this.emitBurst(p.x, 1.2, p.z, 0xffd94a, 20, 7.0);
+      this.emitFloatText(p.x, 2.7, p.z, '🌹 ROSE BLESSING!', 'heal');
+    }
+    void run;
   }
 
   private clearActiveObjective(): void {
@@ -1515,6 +1569,7 @@ export class CombatSystem {
     this.updateVendorEvent(dt, run, obstacles);
     this.updateOzSofraEvent(dt, run, obstacles);
     this.updateTmCheckpointEvent(dt, run, obstacles);
+    this.updateFlowerSellerEvent(dt, run, obstacles);
     this.updateMiniObjective(dt, run, bounds, obstacles);
     this.updateRandomEvents(dt, run);
     this.updateCrossBeamFlashlights(dt, run);
@@ -1769,6 +1824,96 @@ export class CombatSystem {
     pole.position.y = 1.8;
     g.add(outer, inner, pole);
     return g;
+  }
+
+  private updateFlowerSellerEvent(
+    dt: number,
+    run: RunState,
+    obstacles: readonly ArenaObstacle[]
+  ): void {
+    if (this.coopPeers.size === 0) {
+      if (this.activeFlowerSeller) {
+        this.dismissFlowerSeller(false);
+      }
+      return;
+    }
+
+    if (!this.activeFlowerSeller) {
+      this.flowerSellerSpawnTimer -= dt;
+      if (this.flowerSellerSpawnTimer <= 0 && !this.getActiveBoss()) {
+        this.flowerSellerSpawnTimer = 95 + run.rng.range(0, 40);
+        for (let tries = 0; tries < 14; tries++) {
+          const ang = run.rng.range(0, Math.PI * 2);
+          const dist = run.rng.range(9.5, 14.5);
+          const clamped = this.arena.constrainPoint(
+            this.playerX + Math.cos(ang) * dist,
+            this.playerZ + Math.sin(ang) * dist,
+            1.4,
+            run.zoneIndex
+          );
+          if (!this.pointHitsObstacle(clamped.x, clamped.z, obstacles)) {
+            const mesh = createFlowerSellerMesh();
+            mesh.position.set(clamped.x, 0, clamped.z);
+            this.actorGroup.add(mesh);
+            this.activeFlowerSeller = {
+              x: clamped.x,
+              z: clamped.z,
+              timeLeft: 48,
+              speechTimer: 3.2,
+              bobPhase: 0,
+              mesh,
+            };
+            this.sound.playLevelUp();
+            this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+            this.emitNetEvent({ kind: 'flower_seller_spawn', x: clamped.x, z: clamped.z });
+            this.emitBurst(clamped.x, 1.1, clamped.z, 0xe63956, 18, 6.5);
+            this.emitSpeech(clamped.x, 2.6, clamped.z, 'Rose for your lady, boss? Special price!', true, 2.8);
+            this.callbacks.onAnnouncement('🌹 FLOWER SELLER', 'Buy a rose to bless the entire party!');
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    const fs = this.activeFlowerSeller;
+    fs.timeLeft -= dt;
+    fs.bobPhase += dt * 2.6;
+    const body = fs.mesh.getObjectByName('flowerSellerBody');
+    if (body) {
+      body.position.y = Math.sin(fs.bobPhase) * 0.05;
+      body.rotation.y += dt * 0.38;
+    }
+    fs.speechTimer -= dt;
+    if (fs.speechTimer <= 0) {
+      fs.speechTimer = 6.2;
+      const lines = [
+        'One rose for good luck, boss!',
+        'Make your friends smile — buy a flower!',
+        'Fresh red roses from Paceville, my friend!',
+        'Expensive, yes — but worth every euro!',
+      ];
+      this.emitSpeech(fs.x, 2.6, fs.z, run.rng.pick(lines), true, 2.2);
+    }
+
+    if (fs.timeLeft <= 0) {
+      this.emitSpeech(fs.x, 2.5, fs.z, 'Buona sera boss, another time!', false, 2.0);
+      this.dismissFlowerSeller(false);
+      return;
+    }
+
+    let touched = !this.playerDowned && Math.hypot(this.playerX - fs.x, this.playerZ - fs.z) < 2.6;
+    if (!touched) {
+      for (const p of this.coopPeers.values()) {
+        if (!p.downed && Math.hypot(p.x - fs.x, p.z - fs.z) < 2.6) {
+          touched = true;
+          break;
+        }
+      }
+    }
+    if (touched) {
+      this.callbacks.onFlowerSellerInteract?.();
+    }
   }
 
   private updateTmCheckpointEvent(

@@ -59,6 +59,7 @@ import {
   exportRunVictoryCardPng,
   renderBossChestModal,
   renderEndlessEscalationModal,
+  renderFlowerSellerModal,
   renderMedalsTab,
   renderOzSofraModal,
   renderTmCheckpointModal,
@@ -534,6 +535,16 @@ export class UIController {
         this.uiRoot,
         this.engine.currentEscalationChoices,
         (escId) => this.engine.pickEndlessEscalation(escId)
+      );
+    } else if (state === 'FLOWER_SELLER') {
+      this.renderHud(false);
+      this.updateHud();
+      renderFlowerSellerModal(
+        this.uiRoot,
+        this.engine.currentFlowerCostEuros,
+        this.engine.run?.euros ?? 0,
+        () => this.engine.buyFlowerRose(),
+        () => this.engine.closeFlowerSellerModal()
       );
     } else if (state === 'BOSS_CHEST') {
       this.renderHud(false);
@@ -2540,6 +2551,15 @@ export class UIController {
           icon: '🥙',
           badge: run.ozSofraDeals.length > 1 ? String(run.ozSofraDeals.length) : undefined,
           desc: `${run.ozSofraDeals.length} Oz Sofra Kebab Pact(s) active`,
+        });
+      }
+      if (run.roseBlessings > 0) {
+        buffEntries.push({
+          key: 'rose',
+          icon: '🌹',
+          badge: run.roseBlessings > 1 ? String(run.roseBlessings) : undefined,
+          desc: `Rose Blessing ×${run.roseBlessings}: Massive Party Buff (+40% DMG, +25% ATK SPD, +20% SPD, +20% Crit, +15% DMG Taken)`,
+          border: '#e63956',
         });
       }
       if (run.cursedDeals.length > 0) {

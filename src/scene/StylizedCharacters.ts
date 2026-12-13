@@ -1640,6 +1640,59 @@ export function createStylizedVendor(): StylizedRiggedCharacter {
   return char;
 }
 
+export function createStylizedFlowerSeller(): StylizedRiggedCharacter {
+  const char = buildRigSkeleton('male', {
+    skin: 0xd9b38c,
+    shirt: 0x1e2530,
+    shirtAccent: 0xf4efe6,
+    pants: 0x1a202b,
+    shoe: 0x111419,
+    facialHair: 'moustache',
+    hairColor: 0xc9cdd4,
+  });
+  attachGearHat(char.hatSocket, 'flat_cap', 0x3b3d44, 0x1e2026);
+
+  const tie = new THREE.Mesh(
+    sharedGeo('fsTie', () => new THREE.BoxGeometry(0.06, 0.24, 0.03)),
+    flatMat(0x8c1d30, { roughness: 0.55 })
+  );
+  tie.position.set(0, 0.07, 0.145);
+  char.chest.add(tie);
+
+  const bouquet = new THREE.Group();
+  bouquet.position.set(0.14, 0.05, 0.3);
+  bouquet.rotation.x = 0.28;
+  const coneWrap = new THREE.Mesh(
+    sharedGeo('fsWrap', () => new THREE.ConeGeometry(0.13, 0.28, 8)),
+    flatMat(0xf4efe6, { roughness: 0.78 })
+  );
+  coneWrap.rotation.x = Math.PI;
+  bouquet.add(coneWrap);
+
+  const stemMat = flatMat(0x2d6b38, { roughness: 0.75 });
+  const budMat = flatMat(0xe62943, { emissive: 0x450610, roughness: 0.45 });
+  const stemGeo = sharedGeo('fsStem', () => new THREE.CylinderGeometry(0.012, 0.012, 0.2, 6));
+  const budGeo = sharedGeo('fsBud', () => new THREE.SphereGeometry(0.05, 8, 7));
+  const offsets: [number, number][] = [
+    [0, 0],
+    [-0.06, 0.04],
+    [0.06, 0.04],
+    [-0.04, -0.05],
+    [0.05, -0.04],
+  ];
+  for (const [ox, oz] of offsets) {
+    const stem = new THREE.Mesh(stemGeo, stemMat);
+    stem.position.set(ox, 0.14, oz);
+    const bud = new THREE.Mesh(budGeo, budMat);
+    bud.position.set(ox, 0.25, oz);
+    bouquet.add(stem, bud);
+  }
+  char.chest.add(bouquet);
+
+  animateStylizedCharacter(char, 'idle', 0);
+  return char;
+}
+
 // ============================================================================
 // ARTICULATED ANIMATION CONTROLLER (IDLE, WALK, RUN, ATTACK, SKATE, SMOKE, DOWNED)
 // ============================================================================

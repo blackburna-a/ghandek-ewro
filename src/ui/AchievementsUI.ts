@@ -452,3 +452,47 @@ export function renderEndlessEscalationModal(
     });
   });
 }
+
+export function renderFlowerSellerModal(
+  uiRoot: HTMLDivElement,
+  costEuros: number,
+  currentEuros: number,
+  onBuy: () => void,
+  onDecline: () => void
+): void {
+  const canAfford = currentEuros >= costEuros;
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay ui-interactive';
+  modal.innerHTML = `
+    <div class="modal-box oz-modal-box" style="max-width:560px;border-color:#e63956">
+      <div class="modal-header">
+        <div class="modal-title">🌹 OLD MAN WITH ROSES • CO-OP</div>
+        <div class="modal-sub">“Rose for your lady, boss? Make your whole crew happy — special Paceville price!”</div>
+      </div>
+      <div class="select-card oz-deal-card" style="cursor:default;margin-top:6px">
+        <div class="card-title-row">
+          <div style="display:flex;align-items:center;gap:10px">
+            <span style="font-size:30px">🌹</span>
+            <div>
+              <div class="card-title">Buy a Red Rose for the Party</div>
+              <div class="card-sub">Your Shared Wallet: €${currentEuros} • Price: €${costEuros} (75% of €)</div>
+            </div>
+          </div>
+          <span class="card-tag" style="color:#ffd94a">PARTY BUFF</span>
+        </div>
+        <div class="oz-buff-line">▲ Full Party Heal & Revive • +40% DMG • +25% Attack Speed • +20% Move Speed • +20% Crit • +35% Crit DMG • +25% Luck</div>
+        <div class="oz-curse-line">▼ Costs €${costEuros} from Party Wallet & +15% Incoming Damage Taken</div>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:8px">
+          <button class="${canAfford ? 'btn-gold' : 'btn-secondary'}" id="btn-flower-buy" ${canAfford ? '' : 'disabled'}>
+            ${canAfford ? `Buy Rose (€${costEuros})` : `Need €${costEuros} (Have €${currentEuros})`}
+          </button>
+          <button class="btn-secondary" id="btn-flower-skip">No Thanks, Boss <span class="key-badge">Esc</span></button>
+        </div>
+      </div>
+    </div>
+  `;
+  uiRoot.appendChild(modal);
+
+  modal.querySelector('#btn-flower-buy')?.addEventListener('click', onBuy);
+  modal.querySelector('#btn-flower-skip')?.addEventListener('click', onDecline);
+}

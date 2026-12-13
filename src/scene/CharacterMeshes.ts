@@ -13,6 +13,7 @@ import { disposeObject3D } from '../data/artDirection';
 import { createDefaultClassCustomisation, GEAR_CATALOG } from '../data/items';
 import {
   createStylizedBeggar,
+  createStylizedFlowerSeller,
   createStylizedStudent,
   createStylizedVendor,
 } from './StylizedCharacters';
@@ -241,6 +242,31 @@ export function createSunglassesVendorMesh(): THREE.Group {
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.06;
   ring.name = 'vendorRing';
+  char.root.add(ring);
+
+  return char.root;
+}
+
+export function createFlowerSellerMesh(): THREE.Group {
+  const char = createStylizedFlowerSeller();
+  disableShadowsIfMobile(char.root);
+  char.bodyGroup.name = 'flowerSellerBody';
+  addGroundShadow(char.root, 0.68, 0.26);
+
+  const ring = new THREE.Mesh(
+    sharedGeo('vendorRing', () => new THREE.RingGeometry(1.1, 1.42, 28)),
+    sharedBasicMat('flowerRingMat', () => {
+      return new THREE.MeshBasicMaterial({
+        color: 0xe63956,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+      });
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.name = 'flowerSellerRing';
   char.root.add(ring);
 
   return char.root;

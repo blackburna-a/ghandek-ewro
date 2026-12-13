@@ -150,6 +150,7 @@ export class GameEngine {
   currentShopReason: 'zone' | 'level_cap' | 'vendor' = 'zone';
   currentBossChestRewards: BossChestReward[] = [];
   currentEscalationChoices: EndlessEscalationId[] = [];
+  currentFlowerCostEuros = 25;
   gamepadConnected = false;
   lastRunMasteryReport: {
     classId: ClassId;
@@ -347,6 +348,7 @@ export class GameEngine {
       onVendorInteract: () => this.openVendorShop(),
       onOzSofraInteract: () => this.openOzSofraModal(),
       onTmCheckpointInteract: () => this.openTmCheckpointModal(),
+      onFlowerSellerInteract: () => this.openFlowerSellerModal(),
       onMiniObjectiveCompleted: (kind) => this.handleMiniObjectiveCompleted(kind),
       onBossChestPickup: () => this.openBossChestModal(),
       onWeatherChanged: (kind) => this.handleWeatherChanged(kind),
@@ -728,6 +730,46 @@ export class GameEngine {
     this.setState('PLAYING');
   }
 
+  openFlowerSellerModal(): void {
+    if (!this.run || this.state !== 'PLAYING' || this.net.role === 'client' || this.combat.coopPeers.size === 0) return;
+    this.currentFlowerCostEuros = Math.max(25, Math.round(this.run.euros * 0.75));
+    this.sound.playMenuClick();
+    this.net.broadcast({ type: 'open_flower_seller', costEuros: this.currentFlowerCostEuros });
+    this.setState('FLOWER_SELLER');
+  }
+
+  buyFlowerRose(buyerName?: string): boolean {
+    if (!this.run || this.state !== 'FLOWER_SELLER') return false;
+    if (this.net.role === 'client') {
+      if (this.run.euros < this.currentFlowerCostEuros) return false;
+      this.net.sendToHost({ type: 'flower_seller_decision', buy: true });
+      return true;
+    }
+    if (this.run.euros < this.currentFlowerCostEuros) return false;
+    this.run.euros -= this.currentFlowerCostEuros;
+    this.run.applyRoseBlessing();
+    this.combat.applyPartyRoseBuff(this.run);
+    this.combat.dismissFlowerSeller(true);
+    const who = buyerName || this.playerName;
+    this.net.broadcast({ type: 'close_flower_seller', bought: true, buyerName: who });
+    this.callbacks.onPickupBanner('🌹 ROSE BLESSING!', `${who} bought roses for the whole squad!`, 'achievement');
+    this.setState('PLAYING');
+    this.callbacks.onHudTick();
+    return true;
+  }
+
+  closeFlowerSellerModal(): void {
+    if (this.state !== 'FLOWER_SELLER') return;
+    if (this.net.role === 'client') {
+      this.net.sendToHost({ type: 'flower_seller_decision', buy: false });
+      return;
+    }
+    this.combat.dismissFlowerSeller(false);
+    this.sound.playMenuClick();
+    this.net.broadcast({ type: 'close_flower_seller', bought: false });
+    this.setState('PLAYING');
+  }
+
   openEndlessEscalationModal(): void {
     if (!this.run || this.state !== 'PLAYING' || this.net.role === 'client') return;
     const pool = ENDLESS_ESCALATIONS.map((e) => e.id).filter((id) => !this.run!.endlessEscalations.includes(id));
@@ -849,6 +891,7 @@ export class GameEngine {
       prev === 'OZ_SOFRA' ||
       prev === 'TM_CHECKPOINT' ||
       prev === 'ENDLESS_ESCALATION' ||
+      prev === 'FLOWER_SELLER' ||
       prev === 'BOSS_CHEST' ||
       prev === 'ROUTE_CHOICE' ||
       prev === 'PAUSED'
@@ -1412,6 +1455,15 @@ export class GameEngine {
         if (this.pendingShopPeers.delete(fromPeerId)) {
           this.checkTeamShopComplete();
         }
+      } else if (msg.type === 'flower_seller_decision') {
+        if (this.state === 'FLOWER_SELLER') {
+          if (msg.buy) {
+            const peerName = this.combat.coopPeers.get(fromPeerId)?.name;
+            this.buyFlowerRose(peerName);
+          } else {
+            this.closeFlowerSellerModal();
+          }
+        }
       } else if (msg.type === 'coop_callout') {
         const peer = this.combat.coopPeers.get(fromPeerId);
         if (peer) {
@@ -1441,6 +1493,22 @@ export class GameEngine {
       if (this.state === 'DISH_SELECT') {
         this.setState('MENU');
       }
+    } else if (msg.type === 'open_flower_seller') {
+      this.currentFlowerCostEuros = msg.costEuros;
+      this.sound.playMenuClick();
+      this.setState('FLOWER_SELLER');
+    } else if (msg.type === 'close_flower_seller') {
+      if (msg.bought) {
+        this.run?.applyRoseBlessing();
+        this.sound.playLevelUp();
+        this.callbacks.onPickupBanner('🌹 ROSE BLESSING!', `${msg.buyerName ?? 'Teammate'} bought roses for the party!`, 'achievement');
+      } else {
+        this.sound.playMenuClick();
+      }
+      if (this.state === 'FLOWER_SELLER') {
+        this.setState('PLAYING');
+      }
+      this.callbacks.onHudTick();
     } else if (msg.type === 'start_game') {
       this.clientMirror.setLobbyMembers(msg.members);
       this.startClientRun(
@@ -2437,6 +2505,7 @@ export class GameEngine {
       this.state === 'OZ_SOFRA' ||
       this.state === 'TM_CHECKPOINT' ||
       this.state === 'ENDLESS_ESCALATION' ||
+      this.state === 'FLOWER_SELLER' ||
       this.state === 'BOSS_CHEST'
     ) {
       if (this.state === 'SHOP' && this.net.role === 'host' && this.hostShopDone && this.pendingShopPeers.size > 0) {
@@ -2770,6 +2839,7 @@ export class GameEngine {
         })),
         vendor: this.combat.getVendorSnapshot(),
         ozSofra: this.combat.getOzSofraSnapshot(),
+        flowerSeller: this.combat.getFlowerSellerSnapshot(),
         weatherEvent: this.run.weatherEvent,
         weatherTimer: r2(this.run.weatherTimer),
         killStreak: this.run.killStreak,
@@ -3070,6 +3140,12 @@ export class GameEngine {
       if (this.state === 'ENDLESS_ESCALATION') {
         if (e.code === 'Escape') {
           this.closeEndlessEscalationModal();
+        }
+        return;
+      }
+      if (this.state === 'FLOWER_SELLER') {
+        if (e.code === 'Escape') {
+          this.closeFlowerSellerModal();
         }
         return;
       }

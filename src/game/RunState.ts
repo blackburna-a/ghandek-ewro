@@ -120,6 +120,7 @@ export class RunState implements RunSnapshotMutator {
   cursedDeals: CursedDealId[] = [];
   endlessEscalations: EndlessEscalationId[] = [];
   equippedCardMods: TalLinjaModId[] = [];
+  roseBlessings = 0;
   trophyBonusCount = 0;
   weatherEvent: WeatherEventKind = 'none';
   weatherTimer = 0;
@@ -375,6 +376,12 @@ export class RunState implements RunSnapshotMutator {
     this.endlessEscalations.push(escId);
     this.recalculateStats(false);
     return true;
+  }
+
+  applyRoseBlessing(): void {
+    this.roseBlessings += 1;
+    this.recalculateStats(false);
+    this.stats.hp = this.stats.maxHp;
   }
 
   hasCardMod(id: TalLinjaModId): boolean {
@@ -783,6 +790,17 @@ export class RunState implements RunSnapshotMutator {
     if (this.weatherEvent === 'powercut' && !this.nightMode) {
       speedMult *= 0.78;
       cooldownMult *= 1.18;
+    }
+
+    // Co-op Rose Seller Blessing (massive party buff, steep wallet price + extra incoming damage)
+    if (this.roseBlessings > 0) {
+      damageMult *= Math.pow(1.4, this.roseBlessings);
+      cooldownMult *= Math.pow(0.8, this.roseBlessings);
+      speedMult *= Math.pow(1.2, this.roseBlessings);
+      critChance += 0.2 * this.roseBlessings;
+      critMult += 0.35 * this.roseBlessings;
+      luck += 0.25 * this.roseBlessings;
+      incomingDmgMult *= Math.pow(1.15, this.roseBlessings);
     }
 
     this.incomingDamageMult = incomingDmgMult;
