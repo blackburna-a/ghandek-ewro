@@ -104,6 +104,9 @@ export class UIController {
   private summarySelectedActorId: string | null = null;
 
   private minimapCanvas: HTMLCanvasElement | null = null;
+  private fullMapOverlay: HTMLDivElement | null = null;
+  private fullMapCanvas: HTMLCanvasElement | null = null;
+  private fullMapKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private hudHpFill: HTMLDivElement | null = null;
   private hudHpText: HTMLSpanElement | null = null;
   private hudXpFill: HTMLDivElement | null = null;
@@ -136,10 +139,94 @@ export class UIController {
     }
   }
 
+  private closeFullMapModal(): void {
+    if (this.fullMapKeyHandler) {
+      window.removeEventListener('keydown', this.fullMapKeyHandler, true);
+      this.fullMapKeyHandler = null;
+    }
+    this.fullMapOverlay?.remove();
+    this.fullMapOverlay = null;
+    this.fullMapCanvas = null;
+  }
+
+  private toggleFullMapModal(): void {
+    if (this.fullMapOverlay && this.fullMapOverlay.isConnected) {
+      this.engine.sound.playMenuClick();
+      this.closeFullMapModal();
+      return;
+    }
+    this.openFullMapModal();
+  }
+
+  private openFullMapModal(): void {
+    const run = this.engine.run;
+    if (!run || this.engine.state !== 'PLAYING') return;
+    this.closeFullMapModal();
+    this.engine.sound.playMenuClick();
+
+    const mapName = run.mapId === 'valletta' ? ZONES[run.zoneIndex].name : MAP_CONFIGS[run.mapId].name;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay ui-interactive full-map-overlay';
+    overlay.innerHTML = `
+      <div class="modal-box full-map-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <div>
+            <div class="modal-title" style="font-size:18px;line-height:1.15;">🗺️ ${this.esc(mapName)} — Live Map</div>
+            <div class="modal-sub" style="font-size:11.5px;margin-top:2px;">Live player positions &amp; all street loot drops</div>
+          </div>
+          <button class="icon-btn" id="btn-close-full-map" type="button" aria-label="Close Map" style="padding:6px 10px;">✕</button>
+        </div>
+        <canvas class="full-map-canvas" id="full-map-canvas" width="480" height="604"></canvas>
+        <div class="full-map-legend">
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#58f2ff"></span>You</span>
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#96ff7a"></span>Teammates</span>
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#ff3838"></span>Boss</span>
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#ffd94a"></span>Euro / Vendor</span>
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#58d5ff"></span>EXP</span>
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#3ef29b"></span>Pastizzi / BCRS</span>
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#ff8c2b"></span>Power-Ups</span>
+          <span class="full-map-legend-item"><span class="full-map-dot" style="background:#4cc9a7"></span>Ingredients / Tickets</span>
+        </div>
+      </div>
+    `;
+
+    overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) {
+        this.engine.sound.playMenuClick();
+        this.closeFullMapModal();
+      }
+    });
+    overlay.querySelector('#btn-close-full-map')?.addEventListener('click', () => {
+      this.engine.sound.playMenuClick();
+      this.closeFullMapModal();
+    });
+
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        this.engine.sound.playMenuClick();
+        this.closeFullMapModal();
+      }
+    };
+    this.fullMapKeyHandler = onKey;
+    window.addEventListener('keydown', onKey, true);
+
+    document.body.appendChild(overlay);
+    this.fullMapOverlay = overlay;
+    this.fullMapCanvas = overlay.querySelector<HTMLCanvasElement>('#full-map-canvas');
+    if (this.fullMapCanvas) {
+      this.drawMapOnCanvas(this.fullMapCanvas, true);
+    }
+  }
+
   private closeInspectorModal(): void {
     closeHelpEncyclopaediaModal();
     closeScratchCardModal();
     closeTerranovaModal();
+    this.closeFullMapModal();
     if (this.activeInspectorKeyHandler) {
       window.removeEventListener('keydown', this.activeInspectorKeyHandler, true);
       this.activeInspectorKeyHandler = null;
@@ -1642,8 +1729,9 @@ export class UIController {
         </div>
 
         <div class="hud-right">
-          <div class="minimap-wrap">
+          <div class="minimap-wrap ui-interactive" id="hud-minimap-wrap" title="Tap to open full tactical map">
             <canvas class="minimap-canvas" id="hud-minimap" width="124" height="156"></canvas>
+            <span class="minimap-expand-badge" aria-hidden="true">⤢</span>
           </div>
           <div class="hud-toggles ui-interactive">
             <button class="icon-btn" id="btn-hud-autofire">Auto-Fire<span class="desktop-only"> (F)</span>: ${this.engine.saveData.autoFire ? 'ON' : 'OFF'}</button>
@@ -1746,6 +1834,14 @@ export class UIController {
     hud.querySelector('#btn-hud-pause')?.addEventListener('click', () => {
       this.engine.togglePause();
     });
+    const minimapWrap = hud.querySelector('#hud-minimap-wrap');
+    minimapWrap?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+    minimapWrap?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleFullMapModal();
+    });
   }
 
   syncHudToggles(): void {
@@ -1776,12 +1872,17 @@ export class UIController {
     }
 
     if (this.hudXpFill && this.hudLvlText && this.hudEuroText) {
-      const xpPct = Math.max(0, Math.min(100, (run.xp / run.xpToNext) * 100));
+      const maxed =
+        this.engine.net.role === 'client'
+          ? Boolean(this.engine.clientMirror.latestSnapshot?.itemsMaxed)
+          : run.isAtLevelCap();
+      const xpPct = maxed ? 100 : Math.max(0, Math.min(100, (run.xp / run.xpToNext) * 100));
       this.hudXpFill.style.width = `${xpPct.toFixed(1)}%`;
-      this.hudLvlText.textContent = run.isAtLevelCap() ? `LVL ${run.level} (CAP)` : `LVL ${run.level}`;
+      this.hudXpFill.classList.toggle('is-maxed', maxed);
+      this.hudLvlText.textContent = maxed ? `LVL ${run.level} (MAX)` : `LVL ${run.level}`;
       const xpTxtEl = document.getElementById('hud-xp-txt');
       if (xpTxtEl) {
-        xpTxtEl.textContent = `${run.xp} / ${run.xpToNext} EXP`;
+        xpTxtEl.textContent = maxed ? '(MAX)' : `${run.xp} / ${run.xpToNext} EXP`;
       }
       this.hudEuroText.textContent = `€${run.euros}`;
     }
@@ -1960,9 +2061,17 @@ export class UIController {
   }
 
   private drawMinimap(): void {
-    const canvas = this.minimapCanvas;
+    if (this.minimapCanvas) {
+      this.drawMapOnCanvas(this.minimapCanvas, false);
+    }
+    if (this.fullMapCanvas && this.fullMapCanvas.isConnected) {
+      this.drawMapOnCanvas(this.fullMapCanvas, true);
+    }
+  }
+
+  private drawMapOnCanvas(canvas: HTMLCanvasElement, detailed: boolean): void {
     const run = this.engine.run;
-    if (!canvas || !run) return;
+    if (!run) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -1970,59 +2079,228 @@ export class UIController {
     const h = canvas.height;
     this.engine.activeArena.drawMinimap(ctx, w, h, run.zoneIndex);
     const { toMx, toMz } = this.engine.activeArena.getMinimapTransform(w, h);
+    const isClientSnap = this.engine.net.role === 'client' && this.engine.clientMirror.latestSnapshot;
 
-    if (this.engine.net.role === 'client' && this.engine.clientMirror.latestSnapshot) {
-      const snap = this.engine.clientMirror.latestSnapshot;
-      for (const b of snap.beggars) {
-        ctx.fillStyle = b.type.startsWith('boss_') ? '#ff3838' : '#ff9f43';
-        ctx.beginPath();
-        ctx.arc(toMx(b.x), toMz(b.z), b.type.startsWith('boss_') ? 4 : 2, 0, Math.PI * 2);
-        ctx.fill();
+    // 1. Draw all street loot when viewing the expanded tactical map
+    if (detailed) {
+      const lootList: ReadonlyArray<{ kind: string; x: number; z: number; tier?: number }> = isClientSnap
+        ? this.engine.clientMirror.latestSnapshot!.pickups
+        : this.engine.effects.pickups.map((pk) => ({
+            kind: pk.kind,
+            x: pk.x,
+            z: pk.z,
+            tier:
+              pk.kind === 'xp'
+                ? this.effectsTier(pk.value, true)
+                : pk.kind === 'euro'
+                  ? this.effectsTier(pk.value, false)
+                  : undefined,
+          }));
+
+      for (const pk of lootList) {
+        const lx = toMx(pk.x);
+        const lz = toMz(pk.z);
+        if (pk.kind === 'xp') {
+          const r = pk.tier && pk.tier >= 3 ? 4.2 : 3.0;
+          ctx.fillStyle = '#58d5ff';
+          ctx.beginPath();
+          ctx.moveTo(lx, lz - r);
+          ctx.lineTo(lx + r, lz);
+          ctx.lineTo(lx, lz + r);
+          ctx.lineTo(lx - r, lz);
+          ctx.closePath();
+          ctx.fill();
+        } else if (pk.kind === 'euro') {
+          const r = pk.tier && pk.tier >= 3 ? 5.2 : 4.0;
+          ctx.fillStyle = '#ffd94a';
+          ctx.strokeStyle = '#181408';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(lx, lz, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (pk.kind === 'pastizzi' || pk.kind === 'bcrs_ticket') {
+          ctx.fillStyle = pk.kind === 'pastizzi' ? '#3ef29b' : '#26d97f';
+          ctx.strokeStyle = '#092218';
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(lx - 4, lz - 4, 8, 8);
+          ctx.strokeRect(lx - 4, lz - 4, 8, 8);
+        } else if (pk.kind === 'imqaret' || pk.kind === 'lottery_ticket') {
+          ctx.fillStyle = pk.kind === 'imqaret' ? '#ffe066' : '#ffcf33';
+          ctx.strokeStyle = '#8b2f1f';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(lx, lz, 5.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (pk.kind === 'ingredient') {
+          ctx.fillStyle = '#4cc9a7';
+          ctx.strokeStyle = '#0d2621';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(lx, lz, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          // Special power-ups (carrot, brick, fireworks_box, skateboard, cigarette)
+          ctx.fillStyle =
+            pk.kind === 'fireworks_box'
+              ? '#ff4d6d'
+              : pk.kind === 'brick'
+                ? '#f5b851'
+                : pk.kind === 'cigarette'
+                  ? '#d9f7ff'
+                  : '#ff8c2b';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(lx, lz, 6.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
-      for (const p of snap.players) {
-        ctx.fillStyle = p.id === this.engine.net.localPeerId ? '#58f2ff' : '#96ff7a';
+    }
+
+    // 2. Draw enemies (subtle on expanded map so loot & players pop)
+    if (isClientSnap) {
+      const snap = this.engine.clientMirror.latestSnapshot!;
+      for (const b of snap.beggars) {
+        const isBoss = b.type.startsWith('boss_');
+        ctx.fillStyle = isBoss ? '#ff3838' : detailed ? 'rgba(255, 159, 67, 0.7)' : '#ff9f43';
         ctx.beginPath();
-        ctx.arc(toMx(p.x), toMz(p.z), 3.6, 0, Math.PI * 2);
+        ctx.arc(toMx(b.x), toMz(b.z), isBoss ? (detailed ? 7.5 : 4) : detailed ? 3 : 2, 0, Math.PI * 2);
         ctx.fill();
+        if (detailed && isBoss) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
       }
     } else {
       for (const b of this.engine.combat.beggars) {
-        ctx.fillStyle = b.def.isBoss ? '#ff3838' : '#ff9f43';
+        ctx.fillStyle = b.def.isBoss ? '#ff3838' : detailed ? 'rgba(255, 159, 67, 0.7)' : '#ff9f43';
         ctx.beginPath();
-        ctx.arc(toMx(b.x), toMz(b.z), b.def.isBoss ? 4 : 2, 0, Math.PI * 2);
+        ctx.arc(toMx(b.x), toMz(b.z), b.def.isBoss ? (detailed ? 7.5 : 4) : detailed ? 3 : 2, 0, Math.PI * 2);
         ctx.fill();
+        if (detailed && b.def.isBoss) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
       }
-      for (const p of this.engine.combat.coopPeers.values()) {
-        ctx.fillStyle = '#96ff7a';
-        ctx.beginPath();
-        ctx.arc(toMx(p.x), toMz(p.z), 3.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = '#58f2ff';
-      ctx.beginPath();
-      ctx.arc(toMx(this.engine.combat.playerX), toMz(this.engine.combat.playerZ), 3.6, 0, Math.PI * 2);
-      ctx.fill();
     }
 
-    const vendor =
-      this.engine.net.role === 'client'
-        ? this.engine.clientMirror.latestSnapshot?.vendor
-        : this.engine.combat.activeVendor;
+    // 3. Draw Sunglasses Vendor
+    const vendor = isClientSnap
+      ? this.engine.clientMirror.latestSnapshot?.vendor
+      : this.engine.combat.activeVendor;
     if (vendor) {
       const vx = toMx(vendor.x);
       const vz = toMz(vendor.z);
+      const vr = detailed ? 7 : 4.5;
       ctx.fillStyle = '#ffd94a';
       ctx.strokeStyle = '#12151a';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = detailed ? 1.8 : 1.2;
       ctx.beginPath();
-      ctx.moveTo(vx, vz - 4.5);
-      ctx.lineTo(vx + 4.5, vz);
-      ctx.lineTo(vx, vz + 4.5);
-      ctx.lineTo(vx - 4.5, vz);
+      ctx.moveTo(vx, vz - vr);
+      ctx.lineTo(vx + vr, vz);
+      ctx.lineTo(vx, vz + vr);
+      ctx.lineTo(vx - vr, vz);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      if (detailed) {
+        this.drawMapTag(ctx, vx, vz, 'Vendor', '#ffd94a', w);
+      }
     }
+
+    // 4. Draw Players ALWAYS ON TOP (with crisp names on the expanded map)
+    if (isClientSnap) {
+      const snap = this.engine.clientMirror.latestSnapshot!;
+      const ordered = [...snap.players].sort((a, b) =>
+        a.id === this.engine.net.localPeerId ? 1 : b.id === this.engine.net.localPeerId ? -1 : 0
+      );
+      for (const p of ordered) {
+        const px = toMx(p.x);
+        const pz = toMz(p.z);
+        const isMe = p.id === this.engine.net.localPeerId;
+        const fill = p.downed ? '#ff5e4d' : isMe ? '#58f2ff' : '#96ff7a';
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.arc(px, pz, detailed ? 6.5 : 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        if (detailed) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          this.drawMapTag(ctx, px, pz, p.downed ? `${p.name} (DOWN)` : p.name, fill, w);
+        }
+      }
+    } else {
+      for (const p of this.engine.combat.coopPeers.values()) {
+        const px = toMx(p.x);
+        const pz = toMz(p.z);
+        const fill = p.downed ? '#ff5e4d' : '#96ff7a';
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.arc(px, pz, detailed ? 6.2 : 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        if (detailed) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          this.drawMapTag(ctx, px, pz, p.downed ? `${p.name} (DOWN)` : p.name, fill, w);
+        }
+      }
+      const hx = toMx(this.engine.combat.playerX);
+      const hz = toMz(this.engine.combat.playerZ);
+      const hostDown = this.engine.combat.playerDowned;
+      const hostFill = hostDown ? '#ff5e4d' : '#58f2ff';
+      ctx.fillStyle = hostFill;
+      ctx.beginPath();
+      ctx.arc(hx, hz, detailed ? 6.8 : 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      if (detailed) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        const selfName = this.engine.playerName?.trim() || this.engine.combat.hostName || 'You';
+        this.drawMapTag(ctx, hx, hz, hostDown ? `${selfName} (DOWN)` : selfName, hostFill, w);
+      }
+    }
+  }
+
+  private effectsTier(val: number, isXp: boolean): number {
+    return isXp ? this.engine.effects.getXpTier(val) : this.engine.effects.getEuroTier(val);
+  }
+
+  private drawMapTag(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    z: number,
+    label: string,
+    textColor: string,
+    canvasW: number
+  ): void {
+    ctx.save();
+    ctx.font = '800 12px Outfit, Segoe UI, sans-serif';
+    const tw = ctx.measureText(label).width;
+    const bw = tw + 12;
+    const bh = 18;
+    const bx = Math.max(4, Math.min(canvasW - bw - 4, x - bw / 2));
+    const by = z < 28 ? z + 11 : z - bh - 10;
+    ctx.fillStyle = 'rgba(8, 17, 29, 0.88)';
+    ctx.strokeStyle = textColor;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = textColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+    ctx.restore();
   }
 
   private renderLevelUpModal(choices: UpgradeOption[]): void {
@@ -2294,7 +2572,7 @@ export class UIController {
       : '';
 
     const statsLine = run
-      ? `Ħajja ${Math.ceil(run.stats.hp)}/${run.stats.maxHp} • DMG ${Math.round(run.stats.damageMult * 100)}% • Rarity ×${run.stats.rarityMod.toFixed(2)} • Cap Lv.${run.getLevelCap()}`
+      ? `Ħajja ${Math.ceil(run.stats.hp)}/${run.stats.maxHp} • DMG ${Math.round(run.stats.damageMult * 100)}% • Rarity ×${run.stats.rarityMod.toFixed(2)} • ${run.isAtLevelCap() ? 'All Items MAXED' : `Max Wpn Lv.${run.getMaxWeaponLevel()} • Acc Lv.${run.getMaxRelicLevel()}`}`
       : '';
 
     const speedButtonsHtml = ([1, 2, 3, 4, 5] as const)

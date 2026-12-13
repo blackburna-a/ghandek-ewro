@@ -834,6 +834,7 @@ export interface WorldSnapshot {
   busTriggered: boolean;
   busReady: boolean;
   busDeparting: boolean;
+  itemsMaxed?: boolean;
   players: SnapshotPlayer[];
   beggars: SnapshotBeggar[];
   projectiles: SnapshotProjectile[];

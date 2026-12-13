@@ -1189,6 +1189,15 @@ export class GameEngine {
 
     const isCoopHost = this.net.role === 'host' && this.combat.coopPeers.size > 0;
 
+    if (!isCoopHost && this.run.isAllItemsMaxed()) {
+      this.run.pendingLevelUps = 0;
+      this.run.xp = this.run.xpToNext;
+      if (this.state !== 'PLAYING') {
+        this.setState('PLAYING');
+      }
+      return;
+    }
+
     if (isCoopHost) {
       this.hostLevelUpPicked = false;
       this.waitingForTeammates = false;
@@ -1230,6 +1239,7 @@ export class GameEngine {
       let remaining = 1 + this.run.pendingLevelUps;
       this.run.pendingLevelUps = 0;
       while (remaining-- > 0) {
+        if (this.run.isAllItemsMaxed()) break;
         const choices = this.run.buildLevelUpChoices(3);
         const bestIdx = this.pickBestAutoUpgradeIndex(choices);
         const chosen = choices[bestIdx] ?? choices[0];
@@ -2069,6 +2079,7 @@ export class GameEngine {
         busTriggered,
         busReady,
         busDeparting: false,
+        itemsMaxed: this.run.isAllItemsMaxed(),
         players: this.combat.getSnapshotPlayers(this.run, this.net.localPeerId).map((p) => ({
           ...p,
           x: r2(p.x),

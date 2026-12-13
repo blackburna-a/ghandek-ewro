@@ -54,8 +54,8 @@ function createRoadSignTexture(
 }
 
 const BRIDGE_CENTER_Z = -2.0;
-const BRIDGE_MIN_Z = -3.55;
-const BRIDGE_MAX_Z = -0.45;
+const BRIDGE_MIN_Z = -3.65;
+const BRIDGE_MAX_Z = -0.35;
 const BRIDGE_HALF_X = 18.0;
 const BRIDGE_RAMP_OUTER_X = 31.0;
 const BRIDGE_DECK_Y = 3.4;
@@ -226,8 +226,8 @@ export class AldoMoroArena implements GameArena {
 
     // East & West walkable ramps + outer portal columns (open underneath center highway!)
     for (const side of [-1, 1]) {
-      // Twin portal columns flanking the 3.1m deck at x = ±18.0 (outside the walkway)
-      for (const pz of [-1.72, 1.72]) {
+      // Twin portal columns flanking the 3.3m deck at x = ±18.0 (outside the walkway)
+      for (const pz of [-1.82, 1.82]) {
         const col = new THREE.Mesh(new THREE.BoxGeometry(0.95, BRIDGE_DECK_Y + 0.15, 0.55), concreteMat);
         col.position.set(side * BRIDGE_HALF_X, (BRIDGE_DECK_Y + 0.15) * 0.5, pz);
         col.castShadow = true;
@@ -241,8 +241,8 @@ export class AldoMoroArena implements GameArena {
       wedgeShape.lineTo(side * BRIDGE_HALF_X, BRIDGE_DECK_Y);
       wedgeShape.lineTo(side * BRIDGE_HALF_X, 0);
       wedgeShape.closePath();
-      const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, { depth: 3.1, bevelEnabled: false });
-      wedgeGeo.translate(0, 0, -1.55);
+      const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, { depth: 3.3, bevelEnabled: false });
+      wedgeGeo.translate(0, 0, -1.65);
       const wedgeMesh = new THREE.Mesh(wedgeGeo, concreteMat);
       wedgeMesh.castShadow = true;
       wedgeMesh.receiveShadow = true;
@@ -251,13 +251,13 @@ export class AldoMoroArena implements GameArena {
       // Sloped non-slip walkway surface + angled steel & glass balustrades up the ramp
       const midX = side * ((BRIDGE_HALF_X + BRIDGE_RAMP_OUTER_X) * 0.5);
       const midY = BRIDGE_DECK_Y * 0.5;
-      const rampSurface = new THREE.Mesh(new THREE.BoxGeometry(rampLen, 0.1, 2.7), deckMat);
+      const rampSurface = new THREE.Mesh(new THREE.BoxGeometry(rampLen, 0.1, 2.9), deckMat);
       rampSurface.position.set(midX, midY + 0.04, 0);
       rampSurface.rotation.z = side * -rampSlope;
       rampSurface.receiveShadow = true;
       bridgeGroup.add(rampSurface);
 
-      for (const rz of [-1.45, 1.45]) {
+      for (const rz of [-1.55, 1.55]) {
         const rampGlass = new THREE.Mesh(new THREE.BoxGeometry(rampLen, 0.9, 0.06), railGlassMat);
         rampGlass.position.set(midX, midY + 0.48, rz);
         rampGlass.rotation.z = side * -rampSlope;
@@ -267,27 +267,32 @@ export class AldoMoroArena implements GameArena {
         bridgeGroup.add(rampGlass, rampTop);
       }
 
-      // Bright yellow painted chevron markers at ramp entrance mouth
+      // Bright green & gold entry strips at the open East/West ramp mouths
       const entryPad = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 0.03, 2.5),
-        new THREE.MeshBasicMaterial({ color: 0xf4b932, transparent: true, opacity: 0.9 })
+        new THREE.BoxGeometry(1.5, 0.04, 2.8),
+        new THREE.MeshBasicMaterial({ color: 0x3ef29b, transparent: true, opacity: 0.92 })
       );
-      entryPad.position.set(side * (BRIDGE_RAMP_OUTER_X + 0.7), 0.02, 0);
-      bridgeGroup.add(entryPad);
+      entryPad.position.set(side * (BRIDGE_RAMP_OUTER_X + 0.75), 0.025, 0);
+      const chevron = new THREE.Mesh(
+        new THREE.BoxGeometry(0.65, 0.05, 1.5),
+        new THREE.MeshBasicMaterial({ color: 0xffd94a })
+      );
+      chevron.position.set(side * (BRIDGE_RAMP_OUTER_X + 0.25), 0.032, 0);
+      bridgeGroup.add(entryPad, chevron);
     }
 
     // Elevated pedestrian deck (y = 3.4m so ground enemies & players walk freely underneath)
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.8, 0.38, 3.1), steelMat);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.8, 0.38, 3.3), steelMat);
     deck.position.set(0, BRIDGE_DECK_Y - 0.18, 0);
     deck.castShadow = true;
     deck.receiveShadow = true;
-    const walkwaySurface = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.4, 0.08, 2.75), deckMat);
+    const walkwaySurface = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.4, 0.08, 2.95), deckMat);
     walkwaySurface.position.set(0, BRIDGE_DECK_Y + 0.02, 0);
     walkwaySurface.receiveShadow = true;
     bridgeGroup.add(deck, walkwaySurface);
 
     // Glass & steel side balustrades along the flat bridge deck
-    for (const rz of [-1.45, 1.45]) {
+    for (const rz of [-1.55, 1.55]) {
       const glassPanel = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2, 0.95, 0.06), railGlassMat);
       glassPanel.position.set(0, BRIDGE_DECK_Y + 0.48, rz);
       const topRail = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE_HALF_X * 2 + 0.4, 0.09, 0.12), steelMat);
@@ -859,22 +864,28 @@ export class AldoMoroArena implements GameArena {
       zMin <= zMax ? Math.max(zMin, Math.min(zMax, z)) : BRIDGE_CENTER_Z;
 
     // 1. Actor is already on the bridge / ramp deck
-    if (prevY > 0.12) {
+    if (prevY > 0.005) {
       if (Math.abs(rx) < BRIDGE_RAMP_OUTER_X) {
         rz = clampBridgeZ(rz);
-        return { x: rx, z: rz, y: rampHeightAtX(rx) };
+        return { x: rx, z: rz, y: Math.max(0.02, rampHeightAtX(rx)) };
       }
       // Walked cleanly off East or West ramp mouth back to ground
       return { x: rx, z: rz, y: 0 };
     }
 
-    // 2. Ground actor entering smoothly through West or East ramp mouth
-    const inCorridor = rz >= zMin - 0.12 && rz <= zMax + 0.12;
-    const fromWestMouth = prevX <= -(BRIDGE_RAMP_OUTER_X - 0.9) && rx > -BRIDGE_RAMP_OUTER_X && inCorridor;
-    const fromEastMouth = prevX >= BRIDGE_RAMP_OUTER_X - 0.9 && rx < BRIDGE_RAMP_OUTER_X && inCorridor;
-    if (fromWestMouth || fromEastMouth) {
-      rz = clampBridgeZ(rz);
-      return { x: rx, z: rz, y: rampHeightAtX(rx) };
+    // 2. Ground actor approaching or crossing through open West or East ramp mouth
+    const inMouthZ = rz >= BRIDGE_MIN_Z + radius * 0.25 && rz <= BRIDGE_MAX_Z - radius * 0.25;
+    if (inMouthZ) {
+      const fromWestMouth = prevX <= -(BRIDGE_RAMP_OUTER_X - 0.9) && rx > -BRIDGE_RAMP_OUTER_X;
+      const fromEastMouth = prevX >= BRIDGE_RAMP_OUTER_X - 0.9 && rx < BRIDGE_RAMP_OUTER_X;
+      if (fromWestMouth || fromEastMouth) {
+        rz = clampBridgeZ(rz);
+        return { x: rx, z: rz, y: Math.max(0.02, rampHeightAtX(rx)) };
+      }
+      // Keep the outer mouth corridor completely clear so the outer ramp wall never pushes actors back
+      if (Math.abs(rx) >= BRIDGE_RAMP_OUTER_X && Math.abs(rx) <= BRIDGE_RAMP_OUTER_X + radius + 0.4) {
+        return { x: rx, z: rz, y: 0 };
+      }
     }
 
     // 3. Ground actor collides with concrete ramp bases (center highway span |x| < 18 stays open underneath!)

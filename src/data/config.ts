@@ -449,7 +449,7 @@ export const META_UPGRADES: Record<MetaUpgradeId, MetaUpgradeConfig> = {
     id: 'extra_max_level',
     name: 'Livell Extra',
     subtitle: '+Max Weapon & Accessory Level',
-    description: 'Raises max Weapon Lv (+1/rank up to 13), Accessory Lv (+1/rank up to 8) & Level Cap (+5/rank).',
+    description: 'Raises max Weapon Lv (+1/rank up to 13) & Accessory Lv (+1/rank up to 8).',
     maxRank: 3,
     baseCost: 550,
     costStep: 650,

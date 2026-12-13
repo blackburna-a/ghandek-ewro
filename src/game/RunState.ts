@@ -170,11 +170,57 @@ export class RunState implements RunSnapshotMutator {
   }
 
   getLevelCap(): number {
-    return 30 + (this.saveData.metaUpgrades.extra_max_level ?? 0) * 5;
+    return this.level;
+  }
+
+  isAllItemsMaxed(): boolean {
+    const maxWpnLv = this.getMaxWeaponLevel();
+    const maxRelLv = this.getMaxRelicLevel();
+
+    // Unclaimed unlocked evolution waiting to be drafted
+    for (const evo of Object.values(EVOLUTIONS)) {
+      if (!isEvolutionUnlocked(evo.id, this.saveData)) continue;
+      const wLv = this.weapons.get(evo.weaponId) ?? 0;
+      if (!this.hasEvolution(evo.id) && wLv >= 4 && this.hasRelic(evo.relicId)) {
+        return false;
+      }
+    }
+
+    // Any owned weapon below max level
+    for (const lv of this.weapons.values()) {
+      if (lv < maxWpnLv) return false;
+    }
+
+    // Empty weapon slots that still have unlocked non-banished weapons available
+    if (this.weapons.size < this.maxWeaponSlots) {
+      for (const def of Object.values(WEAPONS)) {
+        if (!isWeaponUnlocked(def.id, this.saveData)) continue;
+        if ((this.weapons.get(def.id) ?? 0) > 0) continue;
+        if (this.banishedIds.has(`wpn_${def.id}`)) continue;
+        return false;
+      }
+    }
+
+    // Any owned accessory below max level
+    for (const id of this.relics) {
+      if (this.getRelicLevel(id) < maxRelLv) return false;
+    }
+
+    // Empty accessory slots that still have unlocked non-banished accessories available
+    if (this.relics.length < this.maxAccessorySlots) {
+      for (const rel of Object.values(RELICS)) {
+        if (!isRelicUnlocked(rel.id, this.saveData)) continue;
+        if (this.relics.includes(rel.id)) continue;
+        if (this.banishedIds.has(`rel_${rel.id}`)) continue;
+        return false;
+      }
+    }
+
+    return true;
   }
 
   isAtLevelCap(): boolean {
-    return this.level >= this.getLevelCap();
+    return this.isAllItemsMaxed();
   }
 
   tickConsumableBuffs(dt: number): void {
@@ -485,17 +531,16 @@ export class RunState implements RunSnapshotMutator {
   }
 
   addXp(amount: number): boolean {
+    if (this.isAllItemsMaxed()) {
+      this.xp = this.xpToNext;
+      return false;
+    }
     this.xp += Math.max(1, Math.round(amount * this.stats.xpMult));
     let leveled = false;
-    const cap = this.getLevelCap();
     while (this.xp >= this.xpToNext) {
       this.xp -= this.xpToNext;
       this.level += 1;
-      if (this.level <= cap) {
-        this.pendingLevelUps += 1;
-      } else if (this.level % 10 === 0) {
-        this.pendingPostCapShop = true;
-      }
+      this.pendingLevelUps += 1;
       this.xpToNext = this.computeXpToNext(this.level);
       this.recalculateStats(false);
       this.heal(4);
@@ -767,6 +812,11 @@ export class RunState implements RunSnapshotMutator {
       } else if (opt.statKey === 'speed_up') {
         this.addTempSpeedBonus(0.08 * rMult);
       }
+    }
+
+    if (this.isAllItemsMaxed()) {
+      this.pendingLevelUps = 0;
+      this.xp = this.xpToNext;
     }
   }
 

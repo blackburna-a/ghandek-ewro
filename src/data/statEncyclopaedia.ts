@@ -130,14 +130,14 @@ export const STAT_ENCYCLOPAEDIA: StatEncyclopaediaEntry[] = [
   },
   {
     id: 'scaling_potency',
-    name: 'Scaling Potency & Level Cap',
+    name: 'Scaling Potency & Max Items',
     malteseName: 'Potenza tal-Livelli',
     category: 'Utility & Progression',
-    formula: 'LevelCap = 30 + (5 × ExtraMaxLvRanks); XPToNext scales gently each level & tightens in Co-op',
-    cap: 'Max Level Cap: 45; Post-cap spawns bonus Shop every 10 levels',
+    formula: 'Unlimited player levels until every weapon, accessory & evolution is maxed; XPToNext scales each level & in Co-op',
+    cap: 'No hard player level cap — EXP bar displays (MAX) once all equipped items & evolutions hit max rank',
     interactions:
       'Co-op increases per-player XP needed by lowering shared XP rate (2P: 0.5×, 3P: 0.25×, 4+P: 0.10×) to balance multi-player kill speed.',
-    summary: 'Determines how fast XP converts into upgrades and when post-cap bonus shops trigger.',
+    summary: 'Governs level-up pacing until your entire loadout is maxed out.',
   },
   {
     id: 'enemy_scaling',
