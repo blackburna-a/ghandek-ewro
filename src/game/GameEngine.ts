@@ -2686,6 +2686,11 @@ export class GameEngine {
         if (document.querySelector('.title-modal-overlay, #help-encyclopaedia-modal')) {
           return;
         }
+        if (e.code === 'Tab') {
+          e.preventDefault();
+          (document.getElementById('btn-title-phone') as HTMLButtonElement | null)?.click();
+          return;
+        }
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           this.openPlayMenu();
@@ -2696,7 +2701,11 @@ export class GameEngine {
       if (this.state === 'MENU') {
         if (e.code === 'Escape') {
           this.returnToTitle();
-        } else if (e.code === 'Enter' && this.net.role !== 'client') {
+        } else if (
+          e.code === 'Enter' &&
+          this.net.role !== 'client' &&
+          document.getElementById('btn-start-run')
+        ) {
           e.preventDefault();
           this.openMapSelect();
         }

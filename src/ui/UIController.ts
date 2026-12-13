@@ -56,7 +56,13 @@ import {
   renderOzSofraModal,
 } from './AchievementsUI';
 import { attachHelpButton, closeHelpEncyclopaediaModal } from './HelpEncyclopaediaUI';
-import { renderChangelogModal, renderSettingsModal } from './MainMenuModalsUI';
+import {
+  PHONE_APP_META,
+  type PhoneAppId,
+  renderChangelogModal,
+  renderPhoneHomeModal,
+  renderSettingsModal,
+} from './MainMenuModalsUI';
 import {
   renderCustomiseTab,
   resetCustomiseUiState,
@@ -118,7 +124,8 @@ export class UIController {
   private globalToastEl: HTMLDivElement | null = null;
   private globalToastClearTimer: number | null = null;
   private globalToastKeyHandler: ((e: KeyboardEvent) => void) | null = null;
-  private titleModal: 'none' | 'settings' | 'changelog' = 'none';
+  private titleModal: 'none' | 'phone' | 'settings' | 'changelog' = 'none';
+  private reopenPhoneOnTitle = false;
   private titleModalKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private resetConfirmPending = false;
   private activeInspectorModal: HTMLDivElement | null = null;
@@ -377,6 +384,9 @@ export class UIController {
     if (state !== 'TITLE') {
       this.titleModal = 'none';
       this.resetConfirmPending = false;
+    } else if (this.reopenPhoneOnTitle) {
+      this.reopenPhoneOnTitle = false;
+      this.titleModal = 'phone';
     }
     if (this.titleModalKeyHandler) {
       window.removeEventListener('keydown', this.titleModalKeyHandler);
@@ -491,9 +501,7 @@ export class UIController {
     const gambleCount = unscratchedCount + pendingDrawsCount;
     const questClaimable = countClaimableQuests(save);
     const medalClaimable = countUnclaimedAchievements(save);
-
-    const badge = (count: number) =>
-      count > 0 ? `<span class="title-hub-badge">${count}</span>` : '';
+    const totalNotifs = gambleCount + questClaimable + medalClaimable;
 
     const wrap = document.createElement('div');
     wrap.className = 'title-screen';
@@ -528,25 +536,17 @@ export class UIController {
               : ''
           }
         </div>
-
-        <div class="title-hub-dock ui-interactive" aria-label="Main Menu Sections">
-          <div class="title-hub-row">
-            <button type="button" class="title-hub-btn" data-open-tab="shop">🛍️ Shop</button>
-            <button type="button" class="title-hub-btn" data-open-tab="gamble">🎟️ Gamble${badge(gambleCount)}</button>
-            <button type="button" class="title-hub-btn" data-open-tab="inventory">🎒 Inventory</button>
-            <button type="button" class="title-hub-btn" data-open-tab="cooking">🍳 Cooking</button>
-            <button type="button" class="title-hub-btn" data-open-tab="customise">👕 Customise</button>
-            <button type="button" class="title-hub-btn" data-open-tab="upgrades">⬆️ Level Up</button>
-          </div>
-          <div class="title-hub-row">
-            <button type="button" class="title-hub-btn" data-open-tab="quests">📋 Faċendi${badge(questClaimable)}</button>
-            <button type="button" class="title-hub-btn" data-open-tab="medals">🏅 Medals${badge(medalClaimable)}</button>
-            <button type="button" class="title-hub-btn" data-open-tab="codex">📖 Codex</button>
-            <button type="button" class="title-hub-btn" data-open-tab="unlocks">🔓 Unlocks</button>
-            <button type="button" class="title-hub-btn" data-open-tab="stats">📊 Stats</button>
-          </div>
-        </div>
       </div>
+
+      <button type="button" class="phone-pullup-btn ui-interactive" id="btn-title-phone" title="Pull up your phone for Shop, Gamble, Inventory & Stats (Tab)">
+        <span class="phone-pullup-notch" aria-hidden="true"></span>
+        <span class="phone-pullup-icon">📱</span>
+        <span class="phone-pullup-text">
+          <strong>Phone</strong>
+          <small>Apps & Gear</small>
+        </span>
+        ${totalNotifs > 0 ? `<span class="phone-pullup-badge">${totalNotifs}</span>` : ''}
+      </button>
     `;
     this.uiRoot.appendChild(wrap);
 
@@ -559,6 +559,11 @@ export class UIController {
       this.engine.sound.playMenuClick();
       this.resetConfirmPending = false;
       this.titleModal = 'settings';
+      this.renderState('TITLE');
+    });
+    wrap.querySelector('#btn-title-phone')?.addEventListener('click', () => {
+      this.engine.sound.playMenuClick();
+      this.titleModal = this.titleModal === 'phone' ? 'none' : 'phone';
       this.renderState('TITLE');
     });
     wrap.querySelector('#btn-title-changelog')?.addEventListener('click', () => {
@@ -579,15 +584,6 @@ export class UIController {
     wrap.querySelector('#btn-title-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
     });
-    wrap.querySelectorAll('[data-open-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const targetTab = (btn as HTMLElement).dataset.openTab as MenuTab | undefined;
-        if (!targetTab) return;
-        this.menuTab = targetTab;
-        this.menuScrollByTab[targetTab] = 0;
-        this.engine.openPlayMenu();
-      });
-    });
 
     const closeModal = () => {
       this.engine.sound.playMenuClick();
@@ -596,7 +592,38 @@ export class UIController {
       this.renderState('TITLE');
     };
 
-    if (this.titleModal === 'settings') {
+    if (this.titleModal === 'phone') {
+      renderPhoneHomeModal(
+        this.uiRoot,
+        this.engine,
+        { gambleCount, questClaimable, medalClaimable },
+        {
+          onOpenApp: (appId: PhoneAppId) => {
+            this.engine.sound.playMenuClick();
+            if (appId === 'changelog') {
+              this.titleModal = 'changelog';
+              this.renderState('TITLE');
+              return;
+            }
+            this.menuTab = appId;
+            this.menuScrollByTab[appId] = 0;
+            this.engine.openPlayMenu();
+          },
+          onOpenSettings: () => {
+            this.engine.sound.playMenuClick();
+            this.resetConfirmPending = false;
+            this.titleModal = 'settings';
+            this.renderState('TITLE');
+          },
+          onOpenPlay: () => {
+            this.menuTab = 'play';
+            this.menuScrollByTab.play = 0;
+            this.engine.openPlayMenu();
+          },
+          onClose: closeModal,
+        }
+      );
+    } else if (this.titleModal === 'settings') {
       renderSettingsModal(this.uiRoot, this.engine, this.resetConfirmPending, {
         onClose: closeModal,
         onRequestReset: () => {
@@ -619,7 +646,7 @@ export class UIController {
 
     if (this.titleModal !== 'none') {
       this.titleModalKeyHandler = (e: KeyboardEvent) => {
-        if (e.code === 'Escape') {
+        if (e.code === 'Escape' || (e.code === 'Tab' && this.titleModal === 'phone')) {
           e.preventDefault();
           closeModal();
         }
@@ -633,7 +660,6 @@ export class UIController {
     backdrop.className = 'menu-backdrop ui-interactive';
 
     const panel = document.createElement('div');
-    panel.className = 'menu-panel';
     const isClient = this.engine.net.role === 'client';
     const activeDiff = isClient ? this.engine.net.hostDifficulty : this.engine.selectedDifficulty;
     const activeNight = isClient ? this.engine.net.hostNightMode : this.engine.nightMode;
@@ -641,76 +667,79 @@ export class UIController {
       this.engine.net.role === 'solo'
         ? 'Co-op'
         : `Co-op (${this.engine.net.members.length}/8)`;
-    const unscratchedCount = this.engine.saveData.scratchCards.filter((c) => !c.claimed).length;
-    const pendingDrawsCount = this.engine.saveData.super5.entries.filter(
-      (e) => !e.drawn && this.engine.saveData.totalRuns >= e.eligibleAfterRunCount
-    ).length;
-    const gambleCount = unscratchedCount + pendingDrawsCount;
-    const questClaimable = countClaimableQuests(this.engine.saveData);
-    const medalClaimable = countUnclaimedAchievements(this.engine.saveData);
 
-    const playHubTabs: readonly { id: MenuTab; label: string }[] = [
-      { id: 'play', label: 'Play Setup' },
-      { id: 'coop', label: coopLabel },
-    ];
-    const townHubTabs: readonly { id: MenuTab; label: string }[] = [
-      { id: 'shop', label: 'Shop' },
-      { id: 'gamble', label: `Gamble${gambleCount > 0 ? ` (${gambleCount})` : ''}` },
-      { id: 'inventory', label: 'Inventory' },
-      { id: 'cooking', label: 'Cooking' },
-      { id: 'customise', label: 'Customise' },
-      { id: 'upgrades', label: 'Level Up' },
-    ];
-    const journalHubTabs: readonly { id: MenuTab; label: string }[] = [
-      { id: 'quests', label: `Faċendi${questClaimable > 0 ? ` (${questClaimable})` : ''}` },
-      { id: 'medals', label: `🏅 Medals${medalClaimable > 0 ? ` (${medalClaimable})` : ''}` },
-      { id: 'codex', label: 'Codex' },
-      { id: 'unlocks', label: 'Unlocks' },
-      { id: 'stats', label: 'Stats' },
-    ];
+    const isPlayHub = this.menuTab === 'play' || this.menuTab === 'coop';
 
-    const isPlayHub = playHubTabs.some((t) => t.id === this.menuTab);
-    const isTownHub = townHubTabs.some((t) => t.id === this.menuTab);
-    const visibleTabs = isPlayHub ? playHubTabs : isTownHub ? townHubTabs : journalHubTabs;
+    if (isPlayHub) {
+      panel.className = 'menu-panel';
+      const playHubTabs: readonly { id: MenuTab; label: string }[] = [
+        { id: 'play', label: 'Play Setup' },
+        { id: 'coop', label: coopLabel },
+      ];
+      const tabsHtml = playHubTabs
+        .map(
+          (t) =>
+            `<button class="tab-btn ${this.menuTab === t.id ? 'active' : ''}" data-tab="${t.id}">${this.esc(t.label)}</button>`
+        )
+        .join('');
 
-    const tabsHtml = visibleTabs
-      .map(
-        (t) =>
-          `<button class="tab-btn ${this.menuTab === t.id ? 'active' : ''}" data-tab="${t.id}">${this.esc(t.label)}</button>`
-      )
-      .join('');
-
-    const footerHtml = isPlayHub
-      ? `
-      <div class="menu-footer">
-        <div class="seed-box">
-          <span style="font-size:13px;font-weight:700;color:#b6c7d9">Seed:</span>
-          <input class="seed-input" id="input-seed" value="${this.esc(isClient ? this.engine.net.hostSeed || this.engine.seedInput : this.engine.seedInput)}" ${isClient ? 'disabled' : ''} />
-          <button class="btn-secondary" id="btn-rand-seed" ${isClient ? 'disabled' : ''}>🎲</button>
+      panel.innerHTML = `
+        <div class="menu-header">
+          <div style="display:flex;align-items:center;gap:10px">
+            <button class="icon-btn" id="btn-menu-back">← Main Menu</button>
+            <span class="menu-brand">Għandek Ewro?</span>
+          </div>
+          <div class="tab-bar">${tabsHtml}</div>
+          <button class="icon-btn" id="btn-menu-mute">${this.engine.saveData.muted ? '🔇' : '🔊'}</button>
         </div>
-        <div class="menu-footer-cta">
-          <span style="font-size:12.5px;color:#b6c7d9">
-            ${DIFFICULTIES[activeDiff].name}${activeNight ? ' • 🌙' : ''} • ${STUDENT_CLASSES[this.engine.selectedClass].name.replace(' Student', '')}
-          </span>
-          <button class="btn-gold" id="btn-start-run" ${isClient ? 'disabled' : ''}>
-            ${isClient ? 'Waiting for Host...' : 'START COMMUTE →'}
-          </button>
+        <div class="menu-body" id="menu-body"></div>
+        <div class="menu-footer">
+          <div class="seed-box">
+            <span style="font-size:13px;font-weight:700;color:#b6c7d9">Seed:</span>
+            <input class="seed-input" id="input-seed" value="${this.esc(isClient ? this.engine.net.hostSeed || this.engine.seedInput : this.engine.seedInput)}" ${isClient ? 'disabled' : ''} />
+            <button class="btn-secondary" id="btn-rand-seed" ${isClient ? 'disabled' : ''}>🎲</button>
+          </div>
+          <div class="menu-footer-cta">
+            <span style="font-size:12.5px;color:#b6c7d9">
+              ${DIFFICULTIES[activeDiff].name}${activeNight ? ' • 🌙' : ''} • ${STUDENT_CLASSES[this.engine.selectedClass].name.replace(' Student', '')}
+            </span>
+            <button class="btn-gold" id="btn-start-run" ${isClient ? 'disabled' : ''}>
+              ${isClient ? 'Waiting for Host...' : 'START COMMUTE →'}
+            </button>
+          </div>
         </div>
-      </div>`
-      : '';
-
-    panel.innerHTML = `
-      <div class="menu-header">
-        <div style="display:flex;align-items:center;gap:10px">
-          <button class="icon-btn" id="btn-menu-back">← Main Menu</button>
-          <span class="menu-brand">Għandek Ewro?</span>
+      `;
+    } else {
+      panel.className = 'menu-panel phone-app-shell';
+      const appMeta = PHONE_APP_META[this.menuTab as PhoneAppId] ?? PHONE_APP_META.inventory;
+      const now = new Date();
+      const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      panel.innerHTML = `
+        <div class="phone-status-bar">
+          <span>MELITA 5G</span>
+          <div class="phone-notch" aria-hidden="true"><span></span></div>
+          <span>${clock} • ${this.engine.saveData.stipendju} 🎓 • 🔋 88%</span>
         </div>
-        <div class="tab-bar">${tabsHtml}</div>
-        <button class="icon-btn" id="btn-menu-mute">${this.engine.saveData.muted ? '🔇' : '🔊'}</button>
-      </div>
-      <div class="menu-body" id="menu-body"></div>
-      ${footerHtml}
-    `;
+        <div class="phone-app-header">
+          <button class="icon-btn" id="btn-app-back-phone">‹ Apps</button>
+          <div class="phone-app-title-group">
+            <span class="phone-app-title-icon">${appMeta.icon}</span>
+            <div>
+              <div class="phone-app-title-name">${this.esc(appMeta.label)}</div>
+              <div class="phone-app-title-sub">${this.esc(appMeta.subtitle)}</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button class="icon-btn" id="btn-menu-mute">${this.engine.saveData.muted ? '🔇' : '🔊'}</button>
+            <button class="icon-btn" id="btn-menu-back" title="Put phone away">✕</button>
+          </div>
+        </div>
+        <div class="menu-body" id="menu-body"></div>
+        <button type="button" class="phone-home-bar-btn" id="btn-phone-home-pill" title="Back to Phone Home Screen">
+          <span class="phone-home-bar" aria-hidden="true"></span>
+        </button>
+      `;
+    }
 
     backdrop.appendChild(panel);
     this.uiRoot.appendChild(backdrop);
@@ -806,7 +835,16 @@ export class UIController {
       { passive: true }
     );
 
-    panel.querySelector('#btn-menu-back')?.addEventListener('click', () => this.engine.returnToTitle());
+    panel.querySelector('#btn-menu-back')?.addEventListener('click', () => {
+      this.reopenPhoneOnTitle = false;
+      this.engine.returnToTitle();
+    });
+    const backToPhone = () => {
+      this.reopenPhoneOnTitle = true;
+      this.engine.returnToTitle();
+    };
+    panel.querySelector('#btn-app-back-phone')?.addEventListener('click', backToPhone);
+    panel.querySelector('#btn-phone-home-pill')?.addEventListener('click', backToPhone);
     panel.querySelector('#btn-menu-mute')?.addEventListener('click', () => {
       this.engine.toggleMute();
     });

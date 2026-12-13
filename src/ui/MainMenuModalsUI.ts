@@ -1,5 +1,226 @@
 import { CHANGELOG_ENTRIES, LATEST_VERSION } from '../data/changelog';
+import { STUDENT_CLASSES } from '../data/config';
 import type { GameEngine } from '../game/GameEngine';
+
+export type PhoneAppId =
+  | 'shop'
+  | 'gamble'
+  | 'inventory'
+  | 'cooking'
+  | 'customise'
+  | 'upgrades'
+  | 'quests'
+  | 'medals'
+  | 'codex'
+  | 'unlocks'
+  | 'stats'
+  | 'changelog';
+
+export interface PhoneAppMeta {
+  id: PhoneAppId;
+  icon: string;
+  label: string;
+  subtitle: string;
+  bg: string;
+}
+
+export const PHONE_APP_META: Record<PhoneAppId, PhoneAppMeta> = {
+  shop: {
+    id: 'shop',
+    icon: '🛍️',
+    label: 'Shop',
+    subtitle: 'Maypole & Terranova',
+    bg: 'linear-gradient(145deg, #2d7fa3, #1a4e6b)',
+  },
+  gamble: {
+    id: 'gamble',
+    icon: '🎟️',
+    label: 'Gamble',
+    subtitle: 'ScratchiZ & Super 5',
+    bg: 'linear-gradient(145deg, #dfaf39, #9c6a12)',
+  },
+  inventory: {
+    id: 'inventory',
+    icon: '🎒',
+    label: 'Inventory',
+    subtitle: 'Tickets, Food & Gear',
+    bg: 'linear-gradient(145deg, #4b8f74, #285945)',
+  },
+  cooking: {
+    id: 'cooking',
+    icon: '🍳',
+    label: 'Kċina',
+    subtitle: 'Maltese Meal Prep',
+    bg: 'linear-gradient(145deg, #d96b45, #96381c)',
+  },
+  customise: {
+    id: 'customise',
+    icon: '👕',
+    label: 'Customise',
+    subtitle: 'Student Wardrobe 3D',
+    bg: 'linear-gradient(145deg, #7c67d9, #463596)',
+  },
+  upgrades: {
+    id: 'upgrades',
+    icon: '⬆️',
+    label: 'Level Up',
+    subtitle: 'Permanent Stipendju',
+    bg: 'linear-gradient(145deg, #2fb59b, #186b5b)',
+  },
+  quests: {
+    id: 'quests',
+    icon: '📋',
+    label: 'Faċendi',
+    subtitle: 'Daily & Weekly Tasks',
+    bg: 'linear-gradient(145deg, #3c8bd9, #1d518a)',
+  },
+  medals: {
+    id: 'medals',
+    icon: '🏅',
+    label: 'Medals',
+    subtitle: 'Midalji ta’ Malta',
+    bg: 'linear-gradient(145deg, #d99326, #8f570d)',
+  },
+  codex: {
+    id: 'codex',
+    icon: '📖',
+    label: 'Codex',
+    subtitle: '3D Malta Beggars',
+    bg: 'linear-gradient(145deg, #8c5c43, #523222)',
+  },
+  unlocks: {
+    id: 'unlocks',
+    icon: '🔓',
+    label: 'Unlocks',
+    subtitle: 'Weapons & Relics',
+    bg: 'linear-gradient(145deg, #c75f8a, #7d2d4e)',
+  },
+  stats: {
+    id: 'stats',
+    icon: '📊',
+    label: 'Stats',
+    subtitle: 'Commute History',
+    bg: 'linear-gradient(145deg, #4c729c, #27405e)',
+  },
+  changelog: {
+    id: 'changelog',
+    icon: '📜',
+    label: 'Updates',
+    subtitle: `Patch ${LATEST_VERSION}`,
+    bg: 'linear-gradient(145deg, #5f6f85, #344052)',
+  },
+};
+
+const PHONE_APP_ORDER: PhoneAppId[] = [
+  'shop',
+  'gamble',
+  'inventory',
+  'cooking',
+  'customise',
+  'upgrades',
+  'quests',
+  'medals',
+  'codex',
+  'unlocks',
+  'stats',
+  'changelog',
+];
+
+function getPhoneClockText(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+export function renderPhoneHomeModal(
+  uiRoot: HTMLDivElement,
+  engine: GameEngine,
+  badges: { gambleCount: number; questClaimable: number; medalClaimable: number },
+  callbacks: {
+    onOpenApp: (appId: PhoneAppId) => void;
+    onOpenSettings: () => void;
+    onOpenPlay: () => void;
+    onClose: () => void;
+  }
+): void {
+  const save = engine.saveData;
+  const clsName = STUDENT_CLASSES[engine.selectedClass]?.name.replace(' Student', '') ?? 'Student';
+
+  const badgeFor = (id: PhoneAppId): number => {
+    if (id === 'gamble') return badges.gambleCount;
+    if (id === 'quests') return badges.questClaimable;
+    if (id === 'medals') return badges.medalClaimable;
+    return 0;
+  };
+
+  const appsHtml = PHONE_APP_ORDER.map((id) => {
+    const app = PHONE_APP_META[id];
+    const b = badgeFor(id);
+    return `
+      <button type="button" class="phone-app-tile" data-phone-app="${id}" title="${esc(app.subtitle)}">
+        <div class="phone-app-squircle" style="background:${app.bg}">
+          <span>${app.icon}</span>
+          ${b > 0 ? `<span class="phone-app-badge">${b}</span>` : ''}
+        </div>
+        <span class="phone-app-label">${esc(app.label)}</span>
+      </button>
+    `;
+  }).join('');
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-overlay title-modal-overlay phone-backdrop ui-interactive';
+  backdrop.innerHTML = `
+    <div class="phone-shell" role="dialog" aria-label="Student Phone Menu">
+      <div class="phone-status-bar">
+        <span>MELITA 5G</span>
+        <div class="phone-notch" aria-hidden="true"><span></span></div>
+        <span>${getPhoneClockText()} • 🔋 88%</span>
+      </div>
+
+      <div class="phone-wallet-card">
+        <div>
+          <div class="phone-wallet-kicker">MCAST DIGITAL ID • ${esc(clsName)}</div>
+          <div class="phone-wallet-bal">${save.stipendju.toLocaleString('en-US')} 🎓 <span class="phone-wallet-sub">Stipendju</span></div>
+        </div>
+        <div class="phone-wallet-meta">
+          <span>Best Score</span>
+          <strong>${save.bestScore.toLocaleString('en-US')}</strong>
+        </div>
+      </div>
+
+      <div class="phone-app-grid">${appsHtml}</div>
+
+      <div class="phone-dock">
+        <button type="button" class="phone-dock-btn" id="btn-phone-settings" title="Game Settings">
+          <span>⚙️</span>
+          <small>Settings</small>
+        </button>
+        <button type="button" class="phone-dock-btn is-home" id="btn-phone-putaway" title="Put Away Phone (Esc)">
+          <span>📱</span>
+          <small>Put Away</small>
+        </button>
+        <button type="button" class="phone-dock-btn is-play" id="btn-phone-play" title="Start Commute">
+          <span>🚌</span>
+          <small>Play</small>
+        </button>
+      </div>
+      <div class="phone-home-bar" aria-hidden="true"></div>
+    </div>
+  `;
+  uiRoot.appendChild(backdrop);
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) callbacks.onClose();
+  });
+  backdrop.querySelector('#btn-phone-putaway')?.addEventListener('click', callbacks.onClose);
+  backdrop.querySelector('#btn-phone-settings')?.addEventListener('click', callbacks.onOpenSettings);
+  backdrop.querySelector('#btn-phone-play')?.addEventListener('click', callbacks.onOpenPlay);
+  backdrop.querySelectorAll('[data-phone-app]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const appId = (btn as HTMLElement).dataset.phoneApp as PhoneAppId | undefined;
+      if (appId) callbacks.onOpenApp(appId);
+    });
+  });
+}
 
 function esc(str: string): string {
   return String(str)
