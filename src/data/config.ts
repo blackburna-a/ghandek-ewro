@@ -50,6 +50,115 @@ export const FUN_MODE_MILESTONES: Record<FunModeId, FunModeMilestone[]> = {
   ],
 };
 
+export const FUN_BOSS_WAVE_INTERVAL_SEC = 90;
+export const FUN_BOSS_WAVE_DURATION_SEC = 20;
+
+export interface FunFishBossWaveSpec {
+  name: string;
+  fishScale: number;
+  spawnInterval: number;
+  volley: number;
+  fallDur: number;
+  impactDmg: number;
+  splashDmg: number;
+  impactRadius: number;
+}
+
+export interface FunBuildingBossWaveSpec {
+  name: string;
+  floors: number;
+  buildingScale: number;
+  spawnInterval: number;
+  volley: number;
+  warnDur: number;
+  fallDur: number;
+  damage: number;
+  hitRadius: number;
+}
+
+export function getFunBossWaveSpec(mode: 'ghal_pjacir_fish', waveNumber: number): FunFishBossWaveSpec;
+export function getFunBossWaveSpec(mode: 'ghal_pjacir_buildings', waveNumber: number): FunBuildingBossWaveSpec;
+export function getFunBossWaveSpec(mode: FunModeId, waveNumber: number): FunFishBossWaveSpec | FunBuildingBossWaveSpec;
+export function getFunBossWaveSpec(mode: FunModeId, waveNumber: number): FunFishBossWaveSpec | FunBuildingBossWaveSpec {
+  const w = Math.max(1, Math.floor(waveNumber));
+  if (mode === 'ghal_pjacir_fish') {
+    if (w === 1) {
+      return {
+        name: '🦈 Pixxispada Barrage',
+        fishScale: 2.3,
+        spawnInterval: 1.35,
+        volley: 1,
+        fallDur: 0.95,
+        impactDmg: 36,
+        splashDmg: 14,
+        impactRadius: 2.9,
+      };
+    }
+    if (w === 2) {
+      return {
+        name: '🐋 Megalampuka Deluge',
+        fishScale: 2.75,
+        spawnInterval: 1.1,
+        volley: 2,
+        fallDur: 0.88,
+        impactDmg: 42,
+        splashDmg: 17,
+        impactRadius: 3.4,
+      };
+    }
+    const extra = w - 3;
+    return {
+      name: '👑 Re tal-Baħar Tempest',
+      fishScale: Math.min(3.7, 3.1 + extra * 0.16),
+      spawnInterval: Math.max(0.62, 0.96 - extra * 0.08),
+      volley: Math.min(3, 2 + Math.floor(extra / 2)),
+      fallDur: Math.max(0.68, 0.84 - extra * 0.03),
+      impactDmg: 48 + extra * 5,
+      splashDmg: 20 + extra * 2,
+      impactRadius: Math.min(4.4, 3.7 + extra * 0.16),
+    };
+  }
+
+  if (w === 1) {
+    return {
+      name: '🏢 Portomaso Tower Drop',
+      floors: 8,
+      buildingScale: 0.78,
+      spawnInterval: 2.55,
+      volley: 1,
+      warnDur: 0.95,
+      fallDur: 1.28,
+      damage: 44,
+      hitRadius: 8.2,
+    };
+  }
+  if (w === 2) {
+    return {
+      name: '🏙️ Mercury High-Rise Collapse',
+      floors: 11,
+      buildingScale: 0.86,
+      spawnInterval: 2.15,
+      volley: 1,
+      warnDur: 0.9,
+      fallDur: 1.2,
+      damage: 52,
+      hitRadius: 8.9,
+    };
+  }
+  const extra = w - 3;
+  return {
+    name: '🏗️ Mega Development Boom',
+    floors: Math.min(18, 13 + extra * 2),
+    buildingScale: Math.min(0.98, 0.9 + extra * 0.02),
+    spawnInterval: Math.max(1.35, 1.95 - extra * 0.14),
+    volley: Math.min(2, 1 + Math.floor((extra + 1) / 2)),
+    warnDur: Math.max(0.74, 0.88 - extra * 0.03),
+    fallDur: Math.max(0.96, 1.15 - extra * 0.04),
+    damage: 58 + extra * 6,
+    hitRadius: Math.min(9.8, 9.2 + extra * 0.15),
+  };
+}
+
 export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   late_5m: {
     id: 'late_5m',

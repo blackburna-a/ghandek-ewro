@@ -21,7 +21,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'Added Co-op revive shockwaves, cross-beam flashlight reactions, and a Boss Trophy cabinet inside Mowbajl.',
       'Added a co-op-only old man selling roses who offers a massive party-wide blessing at a steep cost.',
       'Added L-Aħħar Ċans and Ħajja Żejda survival upgrades to the Level Up menu.',
-      'Added two Għal pjaċir dodge-survival modes with passive-only upgrades and unlockable Angler & Construction Worker classes.',
+      'Added two Għal pjaċir dodge-survival modes featuring escalating boss waves of giant fish and towering skyscrapers, passive-only upgrades, and unlockable Angler & Construction Worker classes.',
       'Fixed timed boss extraction pacing, dish selection live sync, and mobile portrait touch button spacing.',
     ],
   },

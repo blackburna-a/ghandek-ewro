@@ -561,6 +561,8 @@ export class ClientMirror {
           scale: ev.scale,
           warnDur: ev.warnDur,
           fallDur: ev.fallDur,
+          floors: ev.floors,
+          isBoss: ev.isBoss,
         });
       } else if (ev.kind === 'festa_nuke') {
         this.effects.spawnFestaFireworksNuke(ev.x, ev.z);
@@ -568,7 +570,10 @@ export class ClientMirror {
         this.effects.setWeatherVisual(ev.event, ev.isNight);
         onWeatherChanged?.(ev.event, ev.isNight);
       } else if (ev.kind === 'fish_drop') {
-        this.effects.spawnFallingFish(ev.x, ev.z, undefined, ev.fallDur);
+        this.effects.spawnFallingFish(ev.x, ev.z, undefined, ev.fallDur, {
+          scale: ev.scale,
+          isBoss: ev.isBoss,
+        });
       } else if (ev.kind === 'oz_sofra_spawn') {
         if (!this.ozSofraMesh) {
           this.ozSofraMesh = createOzSofraStallMesh();

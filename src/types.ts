@@ -893,13 +893,13 @@ export type NetEvent =
   | { kind: 'pillar'; x: number; z: number; color: number; radius: number; height: number; duration: number }
   | { kind: 'slash'; x: number; z: number; facing: number; radius: number; color: number; sweepAngle: number; duration: number }
   | { kind: 'karozzin_stampede'; x: number; z: number; dirX: number; dirZ: number }
-  | { kind: 'apartment_drop'; x: number; z: number; scale?: number; warnDur?: number; fallDur?: number }
+  | { kind: 'apartment_drop'; x: number; z: number; scale?: number; warnDur?: number; fallDur?: number; floors?: number; isBoss?: boolean }
   | { kind: 'festa_nuke'; x: number; z: number }
   | { kind: 'shake'; amount: number }
   | { kind: 'pickupBanner'; title: string; subtitle: string; theme: PickupBannerTheme }
   | { kind: 'announcement'; title: string; subtitle: string }
   | { kind: 'weather'; event: WeatherEventKind; duration: number; isNight: boolean }
-  | { kind: 'fish_drop'; x: number; z: number; fallDur?: number }
+  | { kind: 'fish_drop'; x: number; z: number; fallDur?: number; scale?: number; isBoss?: boolean }
   | { kind: 'oz_sofra_spawn'; x: number; z: number }
   | { kind: 'oz_sofra_dismiss' }
   | { kind: 'flower_seller_spawn'; x: number; z: number }
@@ -1030,6 +1030,13 @@ export interface SnapshotHazard {
   radius: number;
 }
 
+export interface FunBossWaveSnapshot {
+  name: string;
+  remainingSec: number;
+  totalSec: number;
+  waveNumber: number;
+}
+
 export interface WorldSnapshot {
   elapsedSec: number;
   zoneIndex: number;
@@ -1049,6 +1056,7 @@ export interface WorldSnapshot {
   itemsMaxed?: boolean;
   weatherEvent?: WeatherEventKind;
   weatherTimer?: number;
+  funBossWave?: FunBossWaveSnapshot | null;
   ozSofra?: SnapshotVendor | null;
   flowerSeller?: SnapshotVendor | null;
   tmCheckpoint?: SnapshotVendor | null;

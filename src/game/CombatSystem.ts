@@ -7,6 +7,7 @@ import type {
   ClassId,
   ClientInputPacket,
   EliteModifierId,
+  FunBossWaveSnapshot,
   LobbyMember,
   MiniObjectiveKind,
   MiniObjectiveSnapshot,
@@ -20,7 +21,16 @@ import type {
   WeatherEventKind,
 } from '../types';
 import { BEGGARS, SHARED_BUS_PHRASES } from '../data/beggars';
-import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES, isFunSurvivalMode, isWeaponUnlocked } from '../data/config';
+import {
+  BASE_PLAYER_STATS,
+  DIFFICULTIES,
+  FUN_BOSS_WAVE_DURATION_SEC,
+  FUN_BOSS_WAVE_INTERVAL_SEC,
+  STUDENT_CLASSES,
+  getFunBossWaveSpec,
+  isFunSurvivalMode,
+  isWeaponUnlocked,
+} from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
 import { COOP_CALLOUTS, ELITE_MODIFIERS } from '../data/roguelike';
 import { WEAPONS } from '../data/upgrades';
@@ -207,6 +217,10 @@ export class CombatSystem {
   private fishDropTimer = 0;
   private funHazardTimer = 0;
   private funWeatherStarted = false;
+  private funBossWaveIndex = 0;
+  private funBossWaveTimer = 0;
+  private funBossWaveSpawnTimer = 0;
+  private funBossWaveName = '';
   private harbourWaveTimer = 4.5;
   private attackFireCount = 0;
   private brawlerRefreshTimer = 0;
@@ -229,6 +243,7 @@ export class CombatSystem {
     damagesPlayers?: boolean;
     radius?: number;
     damage?: number;
+    isBoss?: boolean;
   }[] = [];
 
   private arena: GameArena;
@@ -414,6 +429,10 @@ export class CombatSystem {
     this.fishDropTimer = 0;
     this.funHazardTimer = 0.6;
     this.funWeatherStarted = false;
+    this.funBossWaveIndex = Math.floor(run.elapsedSec / FUN_BOSS_WAVE_INTERVAL_SEC);
+    this.funBossWaveTimer = 0;
+    this.funBossWaveSpawnTimer = 0;
+    this.funBossWaveName = '';
     this.harbourWaveTimer = 4.5;
     this.hostFishSplashCooldown = 0;
     this.attackFireCount = 0;
@@ -680,6 +699,22 @@ export class CombatSystem {
       z: this.activeVendor.z,
       timeLeft: this.activeVendor.timeLeft,
     };
+  }
+
+  getFunBossWaveSnapshot(): FunBossWaveSnapshot | null {
+    if (this.funBossWaveTimer <= 0 || !this.funBossWaveName) return null;
+    return {
+      name: this.funBossWaveName,
+      remainingSec: Math.round(this.funBossWaveTimer * 10) / 10,
+      totalSec: FUN_BOSS_WAVE_DURATION_SEC,
+      waveNumber: Math.max(1, this.funBossWaveIndex),
+    };
+  }
+
+  getNextFunBossWaveSeconds(elapsedSec: number): number {
+    if (this.funBossWaveTimer > 0) return 0;
+    const nextAt = (this.funBossWaveIndex + 1) * FUN_BOSS_WAVE_INTERVAL_SEC;
+    return Math.max(0, Math.ceil(nextAt - elapsedSec));
   }
 
   dismissVendor(saidThanks = false): void {
@@ -1801,17 +1836,18 @@ export class CombatSystem {
         this.sound.playBuildingCrash();
         this.emitNetEvent({ kind: 'sfx', sound: 'buildingCrash' });
         if (ap.damagesPlayers) {
-          this.emitShake(1.05);
+          this.emitShake(ap.isBoss ? 1.85 : 1.05);
           const hitRadius = ap.radius ?? 5.8;
           const hitDamage = ap.damage ?? 36;
+          const crushLabel = ap.isBoss ? '🏙️ SKYSCRAPER CRUSH!' : '🏗️ CRUSHED!';
           if (!this.playerDowned && Math.hypot(this.playerX - ap.x, this.playerZ - ap.z) <= hitRadius) {
             this.damagePlayer(hitDamage, run, false);
-            this.emitFloatText(this.playerX, 2.35, this.playerZ, '🏗️ CRUSHED!', 'crit');
+            this.emitFloatText(this.playerX, 2.35, this.playerZ, crushLabel, 'crit');
           }
           for (const cp of this.coopPeers.values()) {
             if (!cp.downed && Math.hypot(cp.x - ap.x, cp.z - ap.z) <= hitRadius) {
               this.damagePeer(cp, hitDamage, false, run.nightMode);
-              this.emitFloatText(cp.x, 2.35, cp.z, '🏗️ CRUSHED!', 'crit');
+              this.emitFloatText(cp.x, 2.35, cp.z, crushLabel, 'crit');
             }
           }
         } else {
@@ -1852,6 +1888,27 @@ export class CombatSystem {
     }
     if (targets.length === 0) targets.push({ x: this.playerX, z: this.playerZ });
 
+    if (this.funBossWaveTimer <= 0 && run.elapsedSec >= (this.funBossWaveIndex + 1) * FUN_BOSS_WAVE_INTERVAL_SEC) {
+      this.funBossWaveIndex += 1;
+      this.funBossWaveTimer = FUN_BOSS_WAVE_DURATION_SEC;
+      this.funBossWaveSpawnTimer = 0.45;
+      const spec =
+        run.gameMode === 'ghal_pjacir_fish'
+          ? getFunBossWaveSpec('ghal_pjacir_fish', this.funBossWaveIndex)
+          : getFunBossWaveSpec('ghal_pjacir_buildings', this.funBossWaveIndex);
+      this.funBossWaveName = spec.name;
+      this.sound.playBossHorn();
+      this.emitNetEvent({ kind: 'sfx', sound: 'bossHorn' });
+      this.emitShake(0.8);
+      this.callbacks.onAnnouncement(`⚠️ BOSS WAVE #${this.funBossWaveIndex}`, spec.name);
+    } else if (this.funBossWaveTimer > 0) {
+      this.funBossWaveTimer = Math.max(0, this.funBossWaveTimer - dt);
+      this.funBossWaveSpawnTimer -= dt;
+      if (this.funBossWaveTimer === 0) {
+        this.callbacks.onAnnouncement('✅ Boss Wave Survived!', '');
+      }
+    }
+
     if (run.gameMode === 'ghal_pjacir_fish') {
       if (!this.funWeatherStarted || run.weatherEvent !== 'fish_rain') {
         this.funWeatherStarted = true;
@@ -1865,15 +1922,17 @@ export class CombatSystem {
       }
 
       const interval = Math.max(0.06, 0.78 * Math.pow(0.76, mins));
+      const effInterval = this.funBossWaveTimer > 0 ? interval * 1.35 : interval;
       const volley = Math.min(6, Math.max(1, Math.floor(Math.pow(1.22, mins))));
       const fallDur = Math.max(0.45, 0.92 - mins * 0.045);
       const impactDmg = Math.round(20 + mins * 2.5);
       const splashDmg = 8 + Math.floor(mins * 0.8);
       const fishCap = isMobile ? 42 : 70;
+      const bossSpec = getFunBossWaveSpec('ghal_pjacir_fish', Math.max(1, this.funBossWaveIndex));
 
       this.funHazardTimer -= dt;
       if (this.funHazardTimer <= 0 && this.effects.getFallingFishCount() < fishCap) {
-        this.funHazardTimer = interval;
+        this.funHazardTimer = effInterval;
         for (let v = 0; v < volley; v++) {
           if (this.effects.getFallingFishCount() >= fishCap) break;
           const anchor = run.rng.pick(targets);
@@ -1902,14 +1961,48 @@ export class CombatSystem {
         }
       }
 
+      if (this.funBossWaveTimer > 0 && this.funBossWaveSpawnTimer <= 0 && this.effects.getFallingFishCount() < fishCap + 6) {
+        this.funBossWaveSpawnTimer = bossSpec.spawnInterval;
+        for (let bv = 0; bv < bossSpec.volley; bv++) {
+          const anchor = run.rng.pick(targets);
+          const bx = bv === 0 ? run.rng.range(-3.5, 3.5) : run.rng.range(-10.5, 10.5);
+          const bz = bv === 0 ? run.rng.range(-3.2, 3.2) : run.rng.range(-9.5, 9.5);
+          const pos = this.arena.constrainPoint(anchor.x + bx, anchor.z + bz, 1.4, run.zoneIndex);
+          const onBossImpact = (fx: number, fz: number): void => {
+            this.emitShake(0.7);
+            if (!this.playerDowned && Math.hypot(this.playerX - fx, this.playerZ - fz) < bossSpec.impactRadius) {
+              this.damagePlayer(bossSpec.impactDmg, run, false);
+              this.emitFloatText(this.playerX, 2.5, this.playerZ, '🦈 MEGA FISH HIT!', 'crit');
+            }
+            for (const cp of this.coopPeers.values()) {
+              if (!cp.downed && Math.hypot(cp.x - fx, cp.z - fz) < bossSpec.impactRadius) {
+                this.damagePeer(cp, bossSpec.impactDmg, false, run.nightMode);
+              }
+            }
+          };
+          this.effects.spawnFallingFish(pos.x, pos.z, onBossImpact, bossSpec.fallDur, {
+            scale: bossSpec.fishScale,
+            isBoss: true,
+          });
+          this.emitNetEvent({
+            kind: 'fish_drop',
+            x: pos.x,
+            z: pos.z,
+            fallDur: bossSpec.fallDur,
+            scale: bossSpec.fishScale,
+            isBoss: true,
+          });
+        }
+      }
+
       const activeFish = this.effects.getActiveFlappingFish();
       if (activeFish.length > 0) {
         if (!this.playerDowned && this.hostFishSplashCooldown <= 0) {
           for (const ff of activeFish) {
-            if (Math.hypot(this.playerX - ff.x, this.playerZ - ff.z) < 1.35) {
+            if (Math.hypot(this.playerX - ff.x, this.playerZ - ff.z) < ff.radius) {
               this.hostFishSplashCooldown = 0.85;
-              this.damagePlayer(splashDmg, run, false);
-              this.emitFloatText(this.playerX, 2.2, this.playerZ, '🐟 SPLASH!', 'crit');
+              this.damagePlayer(ff.isBoss ? bossSpec.splashDmg : splashDmg, run, false);
+              this.emitFloatText(this.playerX, 2.2, this.playerZ, ff.isBoss ? '🦈 BIG SPLASH!' : '🐟 SPLASH!', 'crit');
               break;
             }
           }
@@ -1917,9 +2010,9 @@ export class CombatSystem {
         for (const cp of this.coopPeers.values()) {
           if (cp.downed || cp.fishSplashCooldown > 0) continue;
           for (const ff of activeFish) {
-            if (Math.hypot(cp.x - ff.x, cp.z - ff.z) < 1.35) {
+            if (Math.hypot(cp.x - ff.x, cp.z - ff.z) < ff.radius) {
               cp.fishSplashCooldown = 0.85;
-              this.damagePeer(cp, splashDmg, false, run.nightMode);
+              this.damagePeer(cp, ff.isBoss ? bossSpec.splashDmg : splashDmg, false, run.nightMode);
               break;
             }
           }
@@ -1928,8 +2021,9 @@ export class CombatSystem {
       return;
     }
 
-    // Għal pjaċir: Xita tal-Blokki (exponentially escalating falling apartment hazards)
+    // Għal pjaċir: Xita tal-Blokki (exponentially escalating falling apartment hazards + Boss Towers)
     const interval = Math.max(0.28, 2.6 * Math.pow(0.8, mins));
+    const effInterval = this.funBossWaveTimer > 0 ? interval * 1.65 : interval;
     const volley = Math.min(4, Math.max(1, Math.floor(Math.pow(1.15, mins))));
     const warnDur = Math.max(0.25, 0.65 - mins * 0.04);
     const fallDur = Math.max(0.72, 1.15 - mins * 0.043);
@@ -1940,7 +2034,7 @@ export class CombatSystem {
 
     this.funHazardTimer -= dt;
     if (this.funHazardTimer <= 0 && this.effects.getApartmentCount() < aptCap) {
-      this.funHazardTimer = interval;
+      this.funHazardTimer = effInterval;
       const placed: { x: number; z: number }[] = [];
       for (let v = 0; v < volley; v++) {
         if (this.effects.getApartmentCount() >= aptCap) break;
@@ -1960,6 +2054,47 @@ export class CombatSystem {
           damagesPlayers: true,
           radius: hitRadius,
           damage: dmg,
+        });
+      }
+    }
+
+    if (this.funBossWaveTimer > 0 && this.funBossWaveSpawnTimer <= 0 && this.effects.getApartmentCount() < aptCap + 4) {
+      const bossSpec = getFunBossWaveSpec('ghal_pjacir_buildings', Math.max(1, this.funBossWaveIndex));
+      this.funBossWaveSpawnTimer = bossSpec.spawnInterval;
+      const bossPlaced: { x: number; z: number }[] = [];
+      for (let bv = 0; bv < bossSpec.volley; bv++) {
+        const anchor = run.rng.pick(targets);
+        const rx = bv === 0 ? run.rng.range(-3.6, 3.6) : run.rng.range(-11.5, 11.5);
+        const rz = bv === 0 ? run.rng.range(-3.6, 3.6) : run.rng.range(-10.5, 10.5);
+        const pos = this.arena.constrainPoint(anchor.x + rx, anchor.z + rz, 2.2, run.zoneIndex);
+        if (bossPlaced.some((p) => Math.hypot(p.x - pos.x, p.z - pos.z) < 8.5)) continue;
+        bossPlaced.push(pos);
+        this.effects.spawnApartmentDrop(pos.x, pos.z, {
+          scale: bossSpec.buildingScale,
+          warnDur: bossSpec.warnDur,
+          fallDur: bossSpec.fallDur,
+          floors: bossSpec.floors,
+          isBoss: true,
+        });
+        this.emitNetEvent({
+          kind: 'apartment_drop',
+          x: pos.x,
+          z: pos.z,
+          scale: bossSpec.buildingScale,
+          warnDur: bossSpec.warnDur,
+          fallDur: bossSpec.fallDur,
+          floors: bossSpec.floors,
+          isBoss: true,
+        });
+        this.pendingApartments.push({
+          x: pos.x,
+          z: pos.z,
+          timer: bossSpec.warnDur + bossSpec.fallDur,
+          ownerId: this.hostId,
+          damagesPlayers: true,
+          radius: bossSpec.hitRadius,
+          damage: bossSpec.damage,
+          isBoss: true,
         });
       }
     }

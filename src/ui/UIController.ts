@@ -26,6 +26,7 @@ import {
 } from '../data/beggars';
 import {
   DIFFICULTIES,
+  FUN_BOSS_WAVE_INTERVAL_SEC,
   FUN_MODE_MILESTONES,
   type FunModeId,
   GAME_MODES,
@@ -2778,10 +2779,19 @@ export class UIController {
       }
     }
 
+    const funBoss = isFunSurvivalMode(run.gameMode)
+      ? this.engine.net.role === 'client'
+        ? (this.engine.clientMirror.latestSnapshot?.funBossWave ?? null)
+        : this.engine.combat.getFunBossWaveSnapshot()
+      : null;
+
     if (this.hudWeatherBanner) {
       if (isFunSurvivalMode(run.gameMode)) {
         this.hudWeatherBanner.style.display = 'inline-block';
-        if (run.gameMode === 'ghal_pjacir_fish') {
+        if (funBoss) {
+          this.hudWeatherBanner.className = 'hud-weather-banner is-heat';
+          this.hudWeatherBanner.textContent = `⚠️ ${funBoss.name.toUpperCase()} • ${Math.max(1, Math.ceil(funBoss.remainingSec))}s`;
+        } else if (run.gameMode === 'ghal_pjacir_fish') {
           this.hudWeatherBanner.className = 'hud-weather-banner is-fish';
           this.hudWeatherBanner.textContent = '🐟 XITA TAL-ĦUT • DODGE!';
         } else {
@@ -2849,9 +2859,17 @@ export class UIController {
       if (isFunSurvivalMode(run.gameMode)) {
         this.hudTimerText.textContent = `${this.formatClock(elapsed)} (GĦAL PJAĊIR)`;
         const nextMs = FUN_MODE_MILESTONES[run.gameMode].find((m) => run.elapsedSec < m.timeSec);
-        this.hudWaveText.textContent = nextMs
-          ? `Next Unlock: ${this.formatClock(nextMs.timeSec)} (${nextMs.label})`
-          : '🏆 10m Class Unlocked! Keep Surviving!';
+        if (funBoss) {
+          this.hudWaveText.textContent = `⚠️ ${funBoss.name} • ${Math.max(1, Math.ceil(funBoss.remainingSec))}s`;
+        } else {
+          const nextBossIn =
+            this.engine.net.role === 'client'
+              ? Math.max(0, FUN_BOSS_WAVE_INTERVAL_SEC - (Math.floor(run.elapsedSec) % FUN_BOSS_WAVE_INTERVAL_SEC))
+              : this.engine.combat.getNextFunBossWaveSeconds(run.elapsedSec);
+          this.hudWaveText.textContent = nextMs
+            ? `Next Unlock: ${this.formatClock(nextMs.timeSec)} (${nextMs.label}) • Boss ${this.formatClock(nextBossIn)}`
+            : `🏆 10m Class Unlocked! • Boss ${this.formatClock(nextBossIn)}`;
+        }
       } else {
         if (run.endlessMode || run.targetDurationSec <= 0) {
           this.hudTimerText.textContent = `${this.formatClock(elapsed)} (ENDLESS)`;
@@ -2884,7 +2902,11 @@ export class UIController {
         ? this.engine.clientMirror.latestSnapshot?.beggars.find((b) => b.type.startsWith('boss_'))
         : null;
     if (this.hudBossWrap && this.hudBossName && this.hudBossFill) {
-      if (boss) {
+      if (funBoss) {
+        this.hudBossWrap.style.display = 'block';
+        this.hudBossName.textContent = `⚠️ BOSS WAVE #${funBoss.waveNumber} — ${funBoss.name} • ${Math.max(1, Math.ceil(funBoss.remainingSec))}s`;
+        this.hudBossFill.style.width = `${Math.max(0, Math.min(100, (funBoss.remainingSec / Math.max(1, funBoss.totalSec)) * 100)).toFixed(1)}%`;
+      } else if (boss) {
         this.hudBossWrap.style.display = 'block';
         this.hudBossName.textContent = `${boss.def.name} (${boss.def.title})`;
         this.hudBossFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100).toFixed(1)}%`;

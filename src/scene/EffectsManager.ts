@@ -872,6 +872,8 @@ interface ApartmentDropEffect {
   x: number;
   z: number;
   scale: number;
+  startY: number;
+  isBoss: boolean;
   elapsed: number;
   warnDur: number;
   fallDur: number;
@@ -916,6 +918,9 @@ export class EffectsManager {
     ring: THREE.Mesh;
     x: number;
     z: number;
+    scale: number;
+    isBoss: boolean;
+    splashRadius: number;
     elapsed: number;
     fallDur: number;
     flapDur: number;
@@ -1830,13 +1835,21 @@ export class EffectsManager {
     });
   }
 
-  /** Drops a 4-storey Maltese limestone apartment block slowly so players see it descend & slam before crumbling for 2s. */
-  spawnApartmentDrop(x: number, z: number, opts?: { scale?: number; warnDur?: number; fallDur?: number }): void {
+  /** Drops a Maltese limestone apartment block (or taller high-rise boss tower) before crumbling into debris. */
+  spawnApartmentDrop(
+    x: number,
+    z: number,
+    opts?: { scale?: number; warnDur?: number; fallDur?: number; floors?: number; isBoss?: boolean }
+  ): void {
     const scale = opts?.scale ?? 1;
+    const floors = Math.max(4, Math.round(opts?.floors ?? 4));
+    const isBoss = Boolean(opts?.isBoss || floors > 4);
     const warnDur = opts?.warnDur ?? 0.35;
     const fallDur = opts?.fallDur ?? 1.15;
-    const landHoldDur = scale < 0.8 ? 0.2 : 0.35;
-    const debrisDur = scale < 0.8 ? 1.3 : 2.0;
+    const landHoldDur = isBoss ? 0.3 : scale < 0.8 ? 0.2 : 0.35;
+    const debrisDur = isBoss ? 2.1 : scale < 0.8 ? 1.3 : 2.0;
+    const blockH = floors === 4 ? 13.5 : floors * 3.25;
+    const startY = 20 + Math.max(0, floors - 4) * 2.2;
 
     const group = new THREE.Group();
     group.position.set(x, 0, z);
@@ -1844,15 +1857,29 @@ export class EffectsManager {
 
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(9.6, 11.4, 36),
-      new THREE.MeshBasicMaterial({ color: PALETTE.DANGER_RED, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      new THREE.MeshBasicMaterial({
+        color: isBoss ? PALETTE.EURO_GOLD : PALETTE.DANGER_RED,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: isBoss ? 0.92 : 0.85,
+      })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.08;
+    if (isBoss) {
+      const innerWarn = new THREE.Mesh(
+        new THREE.CircleGeometry(9.5, 32),
+        new THREE.MeshBasicMaterial({ color: PALETTE.DANGER_RED, transparent: true, opacity: 0.2, depthWrite: false })
+      );
+      innerWarn.rotation.x = -Math.PI / 2;
+      innerWarn.position.y = -0.02;
+      ring.add(innerWarn);
+    }
     group.add(ring);
 
     const shadowDisc = new THREE.Mesh(
       new THREE.CircleGeometry(6.2, 24),
-      new THREE.MeshBasicMaterial({ color: 0x090d14, transparent: true, opacity: 0.45, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0x090d14, transparent: true, opacity: isBoss ? 0.56 : 0.45, depthWrite: false })
     );
     shadowDisc.rotation.x = -Math.PI / 2;
     shadowDisc.position.y = 0.05;
@@ -1860,20 +1887,24 @@ export class EffectsManager {
     group.add(shadowDisc);
 
     const building = new THREE.Group();
-    building.position.y = 20;
+    building.position.y = startY;
     const stone = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.82 });
     const balconyMat = new THREE.MeshStandardMaterial({ color: PALETTE.BALCONY_GREEN, roughness: 0.65 });
+    const terracottaMat = new THREE.MeshStandardMaterial({ color: PALETTE.TERRACOTTA, roughness: 0.65 });
     const glassMat = new THREE.MeshStandardMaterial({ color: PALETTE.HARBOUR_BLUE, metalness: 0.35, roughness: 0.25 });
     const tankMat = new THREE.MeshStandardMaterial({ color: PALETTE.DARK_INK, roughness: 0.7 });
     const craneMat = new THREE.MeshStandardMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.45 });
 
-    const block = new THREE.Mesh(new THREE.BoxGeometry(9.6, 13.5, 8.2), stone);
-    block.position.y = 6.75;
+    const block = new THREE.Mesh(new THREE.BoxGeometry(9.6, blockH, 8.2), stone);
+    block.position.y = blockH * 0.5;
     building.add(block);
 
-    for (const floorY of [3.2, 6.4, 9.6, 12.2]) {
+    const floorStep = (blockH - 2.2) / Math.max(1, floors);
+    for (let f = 0; f < floors; f++) {
+      const floorY = 2.6 + f * floorStep;
+      const bMat = isBoss && f % 2 === 1 ? terracottaMat : balconyMat;
       for (const side of [-1, 1]) {
-        const gal = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.9, 1.0), balconyMat);
+        const gal = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.9, 1.0), bMat);
         gal.position.set(side * 2.2, floorY, 4.4);
         const galBack = gal.clone();
         galBack.position.z = -4.4;
@@ -1884,13 +1915,31 @@ export class EffectsManager {
       building.add(win);
     }
 
+    if (isBoss) {
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(10.1, 1.15, 8.7), terracottaMat);
+      crown.position.y = blockH + 0.55;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(10.35, 0.35, 8.95), craneMat);
+      trim.position.y = blockH + 1.2;
+      building.add(crown, trim);
+    }
+
+    const roofBaseY = isBoss ? blockH + 1.35 : blockH;
     const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.4, 12), tankMat);
-    tank.position.set(-2.5, 14.2, -1.5);
-    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.8, 0.45), craneMat);
-    mast.position.set(2.4, 15.4, 1.2);
-    const jib = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.42, 0.42), craneMat);
-    jib.position.set(0.2, 17.2, 1.2);
+    tank.position.set(-2.5, roofBaseY + 0.7, -1.5);
+    const mastH = isBoss ? 5.6 : 3.8;
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.48, mastH, 0.48), craneMat);
+    mast.position.set(2.4, roofBaseY + mastH * 0.5, 1.2);
+    const jib = new THREE.Mesh(new THREE.BoxGeometry(isBoss ? 8.2 : 6.5, 0.45, 0.45), craneMat);
+    jib.position.set(0.2, roofBaseY + mastH, 1.2);
     building.add(tank, mast, jib);
+    if (isBoss) {
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.55, 8, 6),
+        new THREE.MeshBasicMaterial({ color: PALETTE.DANGER_RED })
+      );
+      beacon.position.set(2.4, roofBaseY + mastH + 0.6, 1.2);
+      building.add(beacon);
+    }
 
     group.add(building);
     this.root.add(group);
@@ -1904,6 +1953,8 @@ export class EffectsManager {
       x,
       z,
       scale,
+      startY,
+      isBoss,
       elapsed: 0,
       warnDur,
       fallDur,
@@ -1961,33 +2012,68 @@ export class EffectsManager {
     for (const w of this.heatWisps) w.visible = showHeat;
   }
 
-  /** World-space positions of landed flapping fish currently hazarding the floor. */
-  getActiveFlappingFish(): { x: number; z: number }[] {
-    const out: { x: number; z: number }[] = [];
+  /** World-space positions and hit radii of landed flapping fish currently hazarding the floor. */
+  getActiveFlappingFish(): { x: number; z: number; radius: number; isBoss: boolean }[] {
+    const out: { x: number; z: number; radius: number; isBoss: boolean }[] = [];
     for (const ff of this.fallingFish) {
       if (ff.impacted) {
-        out.push({ x: ff.x, z: ff.z });
+        out.push({ x: ff.x, z: ff.z, radius: ff.splashRadius, isBoss: ff.isBoss });
       }
     }
     return out;
   }
 
-  /** Drops a 3D Mediterranean fish from storm clouds that splashes on impact and flaps on the ground for 3.5s. */
-  spawnFallingFish(x: number, z: number, onImpact?: (fx: number, fz: number) => void, fallDur = 0.85): void {
+  /** Drops a 3D Mediterranean fish (or giant boss fish) from storm clouds that splashes on impact and flaps on the ground. */
+  spawnFallingFish(
+    x: number,
+    z: number,
+    onImpact?: (fx: number, fz: number) => void,
+    fallDur = 0.85,
+    opts?: { scale?: number; isBoss?: boolean }
+  ): void {
+    const scale = opts?.scale ?? 1;
+    const isBoss = Boolean(opts?.isBoss || scale > 1.35);
+    const splashRadius = isBoss ? 1.35 * Math.max(1.3, scale * 0.72) : 1.35;
+
     const group = new THREE.Group();
     group.position.set(x, 0, z);
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.85, 1.15, 20),
-      new THREE.MeshBasicMaterial({ color: 0x57c8ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      new THREE.RingGeometry(0.85 * scale, 1.18 * scale, isBoss ? 28 : 20),
+      new THREE.MeshBasicMaterial({
+        color: isBoss ? PALETTE.DANGER_RED : 0x57c8ff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: isBoss ? 0.92 : 0.85,
+      })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
+    if (isBoss) {
+      const inner = new THREE.Mesh(
+        new THREE.CircleGeometry(0.85 * scale, 24),
+        new THREE.MeshBasicMaterial({ color: PALETTE.EURO_GOLD, transparent: true, opacity: 0.2, depthWrite: false })
+      );
+      inner.rotation.x = -Math.PI / 2;
+      inner.position.y = -0.01;
+      ring.add(inner);
+    }
 
     const fishMesh = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x7cb8e0, metalness: 0.35, roughness: 0.35, flatShading: true });
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: isBoss ? 0x1b4b72 : 0x7cb8e0,
+      metalness: isBoss ? 0.45 : 0.35,
+      roughness: 0.35,
+      flatShading: true,
+    });
     const bellyMat = new THREE.MeshStandardMaterial({ color: 0xe6f2fa, roughness: 0.45, flatShading: true });
-    const finMat = new THREE.MeshStandardMaterial({ color: 0x3b6d8c, roughness: 0.65, flatShading: true });
+    const finMat = new THREE.MeshStandardMaterial({
+      color: isBoss ? PALETTE.EURO_GOLD : 0x3b6d8c,
+      emissive: isBoss ? 0x7a5408 : 0x000000,
+      emissiveIntensity: isBoss ? 0.4 : 0,
+      roughness: isBoss ? 0.4 : 0.65,
+      flatShading: true,
+    });
 
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.28, 7, 6), bodyMat);
     body.scale.set(0.65, 0.72, 1.85);
@@ -1997,10 +2083,25 @@ export class EffectsManager {
     tail.rotation.x = Math.PI / 2;
     tail.scale.set(0.35, 1, 1);
     tail.position.z = -0.62;
-    const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 4), finMat);
-    dorsal.position.set(0, 0.22, -0.05);
+    const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.11, isBoss ? 0.36 : 0.24, 4), finMat);
+    dorsal.position.set(0, isBoss ? 0.28 : 0.22, -0.05);
     fishMesh.add(body, belly, tail, dorsal);
-    fishMesh.position.y = 22;
+
+    if (isBoss) {
+      const bill = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.75, 5), finMat);
+      bill.rotation.x = Math.PI / 2;
+      bill.position.set(0, 0.02, 0.72);
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
+      for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 5), eyeMat);
+        eye.position.set(side * 0.14, 0.08, 0.34);
+        fishMesh.add(eye);
+      }
+      fishMesh.add(bill);
+    }
+
+    fishMesh.scale.setScalar(scale);
+    fishMesh.position.y = isBoss ? 28 : 22;
     fishMesh.rotation.x = Math.PI * 0.45;
     fishMesh.rotation.y = Math.random() * Math.PI * 2;
 
@@ -2012,9 +2113,12 @@ export class EffectsManager {
       ring,
       x,
       z,
+      scale,
+      isBoss,
+      splashRadius,
       elapsed: 0,
       fallDur,
-      flapDur: 3.5,
+      flapDur: isBoss ? 4.2 : 3.5,
       impacted: false,
       onImpact,
     });
@@ -2354,12 +2458,12 @@ export class EffectsManager {
       const crumbleT = slamT + ap.landHoldDur;
 
       if (t < ap.warnDur) {
-        ap.building.position.y = 20;
+        ap.building.position.y = ap.startY;
         ap.ring.scale.setScalar(0.85 + Math.sin(t * 28) * 0.12);
         ap.shadowDisc.scale.setScalar(0.35 + (t / ap.warnDur) * 0.15);
       } else if (t < slamT) {
         const u = (t - ap.warnDur) / ap.fallDur;
-        ap.building.position.y = 20 * (1 - u * u);
+        ap.building.position.y = ap.startY * (1 - u * u);
         ap.ring.scale.setScalar(1.0 + u * 0.08);
         ap.shadowDisc.scale.setScalar(0.5 + u * 0.65);
       } else {
@@ -2367,9 +2471,10 @@ export class EffectsManager {
           ap.impacted = true;
           ap.ring.visible = false;
           ap.building.position.y = 0;
-          this.spawnShockDome(ap.x, ap.z, PALETTE.LIMESTONE, 13.5 * ap.scale, 0.62, false);
-          this.spawnRing(ap.x, ap.z, PALETTE.EURO_GOLD, 1.5 * ap.scale, 14.0 * ap.scale, 0.55, false);
-          this.spawnBurst(ap.x, 1.4 * ap.scale, ap.z, PALETTE.WARM_CREAM, 26, 13.0 * ap.scale, false);
+          const burstMult = ap.isBoss ? ap.scale * 1.25 : ap.scale;
+          this.spawnShockDome(ap.x, ap.z, ap.isBoss ? PALETTE.TERRACOTTA : PALETTE.LIMESTONE, 13.5 * burstMult, 0.62, false);
+          this.spawnRing(ap.x, ap.z, PALETTE.EURO_GOLD, 1.5 * burstMult, 14.0 * burstMult, 0.55, false);
+          this.spawnBurst(ap.x, 1.4 * burstMult, ap.z, PALETTE.WARM_CREAM, ap.isBoss ? 34 : 26, 13.0 * burstMult, false);
 
           // Spawn thick billowing surrounding limestone dust fog clouds on touchdown
           for (let d = 0; d < 18; d++) {
@@ -2411,11 +2516,12 @@ export class EffectsManager {
           ap.building.visible = false;
           ap.shadowDisc.visible = false;
 
-          // Spawn 24 tumbling rubble chunks (limestone, balcony green, terracotta) with 2.0s lifespan
+          // Spawn tumbling rubble chunks (more & taller for skyscraper boss drops) with 2.0s lifespan
           const colors = [PALETTE.LIMESTONE, PALETTE.LIMESTONE_WARM, PALETTE.BALCONY_GREEN, PALETTE.TERRACOTTA];
           const chunkMats = colors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }));
-          for (let k = 0; k < 24; k++) {
-            const ang = (k / 24) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+          const chunkCount = ap.isBoss ? 32 : 24;
+          for (let k = 0; k < chunkCount; k++) {
+            const ang = (k / chunkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
             const dist = 0.6 + Math.random() * 4.2;
             const sx = 0.65 + Math.random() * 1.15;
             const sy = 0.55 + Math.random() * 0.95;
@@ -2424,7 +2530,7 @@ export class EffectsManager {
             chunkMesh.scale.set(sx, sy, sz);
             const px = Math.cos(ang) * dist;
             const pz = Math.sin(ang) * dist;
-            const py = 0.8 + Math.random() * 4.8;
+            const py = 0.8 + Math.random() * (ap.isBoss ? 8.5 : 4.8);
             chunkMesh.position.set(px, py, pz);
             chunkMesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
             ap.group.add(chunkMesh);
@@ -2550,24 +2656,24 @@ export class EffectsManager {
       }
       if (ff.elapsed < ff.fallDur) {
         const u = ff.elapsed / ff.fallDur;
-        ff.fishMesh.position.y = 22 * (1 - u * u);
+        ff.fishMesh.position.y = (ff.isBoss ? 28 : 22) * (1 - u * u);
         ff.ring.scale.setScalar(0.55 + u * 0.65);
       } else {
         if (!ff.impacted) {
           ff.impacted = true;
           ff.ring.visible = false;
-          this.spawnBurst(ff.x, 0.35, ff.z, 0x8cdbff, 8, 5.5, false);
-          this.spawnRing(ff.x, ff.z, 0x57c8ff, 0.3, 1.9, 0.32, false);
+          this.spawnBurst(ff.x, 0.35 * ff.scale, ff.z, ff.isBoss ? PALETTE.EURO_GOLD : 0x8cdbff, ff.isBoss ? 18 : 8, ff.isBoss ? 9.5 : 5.5, false);
+          this.spawnRing(ff.x, ff.z, ff.isBoss ? PALETTE.EURO_GOLD : 0x57c8ff, 0.3 * ff.scale, 1.9 * ff.scale, ff.isBoss ? 0.45 : 0.32, false);
           ff.onImpact?.(ff.x, ff.z);
         }
         const ft = ff.elapsed - ff.fallDur;
         const hop = Math.abs(Math.sin(ft * 14));
-        ff.fishMesh.position.y = 0.16 + hop * 0.34;
+        ff.fishMesh.position.y = 0.16 * ff.scale + hop * 0.34 * ff.scale;
         ff.fishMesh.rotation.x = 0;
         ff.fishMesh.rotation.z = Math.PI * 0.5 + Math.sin(ft * 22) * 0.55;
-        ff.fishMesh.rotation.y += dt * 4.2;
+        ff.fishMesh.rotation.y += dt * (ff.isBoss ? 3.2 : 4.2);
         if (ft > ff.flapDur - 0.5) {
-          ff.fishMesh.scale.setScalar(Math.max(0.05, (ff.flapDur - ft) / 0.5));
+          ff.fishMesh.scale.setScalar(ff.scale * Math.max(0.05, (ff.flapDur - ft) / 0.5));
         }
       }
     }

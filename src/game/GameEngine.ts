@@ -3273,6 +3273,7 @@ export class GameEngine {
         activeObjective: this.combat.getActiveObjectiveSnapshot(),
         weatherEvent: this.run.weatherEvent,
         weatherTimer: r2(this.run.weatherTimer),
+        funBossWave: this.combat.getFunBossWaveSnapshot(),
         killStreak: this.run.killStreak,
         events,
       },

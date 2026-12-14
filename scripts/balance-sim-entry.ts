@@ -4,9 +4,12 @@ import { WEAPONS } from '../src/data/upgrades';
 import { BEGGARS } from '../src/data/beggars';
 import {
   DIFFICULTIES,
+  FUN_BOSS_WAVE_DURATION_SEC,
+  FUN_BOSS_WAVE_INTERVAL_SEC,
   FUN_MODE_MILESTONES,
   META_UPGRADES,
   STUDENT_CLASSES,
+  getFunBossWaveSpec,
   getMetaUpgradeCost,
   isFunSurvivalMode,
   isRelicUnlocked,
@@ -719,6 +722,35 @@ console.log('Regression checks passed:', {
         throw new Error(`unlockEverythingSave missing fun milestone class ${ms.classId}!`);
       }
     }
+  }
+
+  // Għal pjaċir Boss Waves scaling checks (giant fish + taller buildings)
+  if (FUN_BOSS_WAVE_INTERVAL_SEC <= 0 || FUN_BOSS_WAVE_DURATION_SEC <= 0) {
+    throw new Error('Expected positive FUN_BOSS_WAVE timing constants!');
+  }
+  const fishBossW1 = getFunBossWaveSpec('ghal_pjacir_fish', 1);
+  const fishBossW2 = getFunBossWaveSpec('ghal_pjacir_fish', 2);
+  const fishBossW3 = getFunBossWaveSpec('ghal_pjacir_fish', 3);
+  const fishBossW5 = getFunBossWaveSpec('ghal_pjacir_fish', 5);
+  if (
+    fishBossW1.fishScale < 2.2 ||
+    !(fishBossW1.fishScale < fishBossW2.fishScale && fishBossW2.fishScale < fishBossW3.fishScale && fishBossW3.fishScale < fishBossW5.fishScale) ||
+    fishBossW5.spawnInterval < 0.5 ||
+    fishBossW5.spawnInterval >= fishBossW1.spawnInterval
+  ) {
+    throw new Error(`Fish boss wave scaling invalid: ${JSON.stringify([fishBossW1, fishBossW2, fishBossW3, fishBossW5])}`);
+  }
+  const bldBossW1 = getFunBossWaveSpec('ghal_pjacir_buildings', 1);
+  const bldBossW2 = getFunBossWaveSpec('ghal_pjacir_buildings', 2);
+  const bldBossW3 = getFunBossWaveSpec('ghal_pjacir_buildings', 3);
+  const bldBossW5 = getFunBossWaveSpec('ghal_pjacir_buildings', 5);
+  if (
+    bldBossW1.floors < 8 ||
+    !(bldBossW1.floors < bldBossW2.floors && bldBossW2.floors < bldBossW3.floors && bldBossW3.floors < bldBossW5.floors) ||
+    bldBossW5.warnDur < 0.7 ||
+    bldBossW5.spawnInterval >= bldBossW1.spawnInterval
+  ) {
+    throw new Error(`Building boss wave scaling invalid: ${JSON.stringify([bldBossW1, bldBossW2, bldBossW3, bldBossW5])}`);
   }
   console.log('Għal pjaċir & new class regression checks passed!');
 }
