@@ -732,7 +732,7 @@ export function renderCustomiseTab(
         <button
           class="cust-class-pill ${isSelected ? 'selected' : ''} ${unlocked ? '' : 'locked'}"
           data-target-class="${id}"
-          title="${esc(unlocked ? cfg.name : `${cfg.name} — Locked (${cfg.unlockCost} 🎓)`)}">
+          title="${esc(unlocked ? cfg.name : cfg.unlockRequirement && cfg.unlockCost <= 0 ? `${cfg.name} — Locked (${cfg.unlockRequirement})` : `${cfg.name} — Locked (${cfg.unlockCost} 🎓)`)}">
           <span class="cust-class-dot" style="background:${hexCss(cfg.primaryColor)}"></span>
           <span>${unlocked ? '' : '🔒 '}${esc(cfg.name.replace(' Student', ''))}</span>
           ${isActiveStudent ? '<span class="cust-active-tag">ACTIVE</span>' : ''}
@@ -756,7 +756,7 @@ export function renderCustomiseTab(
                 <div class="card-title" style="font-size:15px">${esc(classCfg.name)}</div>
                 <div class="card-sub" style="font-size:11px">${esc(classCfg.institute)}</div>
               </div>
-              <span class="card-tag">${isTargetUnlocked ? 'Unlocked' : `🔒 ${classCfg.unlockCost} 🎓`}</span>
+              <span class="card-tag">${isTargetUnlocked ? 'Unlocked' : classCfg.unlockRequirement && classCfg.unlockCost <= 0 ? '🔒 Challenge' : `🔒 ${classCfg.unlockCost} 🎓`}</span>
             </div>
             <div class="cust-canvas-wrap" id="cust-3d-stage" title="Drag to rotate character"></div>
             <div style="text-align:center;font-size:11px;color:#b6c7d9;margin-top:2px">
@@ -779,7 +779,11 @@ export function renderCustomiseTab(
           ${
             !isTargetUnlocked
               ? `<div class="cust-info-banner" style="border-color:rgba(245,198,68,0.45);background:rgba(164,71,53,0.22);color:#ffe4be">
-                  🔒 <strong>${esc(classCfg.name)}</strong> is currently locked. You can preview their 3D model and gear here — unlock them in the <strong>Play</strong> tab for <strong>${classCfg.unlockCost} 🎓</strong> to customise & deploy!
+                  🔒 <strong>${esc(classCfg.name)}</strong> is currently locked. You can preview their 3D model and gear here — ${
+                    classCfg.unlockRequirement && classCfg.unlockCost <= 0
+                      ? `unlock them via <strong>${esc(classCfg.unlockRequirement)}</strong>`
+                      : `unlock them in the <strong>Play</strong> tab for <strong>${classCfg.unlockCost} 🎓</strong>`
+                  } to customise & deploy!
                 </div>`
               : ''
           }

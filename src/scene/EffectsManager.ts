@@ -871,6 +871,7 @@ interface ApartmentDropEffect {
   dustClouds: DustCloudPuff[];
   x: number;
   z: number;
+  scale: number;
   elapsed: number;
   warnDur: number;
   fallDur: number;
@@ -1830,9 +1831,16 @@ export class EffectsManager {
   }
 
   /** Drops a 4-storey Maltese limestone apartment block slowly so players see it descend & slam before crumbling for 2s. */
-  spawnApartmentDrop(x: number, z: number): void {
+  spawnApartmentDrop(x: number, z: number, opts?: { scale?: number; warnDur?: number; fallDur?: number }): void {
+    const scale = opts?.scale ?? 1;
+    const warnDur = opts?.warnDur ?? 0.35;
+    const fallDur = opts?.fallDur ?? 1.15;
+    const landHoldDur = scale < 0.8 ? 0.2 : 0.35;
+    const debrisDur = scale < 0.8 ? 1.3 : 2.0;
+
     const group = new THREE.Group();
     group.position.set(x, 0, z);
+    if (scale !== 1) group.scale.setScalar(scale);
 
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(9.6, 11.4, 36),
@@ -1895,15 +1903,24 @@ export class EffectsManager {
       dustClouds: [],
       x,
       z,
+      scale,
       elapsed: 0,
-      warnDur: 0.35,
-      fallDur: 1.15,
-      landHoldDur: 0.35,
-      debrisDur: 2.0,
-      totalDur: 3.85,
+      warnDur,
+      fallDur,
+      landHoldDur,
+      debrisDur,
+      totalDur: warnDur + fallDur + landHoldDur + debrisDur,
       impacted: false,
       crumbled: false,
     });
+  }
+
+  getApartmentCount(): number {
+    return this.apartments.length;
+  }
+
+  getFallingFishCount(): number {
+    return this.fallingFish.length;
   }
 
   /** Activates or clears 3D torrential rain streaks or daytime heat haze wisps around the focus point. */
@@ -1956,7 +1973,7 @@ export class EffectsManager {
   }
 
   /** Drops a 3D Mediterranean fish from storm clouds that splashes on impact and flaps on the ground for 3.5s. */
-  spawnFallingFish(x: number, z: number, onImpact?: (fx: number, fz: number) => void): void {
+  spawnFallingFish(x: number, z: number, onImpact?: (fx: number, fz: number) => void, fallDur = 0.85): void {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
 
@@ -1996,7 +2013,7 @@ export class EffectsManager {
       x,
       z,
       elapsed: 0,
-      fallDur: 0.85,
+      fallDur,
       flapDur: 3.5,
       impacted: false,
       onImpact,
@@ -2350,9 +2367,9 @@ export class EffectsManager {
           ap.impacted = true;
           ap.ring.visible = false;
           ap.building.position.y = 0;
-          this.spawnShockDome(ap.x, ap.z, PALETTE.LIMESTONE, 13.5, 0.62, false);
-          this.spawnRing(ap.x, ap.z, PALETTE.EURO_GOLD, 1.5, 14.0, 0.55, false);
-          this.spawnBurst(ap.x, 1.4, ap.z, PALETTE.WARM_CREAM, 26, 13.0, false);
+          this.spawnShockDome(ap.x, ap.z, PALETTE.LIMESTONE, 13.5 * ap.scale, 0.62, false);
+          this.spawnRing(ap.x, ap.z, PALETTE.EURO_GOLD, 1.5 * ap.scale, 14.0 * ap.scale, 0.55, false);
+          this.spawnBurst(ap.x, 1.4 * ap.scale, ap.z, PALETTE.WARM_CREAM, 26, 13.0 * ap.scale, false);
 
           // Spawn thick billowing surrounding limestone dust fog clouds on touchdown
           for (let d = 0; d < 18; d++) {

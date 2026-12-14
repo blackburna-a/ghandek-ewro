@@ -1,6 +1,6 @@
 import type { BeggarType, RunCheckpoint } from '../types';
 import { BEGGARS } from '../data/beggars';
-import { BOSS_INTERVAL_SEC, DIFFICULTIES, GAME_MODES, ZONES } from '../data/config';
+import { BOSS_INTERVAL_SEC, DIFFICULTIES, GAME_MODES, ZONES, isFunSurvivalMode } from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
 import type { GameArena } from '../scene/ArenaTypes';
 import { CombatSystem } from './CombatSystem';
@@ -72,6 +72,23 @@ export class WaveDirector {
   }
 
   resetForNewRun(run: RunState): void {
+    if (isFunSurvivalMode(run.gameMode)) {
+      run.zoneIndex = run.mapId === 'valletta' ? 2 : 0;
+      run.waveNumber = 1;
+      run.endlessMode = false;
+      run.endlessWave = 0;
+      this.spawnTimer = 9999;
+      this.surgeTimer = 9999;
+      this.nextBossScheduleIdx = 0;
+      this.bossTimeShiftSec = 0;
+      this.nextEndlessBossAt = Number.POSITIVE_INFINITY;
+      this.nextEscalationAt = Number.POSITIVE_INFINITY;
+      this.activeBossOpensZone = false;
+      this.extractionUnlocked = false;
+      this.zoneTransitionPending = false;
+      this.arena.prepareForEndless();
+      return;
+    }
     const isEndless = run.gameMode === 'endless' || run.targetDurationSec <= 0;
     run.zoneIndex = run.mapId === 'valletta' && isEndless ? 2 : 0;
     run.waveNumber = 1;
@@ -131,6 +148,21 @@ export class WaveDirector {
   }
 
   restoreFromCheckpoint(run: RunState, cp: RunCheckpoint): void {
+    if (isFunSurvivalMode(run.gameMode)) {
+      run.endlessMode = false;
+      run.endlessWave = 0;
+      run.zoneIndex = run.mapId === 'valletta' ? 2 : 0;
+      run.waveNumber = Math.max(1, cp.waveNumber ?? 1);
+      this.nextBossScheduleIdx = 0;
+      this.bossTimeShiftSec = 0;
+      this.nextEndlessBossAt = Number.POSITIVE_INFINITY;
+      this.nextEscalationAt = Number.POSITIVE_INFINITY;
+      this.extractionUnlocked = false;
+      this.activeBossOpensZone = false;
+      this.zoneTransitionPending = false;
+      this.arena.prepareForEndless();
+      return;
+    }
     const isEndless = Boolean(cp.endlessMode || run.gameMode === 'endless' || run.targetDurationSec <= 0);
     run.endlessMode = isEndless;
     run.endlessWave = isEndless ? Math.max(1, cp.endlessWave ?? 1) : 0;
@@ -312,6 +344,7 @@ export class WaveDirector {
   }
 
   update(dt: number, run: RunState): void {
+    if (isFunSurvivalMode(run.gameMode)) return;
     if (this.zoneTransitionPending) return;
 
     if (this.extractionUnlocked) {

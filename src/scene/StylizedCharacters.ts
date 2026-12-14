@@ -739,6 +739,20 @@ function attachGearHat(hatSocket: THREE.Group, style: string, primary: number, a
       hatSocket.add(point, gem);
     }
     hatSocket.add(ring);
+  } else if (style === 'hard_hat') {
+    const dome = makeTaperedPrism(0.31, 0.33, 0.32, 0.34, 0.14, mat1, 8);
+    dome.position.set(0, 0.35, 0);
+    const ridge = makeTaperedPrism(0.06, 0.30, 0.07, 0.32, 0.04, mat2, 6);
+    ridge.position.set(0, 0.42, 0);
+    const brim = makeTaperedPrism(0.24, 0.15, 0.27, 0.17, 0.024, mat2, 6);
+    brim.position.set(0, 0.285, 0.17);
+    hatSocket.add(dome, ridge, brim);
+  } else if (style === 'souwester') {
+    const crown = makeTaperedPrism(0.27, 0.27, 0.32, 0.32, 0.12, mat1, 8);
+    crown.position.set(0, 0.35, 0);
+    const brim = makeTaperedPrism(0.34, 0.34, 0.48, 0.52, 0.038, mat2, 8);
+    brim.position.set(0, 0.295, -0.02);
+    hatSocket.add(crown, brim);
   } else if (style === 'headphones') {
     // True curved overhead headband arch cleared completely above skull/hair + outer earcups
     const arch = new THREE.Mesh(
@@ -953,6 +967,13 @@ function attachGearOutfitAndJewelry(
     }
   } else if (outfitSpec?.style === 'sindku_suit') {
     attachOuterSash(chest, dims, [PALETTE.TERRACOTTA, PALETTE.WARM_CREAM, PALETTE.EURO_GOLD]);
+  } else if (outfitSpec?.style === 'hi_vis') {
+    const stripeMat = flatMat(0xd9f99d, { emissive: 0x3b6e12, emissiveIntensity: 0.45, roughness: 0.4 });
+    for (const py of [0.06, 0.16]) {
+      const band = makeTaperedPrism(dims.w + 0.025, dims.d + 0.025, dims.w + 0.025, dims.d + 0.025, 0.032, stripeMat, 8);
+      band.position.y = py;
+      chest.add(band);
+    }
   }
 
   if (jewelrySpec?.style === 'gold_chain') {
@@ -1042,6 +1063,27 @@ function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
     const cross = new THREE.Mesh(sharedGeo('wpMedCross', () => new THREE.BoxGeometry(0.11, 0.09, 0.09)), flatMat(0xd93644));
     cross.position.set(0.04, -0.09, 0.04);
     weaponSocket.add(kit, cross);
+  } else if (classId === 'angler') {
+    const rod = new THREE.Mesh(
+      sharedGeo('wpRodShaft', () => new THREE.CylinderGeometry(0.012, 0.026, 1.05, 6)),
+      flatMat(0xf2c94c)
+    );
+    rod.rotation.x = Math.PI / 2 - 0.35;
+    rod.position.set(0, 0.05, 0.42);
+    const reel = new THREE.Mesh(sharedGeo('wpRodReel', () => new THREE.CylinderGeometry(0.04, 0.04, 0.05, 8)), flatMat(0x262b35));
+    reel.rotation.z = Math.PI / 2;
+    reel.position.set(0, -0.04, 0.14);
+    weaponSocket.add(rod, reel);
+  } else if (classId === 'construction') {
+    const body = makeTaperedPrism(0.10, 0.10, 0.08, 0.08, 0.42, flatMat(0xe68a1e), 6);
+    body.rotation.x = Math.PI / 2 - 0.35;
+    body.position.set(0, 0.02, 0.22);
+    const bit = makeTaperedPrism(0.04, 0.04, 0.014, 0.014, 0.36, flatMat(0xcbd5e1, { metalness: 0.7 }), 6);
+    bit.rotation.x = Math.PI / 2 - 0.35;
+    bit.position.set(0, -0.10, 0.56);
+    const handle = new THREE.Mesh(sharedGeo('wpJackHandle', () => new THREE.BoxGeometry(0.24, 0.04, 0.04)), flatMat(0xf5d033));
+    handle.position.set(0, 0.10, 0.06);
+    weaponSocket.add(body, bit, handle);
   }
 }
 
@@ -1103,7 +1145,12 @@ export function createStylizedStudent(
   badge.position.set(char.chestDims.w * 0.22, 0.14, char.chestDims.d * 0.5 + 0.012);
   char.chest.add(badge);
 
-  attachGearOutfitAndJewelry(char.chest, char.chestDims, outfitSpec, jewelrySpec, accentColor);
+  const effectiveOutfitSpec =
+    outfitSpec ??
+    (classId === 'construction'
+      ? { slot: 'outfit', style: 'hi_vis', primaryColor: cfg.primaryColor, accentColor: cfg.accentColor }
+      : undefined);
+  attachGearOutfitAndJewelry(char.chest, char.chestDims, effectiveOutfitSpec, jewelrySpec, accentColor);
   attachGearBackpack(
     char.chest,
     char.chestDims,
@@ -1113,7 +1160,13 @@ export function createStylizedStudent(
   );
 
   const hasFullHat = Boolean(
-    hatSpec || classId === 'art' || classId === 'maritime' || classId === 'agriculture' || classId === 'ict'
+    hatSpec ||
+      classId === 'art' ||
+      classId === 'maritime' ||
+      classId === 'agriculture' ||
+      classId === 'ict' ||
+      classId === 'angler' ||
+      classId === 'construction'
   );
   buildLowPolyHair(char.hairSocket, cust.hairStyle, cust.hairColor, hasFullHat);
 
@@ -1125,6 +1178,8 @@ export function createStylizedStudent(
     else if (classId === 'sports') attachGearHat(char.hatSocket, 'headband', cfg.primaryColor, cfg.accentColor);
     else if (classId === 'maritime') attachGearHat(char.hatSocket, 'inspector_cap', 0xf7f5f0, 0x162436);
     else if (classId === 'agriculture') attachGearHat(char.hatSocket, 'straw_hat', 0xe5c375, 0x5a7d32);
+    else if (classId === 'angler') attachGearHat(char.hatSocket, 'souwester', 0xf2c94c, 0x1e6b8c);
+    else if (classId === 'construction') attachGearHat(char.hatSocket, 'hard_hat', 0xf5d033, 0xe68a1e);
   }
 
   if (glassesSpec) {

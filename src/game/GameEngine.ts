@@ -29,9 +29,12 @@ import type {
   WeatherEventKind,
 } from '../types';
 import {
+  FUN_MODE_MILESTONES,
+  type FunModeId,
   META_UPGRADES,
   STUDENT_CLASSES,
   getMetaUpgradeCost,
+  isFunSurvivalMode,
   isRelicUnlocked,
   isWeaponUnlocked,
 } from '../data/config';
@@ -170,6 +173,7 @@ export class GameEngine {
     unlockedAlt: boolean;
   } | null = null;
   lastRunNewAchievements: string[] = [];
+  lastRunFunUnlocks: string[] = [];
 
   private readonly callbacks: EngineCallbacks;
   private readonly fadeEl: HTMLDivElement;
@@ -598,7 +602,19 @@ export class GameEngine {
       this.run.relicLevels.set(r.id, r.level);
       this.run.relicRarityMult.set(r.id, r.rarityMult);
     }
+    this.run.tempSpeedBonus = cp.tempSpeedBonus ?? 0;
+    this.run.tempMaxHpBonus = cp.tempMaxHpBonus ?? 0;
+    this.run.tempArmorBonus = cp.tempArmorBonus ?? 0;
+    this.run.tempDamageReduction = cp.tempDamageReduction ?? 0;
+    this.run.tempHpRegenBonus = cp.tempHpRegenBonus ?? 0;
+    this.run.tempDashCdrBonus = cp.tempDashCdrBonus ?? 0;
     this.run.evolutions = [...cp.evolutions];
+    if (isFunSurvivalMode(this.run.gameMode)) {
+      const msList = FUN_MODE_MILESTONES[this.run.gameMode];
+      for (const m of msList) {
+        if (cp.elapsedSec >= m.timeSec) this.run.awardedFunMilestones.add(m.timeSec);
+      }
+    }
     if (typeof cp.revivalsLeft === 'number') this.run.revivalsLeft = cp.revivalsLeft;
     if (typeof cp.lastChanceLeft === 'number') this.run.lastChanceLeft = cp.lastChanceLeft;
     if (typeof cp.extraLivesLeft === 'number') this.run.extraLivesLeft = cp.extraLivesLeft;
@@ -1465,8 +1481,9 @@ export class GameEngine {
     if (isDaily) {
       this.callbacks.onAnnouncement('📅 IL-VJAĠĠ TAL-ĠURNATA', '');
     }
-    this.recordDiscoveredWeapon(this.run.weapons.keys().next().value!);
-    this.recordDiscoveredRelic(this.run.relics[0]);
+    const firstWpn = this.run.weapons.keys().next().value;
+    if (firstWpn) this.recordDiscoveredWeapon(firstWpn);
+    if (this.run.relics[0]) this.recordDiscoveredRelic(this.run.relics[0]);
 
     this.effects.clearAll();
     this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
@@ -1486,6 +1503,7 @@ export class GameEngine {
     this.hostModalLabel = '';
     this.pausedByName = '';
     this.lastRunCombatStats = [];
+    this.lastRunFunUnlocks = [];
     if (this.currentRunIsSolo) {
       this.saveData = clearCheckpoint(this.saveData, true);
     }
@@ -1546,10 +1564,16 @@ export class GameEngine {
     this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
     this.combat.clearEntities();
     this.clientMirror.clear();
-    this.activeArena.setZone(0);
-    this.activeArena.resetBusState();
+    if (isFunSurvivalMode(gameMode)) {
+      this.activeArena.prepareForEndless();
+      this.lastClientEndlessMode = true;
+    } else {
+      this.activeArena.setZone(0);
+      this.activeArena.resetBusState();
+    }
     this.waitingForTeammates = false;
     this.lastRunCombatStats = [];
+    this.lastRunFunUnlocks = [];
 
     this.maltaDiorama.root.visible = true;
     for (const arena of Object.values(this.arenas)) if (arena) arena.root.visible = false;
@@ -1810,6 +1834,14 @@ export class GameEngine {
       this.run.score = s.score;
       this.run.endlessMode = s.endlessMode;
       this.run.endlessWave = s.endlessWave;
+      if (isFunSurvivalMode(this.run.gameMode)) {
+        const newly = this.grantFunModeMilestones(this.run.gameMode, this.run.elapsedSec, true);
+        for (const lbl of newly) {
+          if (!this.lastRunFunUnlocks.includes(lbl)) {
+            this.lastRunFunUnlocks.push(lbl);
+          }
+        }
+      }
       if (s.weatherEvent !== undefined) this.run.weatherEvent = s.weatherEvent;
       if (s.weatherTimer !== undefined) this.run.weatherTimer = s.weatherTimer;
       if (s.killStreak !== undefined) this.run.killStreak = s.killStreak;
@@ -1825,12 +1857,13 @@ export class GameEngine {
         this.run.scooterSpeedTimer = me.scooterTimer ?? 0;
       }
 
-      if (s.endlessMode && !this.lastClientEndlessMode) {
+      const openArena = s.endlessMode || isFunSurvivalMode(this.run.gameMode);
+      if (openArena && !this.lastClientEndlessMode) {
         this.lastClientEndlessMode = true;
-        if (this.activeArena.mapId === 'valletta') {
+        if (this.activeArena.mapId === 'valletta' || isFunSurvivalMode(this.run.gameMode)) {
           this.activeArena.prepareForEndless();
         }
-      } else if (!s.endlessMode && this.activeArena.getZoneIndex() !== s.zoneIndex) {
+      } else if (!openArena && this.activeArena.getZoneIndex() !== s.zoneIndex) {
         this.activeArena.setZone(s.zoneIndex, true);
       }
       if (s.busTriggered && !this.lastClientBusTriggered) {
@@ -2022,6 +2055,7 @@ export class GameEngine {
   unlockClass(id: ClassId): boolean {
     if (this.saveData.unlockedClasses.includes(id)) return true;
     const cfg = STUDENT_CLASSES[id];
+    if (cfg.unlockRequirement && cfg.unlockCost <= 0) return false;
     if (this.saveData.stipendju < cfg.unlockCost) return false;
     this.saveData.stipendju -= cfg.unlockCost;
     this.saveData.unlockedClasses.push(id);
@@ -2542,6 +2576,7 @@ export class GameEngine {
     this.waitingForTeammates = false;
     this.hostModalLabel = '';
     this.pausedByName = '';
+    this.lastRunFunUnlocks = [];
     this.restorePreDailySelection();
     this.showMaltaDiorama();
     this.setState('MENU');
@@ -2630,7 +2665,8 @@ export class GameEngine {
     if (!prev) {
       this.saveData.totalRuns += 1;
     }
-    if (victory) {
+    const isFunMode = isFunSurvivalMode(this.run.gameMode);
+    if (victory && !isFunMode) {
       if (!prev) {
         this.saveData.totalVictories += 1;
         if (this.run.nightMode) {
@@ -2643,6 +2679,19 @@ export class GameEngine {
         if (!this.saveData.unlockedMaps.includes(nextMap)) {
           this.saveData.unlockedMaps.push(nextMap);
           this.callbacks.onAnnouncement(`🗺️ ${MAP_CONFIGS[nextMap].name} Unlocked!`, '');
+        }
+      }
+    }
+    if (isFunMode) {
+      const funModeId = this.run.gameMode as FunModeId;
+      if (!this.saveData.funModeBestSec) this.saveData.funModeBestSec = {};
+      const prevBest = this.saveData.funModeBestSec[funModeId] ?? 0;
+      const runDur = Math.round(this.run.elapsedSec);
+      this.saveData.funModeBestSec[funModeId] = Math.max(prevBest, runDur);
+      const newlyUnlocked = this.grantFunModeMilestones(funModeId, this.run.elapsedSec, false);
+      for (const lbl of newlyUnlocked) {
+        if (!this.lastRunFunUnlocks.includes(lbl)) {
+          this.lastRunFunUnlocks.push(lbl);
         }
       }
     }
@@ -2967,6 +3016,22 @@ export class GameEngine {
 
         this.waveDirector.update(stepDt, this.run);
         if (this.state !== 'PLAYING') break;
+        if (isFunSurvivalMode(this.run.gameMode)) {
+          const newly = this.grantFunModeMilestones(this.run.gameMode, this.run.elapsedSec, true);
+          for (const lbl of newly) {
+            if (!this.lastRunFunUnlocks.includes(lbl)) {
+              this.lastRunFunUnlocks.push(lbl);
+            }
+          }
+          if (this.run.advanceFunModeXp(stepDt)) {
+            this.sound.playLevelUp();
+            if (this.net.role === 'host') {
+              this.pendingNetAnnouncements.push({ kind: 'sfx', sound: 'levelUp' });
+            }
+            this.openLevelUpModal();
+            if (this.state !== 'PLAYING') break;
+          }
+        }
         this.effects.updateVisuals(
           stepDt,
           this.camera,
@@ -3344,6 +3409,40 @@ export class GameEngine {
     }
   }
 
+  private grantFunModeMilestones(mode: FunModeId, elapsedSec: number, liveBanner: boolean): string[] {
+    const unlockedLabels: string[] = [];
+    const list = FUN_MODE_MILESTONES[mode];
+    let mutated = false;
+    for (const m of list) {
+      if (elapsedSec < m.timeSec) continue;
+      if (m.kind === 'gear') {
+        if (!this.saveData.ownedGear.includes(m.gearId)) {
+          this.saveData.ownedGear.push(m.gearId);
+          unlockedLabels.push(`${m.icon} ${m.label}`);
+          mutated = true;
+          if (liveBanner) {
+            this.callbacks.onPickupBanner(`🎁 UNLOCKED: ${m.label}!`, 'Għal Pjaċir Milestone', 'achievement');
+          }
+        }
+      } else {
+        if (!this.saveData.unlockedClasses.includes(m.classId)) {
+          this.saveData.unlockedClasses.push(m.classId);
+          unlockedLabels.push(`${m.icon} ${m.label}`);
+          mutated = true;
+          if (liveBanner) {
+            this.callbacks.onPickupBanner(`🎉 CLASS UNLOCKED: ${m.label}!`, '10:00 Għal Pjaċir Champion!', 'achievement');
+          }
+        }
+      }
+      this.run?.awardedFunMilestones.add(m.timeSec);
+    }
+    if (mutated) {
+      saveProgress(this.saveData);
+      this.callbacks.onSaveChanged();
+    }
+    return unlockedLabels;
+  }
+
   private writeSoloCheckpoint(): void {
     if (this.net.role !== 'solo' || !this.run) return;
     const waveState = this.waveDirector.getCheckpointState();
@@ -3370,6 +3469,12 @@ export class GameEngine {
       lastChanceLeft: this.run.lastChanceLeft,
       extraLivesLeft: this.run.extraLivesLeft,
       extraLifeUsed: this.run.extraLifeUsed,
+      tempArmorBonus: this.run.tempArmorBonus,
+      tempDamageReduction: this.run.tempDamageReduction,
+      tempHpRegenBonus: this.run.tempHpRegenBonus,
+      tempDashCdrBonus: this.run.tempDashCdrBonus,
+      tempSpeedBonus: this.run.tempSpeedBonus,
+      tempMaxHpBonus: this.run.tempMaxHpBonus,
       roseBlessings: this.run.roseBlessings,
       bankedSummary: this.bankedSummary ? { ...this.bankedSummary } : undefined,
       difficulty: this.run.difficultyId,

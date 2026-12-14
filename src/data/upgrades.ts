@@ -258,6 +258,46 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
       { damage: 54, cooldown: 0.76, count: 3, range: 22, knockback: 6.8, pierce: 1, areaScale: 1.38 },
     ],
   },
+  fishing_rod: {
+    id: 'fishing_rod',
+    name: 'Qasba tal-Lampuki',
+    malteseTag: 'Sajjied Line Cast',
+    icon: './icons/fishing_rod.svg',
+    description: 'Whips piercing Lampuki hooks downrange that snap crowds toward impact.',
+    maxLevel: 10,
+    levels: [
+      { damage: 22, cooldown: 1.05, count: 1, range: 17, knockback: 4.5, pierce: 3, areaScale: 1.0 },
+      { damage: 28, cooldown: 0.96, count: 1, range: 18, knockback: 5.0, pierce: 4, areaScale: 1.05 },
+      { damage: 34, cooldown: 0.88, count: 2, range: 19, knockback: 5.4, pierce: 4, areaScale: 1.1 },
+      { damage: 41, cooldown: 0.82, count: 2, range: 20, knockback: 6.0, pierce: 5, areaScale: 1.16 },
+      { damage: 49, cooldown: 0.75, count: 3, range: 21, knockback: 6.5, pierce: 5, areaScale: 1.22 },
+      { damage: 58, cooldown: 0.68, count: 3, range: 22, knockback: 7.0, pierce: 6, areaScale: 1.28 },
+      { damage: 68, cooldown: 0.62, count: 4, range: 23, knockback: 7.5, pierce: 6, areaScale: 1.35 },
+      { damage: 80, cooldown: 0.56, count: 4, range: 24, knockback: 8.2, pierce: 7, areaScale: 1.42 },
+      { damage: 94, cooldown: 0.5, count: 5, range: 25, knockback: 9.0, pierce: 8, areaScale: 1.48 },
+      { damage: 112, cooldown: 0.45, count: 5, range: 26, knockback: 9.8, pierce: 9, areaScale: 1.56 },
+    ],
+  },
+  jackhammer: {
+    id: 'jackhammer',
+    name: 'Martell Pnewmatiku',
+    malteseTag: 'Heavy Site Breaker',
+    icon: './icons/jackhammer.svg',
+    description: 'Drills radial limestone shockwaves around you with crushing knockback.',
+    maxLevel: 10,
+    levels: [
+      { damage: 26, cooldown: 1.25, count: 1, range: 5.2, knockback: 11.5, pierce: 99, areaScale: 1.0 },
+      { damage: 33, cooldown: 1.16, count: 1, range: 5.6, knockback: 12.2, pierce: 99, areaScale: 1.08 },
+      { damage: 41, cooldown: 1.06, count: 2, range: 6.0, knockback: 13.0, pierce: 99, areaScale: 1.16 },
+      { damage: 50, cooldown: 0.98, count: 2, range: 6.4, knockback: 13.8, pierce: 99, areaScale: 1.24 },
+      { damage: 60, cooldown: 0.9, count: 2, range: 6.8, knockback: 14.5, pierce: 99, areaScale: 1.32 },
+      { damage: 72, cooldown: 0.82, count: 3, range: 7.2, knockback: 15.2, pierce: 99, areaScale: 1.4 },
+      { damage: 85, cooldown: 0.75, count: 3, range: 7.6, knockback: 16.0, pierce: 99, areaScale: 1.48 },
+      { damage: 100, cooldown: 0.68, count: 3, range: 8.1, knockback: 16.8, pierce: 99, areaScale: 1.56 },
+      { damage: 118, cooldown: 0.62, count: 4, range: 8.6, knockback: 17.6, pierce: 99, areaScale: 1.64 },
+      { damage: 140, cooldown: 0.56, count: 4, range: 9.2, knockback: 18.5, pierce: 99, areaScale: 1.72 },
+    ],
+  },
 };
 
 for (const w of Object.values(WEAPONS)) {
@@ -519,6 +559,20 @@ export const RELICS: Record<RelicId, RelicDef> = {
     malteseTag: 'Power-Up Specialist',
     icon: './icons/festa_murtali.svg',
     description: '+25% Power-Up Drop Frequency (Horses, Bricks, Fireworks, Imqaret) per level.',
+  },
+  tackle_box: {
+    id: 'tackle_box',
+    name: 'Kaxxa tas-Sajd',
+    malteseTag: 'Marsaxlokk Rig',
+    icon: './icons/tackle_box.svg',
+    description: '+8% Critical Hit Chance & +14% Luck per level (+22% scaling).',
+  },
+  hard_hat: {
+    id: 'hard_hat',
+    name: 'Elmu tal-Bini',
+    malteseTag: 'Site Protection',
+    icon: './icons/hard_hat.svg',
+    description: '+2.5 Armor & +24 Max Ħajja HP per level (+22% scaling).',
   },
 };
 

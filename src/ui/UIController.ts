@@ -26,6 +26,8 @@ import {
 } from '../data/beggars';
 import {
   DIFFICULTIES,
+  FUN_MODE_MILESTONES,
+  type FunModeId,
   GAME_MODES,
   META_UPGRADES,
   RARITY_TIERS,
@@ -33,6 +35,7 @@ import {
   ZONES,
   getMetaUpgradeCost,
   isEvolutionUnlocked,
+  isFunSurvivalMode,
   isRelicUnlocked,
   isWeaponUnlocked,
 } from '../data/config';
@@ -1028,16 +1031,23 @@ export class UIController {
         const canAfford = this.engine.saveData.stipendju >= c.unlockCost;
 
         if (!unlocked) {
+          const isChallengeClass = Boolean(c.unlockRequirement && c.unlockCost <= 0);
           return `
-            <div class="select-card locked-class ${canAfford ? 'can-unlock' : ''}" data-class="${id}" data-unlocked="0">
+            <div class="select-card locked-class ${!isChallengeClass && canAfford ? 'can-unlock' : ''}" data-class="${id}" data-unlocked="0">
               <div class="card-title-row">
                 <span class="card-title">🔒 ${this.esc(c.name.replace(' Student', ''))}</span>
-                <span class="card-tag">${canAfford ? 'READY' : 'LOCKED'}</span>
+                <span class="card-tag">${isChallengeClass ? 'CHALLENGE' : canAfford ? 'READY' : 'LOCKED'}</span>
               </div>
               <div style="margin-top:auto;padding-top:6px">
-                <button class="btn-gold" data-unlock-class="${id}" style="width:100%;padding:7px 10px;font-size:12px" ${canAfford ? '' : 'disabled'}>
-                  Unlock (${c.unlockCost.toLocaleString('en-US')} 🎓)
-                </button>
+                ${
+                  isChallengeClass
+                    ? `<button class="btn-secondary" style="width:100%;padding:7px 10px;font-size:11px;opacity:0.85" disabled>
+                        🔒 ${this.esc(c.unlockRequirement!)}
+                      </button>`
+                    : `<button class="btn-gold" data-unlock-class="${id}" style="width:100%;padding:7px 10px;font-size:12px" ${canAfford ? '' : 'disabled'}>
+                        Unlock (${c.unlockCost.toLocaleString('en-US')} 🎓)
+                      </button>`
+                }
               </div>
             </div>
           `;
@@ -1277,12 +1287,27 @@ export class UIController {
       return `<button class="speed-pill-btn ${activeMap === id ? 'active' : ''} ${unlocked ? '' : 'is-locked'}" data-room-map="${id}" ${isClient || !unlocked ? 'disabled' : ''}>${unlocked ? '' : '🔒 '}${MAP_CONFIGS[id].name}</button>`;
     }).join('');
 
-    const modeBtns = (Object.keys(GAME_MODES) as GameModeId[])
+    const stdModeBtns = (Object.keys(GAME_MODES) as GameModeId[])
+      .filter((gmId) => !isFunSurvivalMode(gmId))
       .map((gmId) => {
         const gm = GAME_MODES[gmId];
         return `<button class="speed-pill-btn ${activeMode === gmId ? 'active' : ''}" data-room-mode="${gmId}" ${isClient ? 'disabled' : ''}>${gm.icon} ${this.esc(gm.label)}</button>`;
       })
       .join('');
+    const funModeBtns = (Object.keys(GAME_MODES) as GameModeId[])
+      .filter((gmId) => isFunSurvivalMode(gmId))
+      .map((gmId) => {
+        const gm = GAME_MODES[gmId];
+        return `<button class="speed-pill-btn ${activeMode === gmId ? 'active' : ''}" data-room-mode="${gmId}" ${isClient ? 'disabled' : ''}>${gm.icon} ${this.esc(gm.shortLabel)}</button>`;
+      })
+      .join('');
+    const modeBtns = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;width:100%">${stdModeBtns}</div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;margin-top:6px;padding-top:6px;border-top:1px dashed rgba(255,255,255,0.14)">
+        <span style="font-size:11px;font-weight:800;color:#70d6ff;letter-spacing:0.4px">🎉 GĦAL PJAĊIR (0 Money • Unlock Rewards):</span>
+        ${funModeBtns}
+      </div>
+    `;
 
     const diffBtns = (Object.keys(DIFFICULTIES) as DifficultyId[])
       .map(
@@ -2123,13 +2148,54 @@ export class UIController {
       return `<button class="speed-pill-btn ${active} ${unlocked ? '' : 'is-locked'}" data-map-chip="${id}" ${unlocked ? '' : 'disabled'}>${unlocked ? '' : '🔒 '}${this.esc(m.name)}</button>`;
     }).join('');
 
-    const modesHtml = (Object.keys(GAME_MODES) as GameModeId[])
+    const stdModesHtml = (Object.keys(GAME_MODES) as GameModeId[])
+      .filter((modeId) => !isFunSurvivalMode(modeId))
       .map((modeId) => {
         const gm = GAME_MODES[modeId];
         const active = this.engine.selectedGameMode === modeId ? 'active' : '';
         return `<button type="button" class="speed-pill-btn ${active}" data-game-mode="${modeId}" title="${this.esc(gm.label)}">${gm.icon} ${this.esc(gm.shortLabel)}</button>`;
       })
       .join('');
+    const funModesHtml = (Object.keys(GAME_MODES) as GameModeId[])
+      .filter((modeId) => isFunSurvivalMode(modeId))
+      .map((modeId) => {
+        const gm = GAME_MODES[modeId];
+        const active = this.engine.selectedGameMode === modeId ? 'active' : '';
+        return `<button type="button" class="speed-pill-btn ${active}" data-game-mode="${modeId}" title="${this.esc(gm.label)}">${gm.icon} ${this.esc(gm.shortLabel)}</button>`;
+      })
+      .join('');
+    const isFunSelected = isFunSurvivalMode(this.engine.selectedGameMode);
+    const funInfoHtml = isFunSelected
+      ? (() => {
+          const fm = this.engine.selectedGameMode as FunModeId;
+          const bestSec = this.engine.saveData.funModeBestSec?.[fm] ?? 0;
+          const pills = FUN_MODE_MILESTONES[fm]
+            .map((m) => {
+              const unlocked =
+                m.kind === 'gear'
+                  ? this.engine.saveData.ownedGear.includes(m.gearId)
+                  : this.engine.saveData.unlockedClasses.includes(m.classId);
+              return `<span class="daily-pill" style="font-size:10.5px;${unlocked ? 'border-color:#4af29d;color:#4af29d' : ''}">${unlocked ? '✓' : '🔒'} ${this.formatClock(m.timeSec)} ${this.esc(m.label)}</span>`;
+            })
+            .join('');
+          return `
+            <div style="margin-top:8px;padding:7px 9px;border-radius:10px;background:rgba(16,42,64,0.72);border:1px solid rgba(112,214,255,0.28);text-align:left">
+              <div style="font-size:11px;font-weight:800;color:#70d6ff;margin-bottom:4px">
+                🎉 Għal Pjaċir Dodge Survival • 0 Money • Passives every 30s • Best: ${this.formatClock(bestSec)}
+              </div>
+              <div class="daily-badge-row" style="gap:4px">${pills}</div>
+            </div>
+          `;
+        })()
+      : '';
+    const modesHtml = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center">${stdModesHtml}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;margin-top:6px;padding-top:6px;border-top:1px dashed rgba(255,255,255,0.14)">
+        <span style="font-size:11px;font-weight:800;color:#70d6ff">🎉 Għal pjaċir:</span>
+        ${funModesHtml}
+      </div>
+      ${funInfoHtml}
+    `;
 
     const wrap = document.createElement('div');
     wrap.className = 'map-select-overlay';
@@ -2145,7 +2211,7 @@ export class UIController {
         <div class="map-info-card ui-interactive">
           <div class="card-title-row">
             <span class="modal-title map-info-title">${shownUnlocked ? '' : '🔒 '}${this.esc(cfg.name)}</span>
-            <span class="card-tag" style="color:#ffd94a">🪙 ${coinPct}%</span>
+            <span class="card-tag" style="color:#ffd94a">${isFunSelected ? '🪙 0% (Għal Pjaċir)' : `🪙 ${coinPct}%`}</span>
           </div>
           ${
             shownUnlocked
@@ -2530,15 +2596,24 @@ export class UIController {
     }
 
     if (this.hudXpFill && this.hudLvlText && this.hudEuroText) {
-      const maxed =
-        this.engine.net.role === 'client'
-          ? Boolean(this.engine.clientMirror.latestSnapshot?.itemsMaxed)
-          : run.isAtLevelCap();
-      const xpPct = maxed ? 100 : Math.max(0, Math.min(100, (run.xp / run.xpToNext) * 100));
-      this.hudXpFill.style.width = `${xpPct.toFixed(1)}%`;
-      this.hudXpFill.classList.toggle('is-maxed', maxed);
-      this.hudLvlText.textContent = maxed ? `LVL ${run.level} (MAX)` : `LVL ${run.level}`;
-      this.hudEuroText.textContent = `€${run.euros}`;
+      if (isFunSurvivalMode(run.gameMode)) {
+        const xpPct = Math.max(0, Math.min(100, (run.xp / Math.max(1, run.xpToNext)) * 100));
+        const secsLeft = Math.max(1, Math.ceil((run.xpToNext - run.xp) / 10));
+        this.hudXpFill.style.width = `${xpPct.toFixed(1)}%`;
+        this.hudXpFill.classList.toggle('is-maxed', false);
+        this.hudLvlText.textContent = `LVL ${run.level} • Passive ${secsLeft}s`;
+        this.hudEuroText.textContent = '€0';
+      } else {
+        const maxed =
+          this.engine.net.role === 'client'
+            ? Boolean(this.engine.clientMirror.latestSnapshot?.itemsMaxed)
+            : run.isAtLevelCap();
+        const xpPct = maxed ? 100 : Math.max(0, Math.min(100, (run.xp / run.xpToNext) * 100));
+        this.hudXpFill.style.width = `${xpPct.toFixed(1)}%`;
+        this.hudXpFill.classList.toggle('is-maxed', maxed);
+        this.hudLvlText.textContent = maxed ? `LVL ${run.level} (MAX)` : `LVL ${run.level}`;
+        this.hudEuroText.textContent = `€${run.euros}`;
+      }
     }
 
     if (this.hudBuffsWrap) {
@@ -2704,7 +2779,16 @@ export class UIController {
     }
 
     if (this.hudWeatherBanner) {
-      if (run.weatherEvent === 'fish_rain') {
+      if (isFunSurvivalMode(run.gameMode)) {
+        this.hudWeatherBanner.style.display = 'inline-block';
+        if (run.gameMode === 'ghal_pjacir_fish') {
+          this.hudWeatherBanner.className = 'hud-weather-banner is-fish';
+          this.hudWeatherBanner.textContent = '🐟 XITA TAL-ĦUT • DODGE!';
+        } else {
+          this.hudWeatherBanner.className = 'hud-weather-banner is-heat';
+          this.hudWeatherBanner.textContent = '🏗️ XITA TAL-BLOKKI • DODGE!';
+        }
+      } else if (run.weatherEvent === 'fish_rain') {
         this.hudWeatherBanner.style.display = 'inline-block';
         this.hudWeatherBanner.className = 'hud-weather-banner is-fish';
         this.hudWeatherBanner.textContent = `🌧️🐟 TORRENTIAL FISH RAIN • ${Math.max(0, Math.ceil(run.weatherTimer))}s`;
@@ -2762,27 +2846,35 @@ export class UIController {
 
     if (this.hudTimerText && this.hudWaveText) {
       const elapsed = Math.floor(run.elapsedSec);
-      if (run.endlessMode || run.targetDurationSec <= 0) {
-        this.hudTimerText.textContent = `${this.formatClock(elapsed)} (ENDLESS)`;
+      if (isFunSurvivalMode(run.gameMode)) {
+        this.hudTimerText.textContent = `${this.formatClock(elapsed)} (GĦAL PJAĊIR)`;
+        const nextMs = FUN_MODE_MILESTONES[run.gameMode].find((m) => run.elapsedSec < m.timeSec);
+        this.hudWaveText.textContent = nextMs
+          ? `Next Unlock: ${this.formatClock(nextMs.timeSec)} (${nextMs.label})`
+          : '🏆 10m Class Unlocked! Keep Surviving!';
       } else {
-        this.hudTimerText.textContent = `${this.formatClock(elapsed)} / ${this.formatClock(run.targetDurationSec)}`;
-      }
-      const nextBossSec =
-        this.engine.net.role === 'client' && this.engine.clientMirror.latestSnapshot
-          ? this.engine.clientMirror.latestSnapshot.nextBossSec
-          : this.engine.waveDirector.getNextBossSecondsRemaining(run);
-      const bossActive =
-        Boolean(this.engine.combat.getActiveBoss()) ||
-        Boolean(
-          this.engine.net.role === 'client' &&
-            this.engine.clientMirror.latestSnapshot?.beggars.some((b) => b.type.startsWith('boss_'))
-        );
-      if (this.engine.activeArena.isBusReadyForBoarding()) {
-        this.hudWaveText.textContent = 'Bus Ready — Walk to Green Pad!';
-      } else if (bossActive) {
-        this.hudWaveText.textContent = `Boss Fight! • Kills ${run.kills}`;
-      } else {
-        this.hudWaveText.textContent = `Next Boss in ${this.formatClock(nextBossSec)} • Kills ${run.kills}`;
+        if (run.endlessMode || run.targetDurationSec <= 0) {
+          this.hudTimerText.textContent = `${this.formatClock(elapsed)} (ENDLESS)`;
+        } else {
+          this.hudTimerText.textContent = `${this.formatClock(elapsed)} / ${this.formatClock(run.targetDurationSec)}`;
+        }
+        const nextBossSec =
+          this.engine.net.role === 'client' && this.engine.clientMirror.latestSnapshot
+            ? this.engine.clientMirror.latestSnapshot.nextBossSec
+            : this.engine.waveDirector.getNextBossSecondsRemaining(run);
+        const bossActive =
+          Boolean(this.engine.combat.getActiveBoss()) ||
+          Boolean(
+            this.engine.net.role === 'client' &&
+              this.engine.clientMirror.latestSnapshot?.beggars.some((b) => b.type.startsWith('boss_'))
+          );
+        if (this.engine.activeArena.isBusReadyForBoarding()) {
+          this.hudWaveText.textContent = 'Bus Ready — Walk to Green Pad!';
+        } else if (bossActive) {
+          this.hudWaveText.textContent = `Boss Fight! • Kills ${run.kills}`;
+        } else {
+          this.hudWaveText.textContent = `Next Boss in ${this.formatClock(nextBossSec)} • Kills ${run.kills}`;
+        }
       }
     }
 
@@ -3596,25 +3688,50 @@ export class UIController {
             })
             .join('');
 
+    const isFunMode = run ? isFunSurvivalMode(run.gameMode) : false;
+    const funBeat10m = isFunMode && durationSec >= 600;
+    const modalTitle = isFunMode
+      ? funBeat10m
+        ? '🏆 Għal Pjaċir Champion!'
+        : `🎉 ${GAME_MODES[run!.gameMode].shortLabel} — Run Complete!`
+      : victory
+        ? mapCfg.victoryTitle
+        : '💸 Tlift il-Linja!';
+    const modalSub = isFunMode
+      ? funBeat10m
+        ? `Incredible! You survived ${this.formatClock(Math.round(durationSec))} and unlocked the 10-minute class!`
+        : `You survived ${this.formatClock(Math.round(durationSec))}! Unlockable items trigger at 2m, 5m, 8m & 10m.`
+      : victory
+        ? mapCfg.victoryDesc
+        : 'Too many "Have 1 euro for the bus?" guilt-trips wore down your Ħajja!';
+    const funBadgeHtml =
+      isFunMode && run
+        ? (() => {
+            const fm = run.gameMode as FunModeId;
+            const unlocked = this.engine.lastRunFunUnlocks
+              .map((lbl) => `<span class="daily-pill" style="color:#4af29d;border-color:#4af29d">🎁 Unlocked: ${this.esc(lbl)}</span>`)
+              .join('');
+            const nextMs = FUN_MODE_MILESTONES[fm].find((m) => durationSec < m.timeSec);
+            const nextPill = nextMs
+              ? `<span class="daily-pill" style="color:#70d6ff">Next Reward at ${this.formatClock(nextMs.timeSec)}: ${this.esc(nextMs.label)}</span>`
+              : '';
+            return unlocked + nextPill;
+          })()
+        : '';
+
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
 
     modal.innerHTML = `
       <div class="modal-box" style="max-width:720px;text-align:center">
         <div class="modal-header">
-          <div class="modal-title">${victory ? this.esc(mapCfg.victoryTitle) : '💸 Tlift il-Linja!'}</div>
-          <div class="modal-sub">
-            ${
-              victory
-                ? this.esc(mapCfg.victoryDesc)
-                : 'Too many "Have 1 euro for the bus?" guilt-trips wore down your Ħajja!'
-            }
-          </div>
+          <div class="modal-title">${this.esc(modalTitle)}</div>
+          <div class="modal-sub">${this.esc(modalSub)}</div>
         </div>
         <div class="stats-kpi-grid" style="margin-bottom:12px;text-align:left">
           <div class="stat-mini-kpi"><div class="card-sub">Score / Kills</div><div class="card-title">${fmt(run?.score ?? 0)} • ${fmt(run?.kills ?? 0)}</div></div>
-          <div class="stat-mini-kpi"><div class="card-sub">Stipendju Earned</div><div class="card-title" style="color:#ffd94a">+${earned} (${this.engine.saveData.stipendju})</div></div>
-          <div class="stat-mini-kpi"><div class="card-sub">Location / Time</div><div class="card-title">${this.esc(mapCfg.name)} • ${Math.round(durationSec)}s</div></div>
+          <div class="stat-mini-kpi"><div class="card-sub">Stipendju Earned</div><div class="card-title" style="color:#ffd94a">${isFunMode ? '0 (Għal Pjaċir)' : `+${earned} (${this.engine.saveData.stipendju})`}</div></div>
+          <div class="stat-mini-kpi"><div class="card-sub">Location / Time</div><div class="card-title">${this.esc(mapCfg.name)} • ${this.formatClock(Math.round(durationSec))}</div></div>
           <div class="stat-mini-kpi"><div class="card-sub">Damage Dealt</div><div class="card-title" style="color:#ff9f43">${fmt(activeStat.totalDamageDealt)}</div></div>
           <div class="stat-mini-kpi"><div class="card-sub">Average DPS</div><div class="card-title" style="color:#34d6c4">${activeStat.avgDps.toFixed(1)}/s</div></div>
           <div class="stat-mini-kpi"><div class="card-sub">Damage Taken</div><div class="card-title" style="color:#ff6b6b">${fmt(activeStat.damageTaken)}</div></div>
@@ -3625,8 +3742,9 @@ export class UIController {
           <div class="summary-dmg-scroll">${breakdownHtml}</div>
         </div>
         ${
-          this.engine.lastRunMasteryReport || this.engine.lastRunNewAchievements.length > 0
+          this.engine.lastRunMasteryReport || this.engine.lastRunNewAchievements.length > 0 || funBadgeHtml
             ? `<div class="daily-badge-row" style="justify-content:center;margin-bottom:12px">
+                ${funBadgeHtml}
                 ${
                   this.engine.lastRunMasteryReport
                     ? `<span class="daily-pill" style="color:#ffd94a">🎓 ${this.esc(STUDENT_CLASSES[this.engine.lastRunMasteryReport.classId].name.replace(' Student', ''))} Mastery Lv.${this.engine.lastRunMasteryReport.levelAfter} (+${this.engine.lastRunMasteryReport.xpGained} XP)${this.engine.lastRunMasteryReport.unlockedAlt ? ' • ⭐ ALT SPECIAL UNLOCKED!' : ''}</span>`

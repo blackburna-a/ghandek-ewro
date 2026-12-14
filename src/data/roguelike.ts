@@ -93,6 +93,8 @@ export const WEAPON_SET_TAG: Record<WeaponId, SetTagId> = {
   backpack_swing: 'brawler',
   tallinja_orbit: 'harbour',
   phone_decoy: 'campus_tech',
+  fishing_rod: 'harbour',
+  jackhammer: 'brawler',
 };
 
 export const RELIC_SET_TAG: Record<RelicId, SetTagId> = {
@@ -119,6 +121,8 @@ export const RELIC_SET_TAG: Record<RelicId, SetTagId> = {
   hobz_zejt: 'street_food',
   twistees_pack: 'street_food',
   festa_dropper: 'festa',
+  tackle_box: 'harbour',
+  hard_hat: 'brawler',
 };
 
 export function computeActiveSetCounts(
@@ -546,6 +550,14 @@ export const CLASS_ALT_SPECIALS: Record<ClassId, AltSpecialDef> = {
   health: {
     name: 'Defibrillator Surge',
     desc: 'Mass heal +28 HP to all teammates AND jolts all nearby beggars.',
+  },
+  angler: {
+    name: 'Lampuka Frenzy',
+    desc: 'Fires a 360° ring of piercing harbour hooks and boosts sprint speed briefly.',
+  },
+  construction: {
+    name: 'Demolition Tremor',
+    desc: 'Triggers twin seismic rings across 11m and boosts Armor temporarily.',
   },
 };
 

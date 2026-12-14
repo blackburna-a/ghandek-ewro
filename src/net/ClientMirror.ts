@@ -557,14 +557,18 @@ export class ClientMirror {
       } else if (ev.kind === 'karozzin_stampede') {
         this.effects.spawnKarozzinStampede(ev.x, ev.z, ev.dirX, ev.dirZ);
       } else if (ev.kind === 'apartment_drop') {
-        this.effects.spawnApartmentDrop(ev.x, ev.z);
+        this.effects.spawnApartmentDrop(ev.x, ev.z, {
+          scale: ev.scale,
+          warnDur: ev.warnDur,
+          fallDur: ev.fallDur,
+        });
       } else if (ev.kind === 'festa_nuke') {
         this.effects.spawnFestaFireworksNuke(ev.x, ev.z);
       } else if (ev.kind === 'weather') {
         this.effects.setWeatherVisual(ev.event, ev.isNight);
         onWeatherChanged?.(ev.event, ev.isNight);
       } else if (ev.kind === 'fish_drop') {
-        this.effects.spawnFallingFish(ev.x, ev.z);
+        this.effects.spawnFallingFish(ev.x, ev.z, undefined, ev.fallDur);
       } else if (ev.kind === 'oz_sofra_spawn') {
         if (!this.ozSofraMesh) {
           this.ozSofraMesh = createOzSofraStallMesh();

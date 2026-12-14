@@ -20,7 +20,7 @@ import type {
   WeatherEventKind,
 } from '../types';
 import { BEGGARS, SHARED_BUS_PHRASES } from '../data/beggars';
-import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES, isWeaponUnlocked } from '../data/config';
+import { BASE_PLAYER_STATS, DIFFICULTIES, STUDENT_CLASSES, isFunSurvivalMode, isWeaponUnlocked } from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
 import { COOP_CALLOUTS, ELITE_MODIFIERS } from '../data/roguelike';
 import { WEAPONS } from '../data/upgrades';
@@ -73,6 +73,10 @@ export interface CoopPeerState {
   damageMult: number;
   cooldownMult: number;
   incomingDamageMult: number;
+  armor: number;
+  hpRegen: number;
+  dashCdMult: number;
+  regenAccum: number;
   downed: boolean;
   reviveProgress: number;
   hitInvuln: number;
@@ -201,6 +205,8 @@ export class CombatSystem {
   private nextRandomEventTimer = 68;
   private eventRotationIndex = 0;
   private fishDropTimer = 0;
+  private funHazardTimer = 0;
+  private funWeatherStarted = false;
   private harbourWaveTimer = 4.5;
   private attackFireCount = 0;
   private brawlerRefreshTimer = 0;
@@ -215,7 +221,15 @@ export class CombatSystem {
     ownerId: string;
     hitTimers: Map<number, number>;
   }[] = [];
-  private pendingApartments: { x: number; z: number; timer: number; ownerId: string }[] = [];
+  private pendingApartments: {
+    x: number;
+    z: number;
+    timer: number;
+    ownerId: string;
+    damagesPlayers?: boolean;
+    radius?: number;
+    damage?: number;
+  }[] = [];
 
   private arena: GameArena;
   private readonly effects: EffectsManager;
@@ -398,6 +412,8 @@ export class CombatSystem {
     this.nextRandomEventTimer = 62 + run.rng.range(0, 20);
     this.eventRotationIndex = 0;
     this.fishDropTimer = 0;
+    this.funHazardTimer = 0.6;
+    this.funWeatherStarted = false;
     this.harbourWaveTimer = 4.5;
     this.hostFishSplashCooldown = 0;
     this.attackFireCount = 0;
@@ -441,7 +457,9 @@ export class CombatSystem {
       const peerDmgMult = 1 + (pMeal?.bonuses.damageMult ?? 0);
       const peerCdMult = Math.max(0.55, 1 + (pMeal?.bonuses.cooldownMult ?? 0));
       const weapons = new Map<WeaponId, number>();
-      weapons.set(cls.startingWeapon, 1);
+      if (!isFunSurvivalMode(run.gameMode)) {
+        weapons.set(cls.startingWeapon, 1);
+      }
 
       this.coopPeers.set(m.id, {
         id: m.id,
@@ -461,6 +479,10 @@ export class CombatSystem {
         damageMult: peerDmgMult,
         cooldownMult: peerCdMult,
         incomingDamageMult: 1,
+        armor: 0,
+        hpRegen: 0,
+        dashCdMult: 1,
+        regenAccum: 0,
         downed: false,
         reviveProgress: 0,
         hitInvuln: 0,
@@ -710,6 +732,20 @@ export class CombatSystem {
         peer.damageMult += 0.12 * rMult;
       } else if (opt.statKey === 'speed_up') {
         peer.speed *= 1 + 0.08 * rMult;
+      } else if (opt.statKey === 'fun_speed') {
+        peer.speed = Math.min(19.5, peer.speed * (1 + 0.08 * rMult));
+      } else if (opt.statKey === 'fun_dmg_reduce') {
+        peer.incomingDamageMult = Math.max(0.45, peer.incomingDamageMult * (1 - 0.08 * rMult));
+      } else if (opt.statKey === 'fun_armor') {
+        peer.armor = Math.min(18, peer.armor + Math.max(1, Math.round(2 * rMult)));
+      } else if (opt.statKey === 'fun_dash_cdr') {
+        peer.dashCdMult = Math.max(0.45, peer.dashCdMult - 0.08 * rMult);
+      } else if (opt.statKey === 'fun_max_hp') {
+        const gain = Math.round(18 * rMult);
+        peer.maxHp += gain;
+        peer.hp = Math.min(peer.maxHp, peer.hp + gain + Math.round(peer.maxHp * 0.25));
+      } else if (opt.statKey === 'fun_regen') {
+        peer.hpRegen += 0.6 * rMult;
       }
     } else if (opt.kind === 'relic') {
       peer.damageMult += 0.1 * rMult;
@@ -720,6 +756,9 @@ export class CombatSystem {
   }
 
   buildPeerLevelUpChoices(peerId: string, run: RunState): UpgradeOption[] {
+    if (isFunSurvivalMode(run.gameMode)) {
+      return run.buildLevelUpChoices(3);
+    }
     const peer = this.coopPeers.get(peerId);
     if (!peer) return run.buildLevelUpChoices(3);
     const maxWpn = run.getMaxWeaponLevel();
@@ -1239,6 +1278,52 @@ export class CombatSystem {
         }
         this.callbacks.onCameraShake(0.65);
         return;
+      } else if (classId === 'angler') {
+        this.emitShockDome(sx, sz, 0x317c9c, 8.8 * areaMult, 0.52);
+        this.emitRing(sx, sz, 0x70d6ff, 0.9, 9.0, 0.44);
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2 + facing;
+          const spd = 21;
+          this.effects.spawnProjectile({
+            kind: 'slingshot_bolt',
+            x: sx + Math.sin(ang) * 0.7,
+            y: sy,
+            z: sz + Math.cos(ang) * 0.7,
+            vx: Math.sin(ang) * spd,
+            vz: Math.cos(ang) * spd,
+            radius: 0.48 * areaMult,
+            damage: 42 * dmgMult,
+            knockback: 7,
+            pierceLeft: 6,
+            life: 1.0,
+            fromEnemy: false,
+            color: 0x57c8ff,
+            scale: 1.15 * areaMult,
+            ownerId,
+            sourceKey: 'class_skill',
+          });
+        }
+        this.callbacks.onCameraShake(0.55);
+        return;
+      } else if (classId === 'construction') {
+        this.emitShockDome(sx, sz, 0xe68a1e, 10.5 * areaMult, 0.6);
+        this.emitRing(sx, sz, 0xf5d033, 1.0, 10.8, 0.5);
+        if (isHost) {
+          this.playerHitInvuln = Math.max(this.playerHitInvuln, 0.55);
+        } else if (peer) {
+          peer.hitInvuln = Math.max(peer.hitInvuln, 0.55);
+        }
+        for (const b of [...this.beggars]) {
+          const dx = b.x - sx;
+          const dz = b.z - sz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= 10.5 * areaMult) {
+            b.slowTimer = Math.max(b.slowTimer, 2.8);
+            this.damageBeggar(b, 56 * dmgMult, (dx / d) * 20, (dz / d) * 20, run, true, ownerId, 'class_skill');
+          }
+        }
+        this.callbacks.onCameraShake(0.95);
+        return;
       } else {
         this.effects.spawnDecoy(sx + 2.2, sz, 5.2, true);
         this.effects.spawnDecoy(sx - 2.2, sz, 5.2, true);
@@ -1397,6 +1482,37 @@ export class CombatSystem {
         if (Math.hypot(b.x - sx, b.z - sz) < 7.2) {
           b.confuseTimer = Math.max(b.confuseTimer, 2.5);
           this.damageBeggar(b, 30 * dmgMult, 0, 0, run, true, ownerId, 'class_skill');
+        }
+      }
+    } else if (classId === 'angler') {
+      const r = 6.8 * areaMult;
+      this.emitShockDome(sx, sz, 0x317c9c, r, 0.52);
+      this.emitRing(sx, sz, 0xf2c94c, 0.8, r, 0.42);
+      this.emitBurst(sx, 0.9, sz, 0x57c8ff, 22, 9.0);
+      if (isHost) this.callbacks.onCameraShake(0.55);
+      for (const b of [...this.beggars]) {
+        const dx = b.x - sx;
+        const dz = b.z - sz;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < r) {
+          b.confuseTimer = Math.max(b.confuseTimer, 2.6);
+          this.damageBeggar(b, 36 * dmgMult, (dx / d) * 14, (dz / d) * 14, run, false, ownerId, 'class_skill');
+        }
+      }
+    } else if (classId === 'construction') {
+      const r = 8.4 * areaMult;
+      this.emitShockDome(sx, sz, 0xe68a1e, r, 0.56);
+      this.emitPillar(sx, sz, 0xf5d033, 1.4, 8.2, 0.48);
+      this.emitRing(sx, sz, 0xf5d033, 0.9, r, 0.44);
+      this.emitBurst(sx, 0.8, sz, 0xe5c69b, 26, 10.5);
+      if (isHost) this.callbacks.onCameraShake(0.85);
+      for (const b of [...this.beggars]) {
+        const dx = b.x - sx;
+        const dz = b.z - sz;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < r) {
+          b.slowTimer = Math.max(b.slowTimer, 2.5);
+          this.damageBeggar(b, 46 * dmgMult, (dx / d) * 18, (dz / d) * 18, run, true, ownerId, 'class_skill');
         }
       }
     } else {
@@ -1570,8 +1686,9 @@ export class CombatSystem {
       this.hostFlashlightGroup.rotation.y = this.playerFacingAngle;
     }
     this.hostReviveRing.visible = this.playerDowned;
+    const isFun = isFunSurvivalMode(run.gameMode);
 
-    if (!this.playerDowned && (input.autoFire || input.firing)) {
+    if (!isFun && !this.playerDowned && (input.autoFire || input.firing)) {
       this.updateWeapons(dt, run);
     }
 
@@ -1579,17 +1696,23 @@ export class CombatSystem {
     this.updateCoopPeers(dt, run, bounds, obstacles);
     this.updateRevives(dt, run);
 
-    this.updateTallinjaOrbit(dt, run);
-    this.updateProjectiles(dt, run, bounds, obstacles);
-    this.updateBeggars(dt, run, bounds, obstacles);
-    this.updatePickups(dt, run);
+    if (!isFun) {
+      this.updateTallinjaOrbit(dt, run);
+      this.updateProjectiles(dt, run, bounds, obstacles);
+      this.updateBeggars(dt, run, bounds, obstacles);
+      this.updatePickups(dt, run);
+    }
     this.updateSpectacleEffects(dt, run);
-    this.updateVendorEvent(dt, run, obstacles);
-    this.updateOzSofraEvent(dt, run, obstacles);
-    this.updateTmCheckpointEvent(dt, run, obstacles);
-    this.updateFlowerSellerEvent(dt, run, obstacles);
-    this.updateMiniObjective(dt, run, bounds, obstacles);
-    this.updateRandomEvents(dt, run);
+    if (isFun) {
+      this.updateFunSurvivalMode(dt, run);
+    } else {
+      this.updateVendorEvent(dt, run, obstacles);
+      this.updateOzSofraEvent(dt, run, obstacles);
+      this.updateTmCheckpointEvent(dt, run, obstacles);
+      this.updateFlowerSellerEvent(dt, run, obstacles);
+      this.updateMiniObjective(dt, run, bounds, obstacles);
+      this.updateRandomEvents(dt, run);
+    }
     this.updateCrossBeamFlashlights(dt, run);
 
     // Harbour 3pc Set Bonus: Tidal Shockwave pulse every 6s
@@ -1677,24 +1800,167 @@ export class CombatSystem {
         this.pendingApartments.splice(i, 1);
         this.sound.playBuildingCrash();
         this.emitNetEvent({ kind: 'sfx', sound: 'buildingCrash' });
-        this.emitShake(3.4);
-        for (const b of [...this.beggars]) {
-          const dx = b.x - ap.x;
-          const dz = b.z - ap.z;
-          const d = Math.hypot(dx, dz) || 0.01;
-          if (d <= 13.5 + b.radius) {
-            this.damageBeggar(
-              b,
-              380 * run.stats.damageMult,
-              (dx / d) * 21,
-              (dz / d) * 21,
-              run,
-              true,
-              ap.ownerId,
-              'pickups'
-            );
+        if (ap.damagesPlayers) {
+          this.emitShake(1.05);
+          const hitRadius = ap.radius ?? 5.8;
+          const hitDamage = ap.damage ?? 36;
+          if (!this.playerDowned && Math.hypot(this.playerX - ap.x, this.playerZ - ap.z) <= hitRadius) {
+            this.damagePlayer(hitDamage, run, false);
+            this.emitFloatText(this.playerX, 2.35, this.playerZ, '🏗️ CRUSHED!', 'crit');
+          }
+          for (const cp of this.coopPeers.values()) {
+            if (!cp.downed && Math.hypot(cp.x - ap.x, cp.z - ap.z) <= hitRadius) {
+              this.damagePeer(cp, hitDamage, false, run.nightMode);
+              this.emitFloatText(cp.x, 2.35, cp.z, '🏗️ CRUSHED!', 'crit');
+            }
+          }
+        } else {
+          this.emitShake(3.4);
+          for (const b of [...this.beggars]) {
+            const dx = b.x - ap.x;
+            const dz = b.z - ap.z;
+            const d = Math.hypot(dx, dz) || 0.01;
+            if (d <= 13.5 + b.radius) {
+              this.damageBeggar(
+                b,
+                380 * run.stats.damageMult,
+                (dx / d) * 21,
+                (dz / d) * 21,
+                run,
+                true,
+                ap.ownerId,
+                'pickups'
+              );
+            }
           }
         }
+      }
+    }
+  }
+
+  private updateFunSurvivalMode(dt: number, run: RunState): void {
+    if (this.hostFishSplashCooldown > 0) this.hostFishSplashCooldown = Math.max(0, this.hostFishSplashCooldown - dt);
+    const mins = run.elapsedSec / 60;
+    const isMobile =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth <= 900);
+
+    const targets: { x: number; z: number }[] = [];
+    if (!this.playerDowned) targets.push({ x: this.playerX, z: this.playerZ });
+    for (const cp of this.coopPeers.values()) {
+      if (!cp.downed) targets.push({ x: cp.x, z: cp.z });
+    }
+    if (targets.length === 0) targets.push({ x: this.playerX, z: this.playerZ });
+
+    if (run.gameMode === 'ghal_pjacir_fish') {
+      if (!this.funWeatherStarted || run.weatherEvent !== 'fish_rain') {
+        this.funWeatherStarted = true;
+        run.weatherEvent = 'fish_rain';
+        run.weatherTimer = 9999;
+        this.effects.setWeatherVisual('fish_rain', run.nightMode);
+        this.emitNetEvent({ kind: 'weather', event: 'fish_rain', duration: 9999, isNight: run.nightMode });
+        this.callbacks.onWeatherChanged('fish_rain');
+      } else {
+        run.weatherTimer = 9999;
+      }
+
+      const interval = Math.max(0.06, 0.78 * Math.pow(0.76, mins));
+      const volley = Math.min(6, Math.max(1, Math.floor(Math.pow(1.22, mins))));
+      const fallDur = Math.max(0.45, 0.92 - mins * 0.045);
+      const impactDmg = Math.round(20 + mins * 2.5);
+      const splashDmg = 8 + Math.floor(mins * 0.8);
+      const fishCap = isMobile ? 42 : 70;
+
+      this.funHazardTimer -= dt;
+      if (this.funHazardTimer <= 0 && this.effects.getFallingFishCount() < fishCap) {
+        this.funHazardTimer = interval;
+        for (let v = 0; v < volley; v++) {
+          if (this.effects.getFallingFishCount() >= fishCap) break;
+          const anchor = run.rng.pick(targets);
+          const tight = v === 0 || run.rng.chance(0.42);
+          const spreadX = tight ? 4.8 : 14.5;
+          const spreadZ = tight ? 4.2 : 12.5;
+          const pos = this.arena.constrainPoint(
+            anchor.x + run.rng.range(-spreadX, spreadX),
+            anchor.z + run.rng.range(-spreadZ, spreadZ),
+            0.8,
+            run.zoneIndex
+          );
+          const onImpact = (fx: number, fz: number): void => {
+            if (!this.playerDowned && Math.hypot(this.playerX - fx, this.playerZ - fz) < 1.55) {
+              this.damagePlayer(impactDmg, run, false);
+              this.emitFloatText(this.playerX, 2.3, this.playerZ, '🐟 BONK!', 'crit');
+            }
+            for (const cp of this.coopPeers.values()) {
+              if (!cp.downed && Math.hypot(cp.x - fx, cp.z - fz) < 1.55) {
+                this.damagePeer(cp, impactDmg, false, run.nightMode);
+              }
+            }
+          };
+          this.effects.spawnFallingFish(pos.x, pos.z, onImpact, fallDur);
+          this.emitNetEvent({ kind: 'fish_drop', x: pos.x, z: pos.z, fallDur });
+        }
+      }
+
+      const activeFish = this.effects.getActiveFlappingFish();
+      if (activeFish.length > 0) {
+        if (!this.playerDowned && this.hostFishSplashCooldown <= 0) {
+          for (const ff of activeFish) {
+            if (Math.hypot(this.playerX - ff.x, this.playerZ - ff.z) < 1.35) {
+              this.hostFishSplashCooldown = 0.85;
+              this.damagePlayer(splashDmg, run, false);
+              this.emitFloatText(this.playerX, 2.2, this.playerZ, '🐟 SPLASH!', 'crit');
+              break;
+            }
+          }
+        }
+        for (const cp of this.coopPeers.values()) {
+          if (cp.downed || cp.fishSplashCooldown > 0) continue;
+          for (const ff of activeFish) {
+            if (Math.hypot(cp.x - ff.x, cp.z - ff.z) < 1.35) {
+              cp.fishSplashCooldown = 0.85;
+              this.damagePeer(cp, splashDmg, false, run.nightMode);
+              break;
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    // Għal pjaċir: Xita tal-Blokki (exponentially escalating falling apartment hazards)
+    const interval = Math.max(0.28, 2.6 * Math.pow(0.8, mins));
+    const volley = Math.min(4, Math.max(1, Math.floor(Math.pow(1.15, mins))));
+    const warnDur = Math.max(0.25, 0.65 - mins * 0.04);
+    const fallDur = Math.max(0.72, 1.15 - mins * 0.043);
+    const scale = 0.56;
+    const hitRadius = 5.8;
+    const dmg = Math.round(32 + mins * 3.5);
+    const aptCap = isMobile ? 10 : 16;
+
+    this.funHazardTimer -= dt;
+    if (this.funHazardTimer <= 0 && this.effects.getApartmentCount() < aptCap) {
+      this.funHazardTimer = interval;
+      const placed: { x: number; z: number }[] = [];
+      for (let v = 0; v < volley; v++) {
+        if (this.effects.getApartmentCount() >= aptCap) break;
+        const anchor = run.rng.pick(targets);
+        const rx = v === 0 ? run.rng.range(-4.2, 4.2) : run.rng.range(-13.5, 13.5);
+        const rz = v === 0 ? run.rng.range(-4.0, 4.0) : run.rng.range(-12.5, 12.5);
+        const pos = this.arena.constrainPoint(anchor.x + rx, anchor.z + rz, 1.6, run.zoneIndex);
+        if (placed.some((p) => Math.hypot(p.x - pos.x, p.z - pos.z) < 5.5)) continue;
+        placed.push(pos);
+        this.effects.spawnApartmentDrop(pos.x, pos.z, { scale, warnDur, fallDur });
+        this.emitNetEvent({ kind: 'apartment_drop', x: pos.x, z: pos.z, scale, warnDur, fallDur });
+        this.pendingApartments.push({
+          x: pos.x,
+          z: pos.z,
+          timer: warnDur + fallDur,
+          ownerId: this.hostId,
+          damagesPlayers: true,
+          radius: hitRadius,
+          damage: dmg,
+        });
       }
     }
   }
@@ -2318,6 +2584,14 @@ export class CombatSystem {
       if (p.fishSplashCooldown > 0) p.fishSplashCooldown = Math.max(0, p.fishSplashCooldown - dt);
 
       if (!p.downed) {
+        if (p.hpRegen > 0 && p.hp < p.maxHp) {
+          p.regenAccum += dt * p.hpRegen;
+          if (p.regenAccum >= 1) {
+            const healAmt = Math.floor(p.regenAccum);
+            p.regenAccum -= healAmt;
+            p.hp = Math.min(p.maxHp, p.hp + healAmt);
+          }
+        }
         if (p.input.dash && p.dashCooldownTimer <= 0 && p.dashTimeLeft <= 0) {
           let dx = p.input.mx;
           let dz = p.input.mz;
@@ -2333,7 +2607,7 @@ export class CombatSystem {
           p.dashDirZ = dz;
           p.dashTimeLeft = 0.22;
           p.hitInvuln = Math.max(p.hitInvuln, 0.34);
-          p.dashCooldownTimer = run.stats.dashCooldown;
+          p.dashCooldownTimer = run.stats.dashCooldown * p.dashCdMult;
           this.emitBurst(p.x, 0.4, p.z, 0xfff0c2, 8, 4.5);
         }
         p.input.dash = false;
@@ -2394,7 +2668,7 @@ export class CombatSystem {
         p.facingAngle += angDiff * Math.min(1, dt * 14);
 
         // Fire peer's weapons
-        if (p.input.firing) {
+        if (!isFunSurvivalMode(run.gameMode) && p.input.firing) {
           this.fireWeaponSet(dt, p.weapons, p.weaponTimers, p.x, p.z, p.facingAngle, p.damageMult, p.cooldownMult, run, false, p.id, p.y);
         }
       } else {
@@ -2873,6 +3147,47 @@ export class CombatSystem {
           const d = Math.hypot(dx, dz) || 0.01;
           if (d <= radius + b.radius) {
             this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, false, ownerId, wId);
+          }
+        }
+      } else if (wId === 'fishing_rod') {
+        this.sound.playKinnieSpray();
+        for (let i = 0; i < spec.count; i++) {
+          const target = this.findNearestBeggar(ox, oz);
+          const baseAng = target ? Math.atan2(target.x - ox, target.z - oz) : facingAngle;
+          const ang = baseAng + (i - (spec.count - 1) / 2) * 0.16;
+          const speed = 22 * projSpeedMult;
+          this.effects.spawnProjectile({
+            kind: 'slingshot_bolt',
+            x: ox + Math.sin(ang) * 0.7,
+            y: oy,
+            z: oz + Math.cos(ang) * 0.7,
+            vx: Math.sin(ang) * speed,
+            vz: Math.cos(ang) * speed,
+            radius: 0.46 * areaScale,
+            damage: dmg,
+            knockback: spec.knockback,
+            pierceLeft: spec.pierce + bonusPierce,
+            life: spec.range / speed,
+            fromEnemy: false,
+            color: 0x57c8ff,
+            scale: areaScale,
+            ownerId,
+            sourceKey: wId,
+          });
+        }
+      } else if (wId === 'jackhammer') {
+        this.sound.playNoisePulse();
+        const radius = spec.range * areaScale;
+        this.emitRing(ox, oz, 0xf5d033, 0.8, radius, 0.4);
+        this.emitShockDome(ox, oz, 0xe68a1e, radius * 0.92, 0.36);
+        for (const b of [...this.beggars]) {
+          if (Math.abs(b.y - oy) > 1.85) continue;
+          const dx = b.x - ox;
+          const dz = b.z - oz;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d <= radius + b.radius) {
+            b.slowTimer = Math.max(b.slowTimer, 1.4);
+            this.damageBeggar(b, dmg, (dx / d) * spec.knockback, (dz / d) * spec.knockback, run, true, ownerId, wId);
           }
         }
       } else if (wId === 'festa_petard') {
@@ -3866,7 +4181,10 @@ export class CombatSystem {
     if (peer.downed) return;
     if (!ignoreInvuln && peer.hitInvuln > 0) return;
     const coopDmgMult = this.coopPeers.size > 0 ? 0.88 : 1.0;
-    const finalDmg = Math.max(1, Math.round(rawDmg * (nightMode ? 2.0 : 1.0) * coopDmgMult * peer.incomingDamageMult));
+    const finalDmg = Math.max(
+      ignoreInvuln ? 1 : 2,
+      Math.round(rawDmg * (nightMode ? 2.0 : 1.0) * coopDmgMult * peer.incomingDamageMult - (ignoreInvuln ? 0 : peer.armor))
+    );
     peer.damageTaken += finalDmg;
     peer.hp = Math.max(0, peer.hp - finalDmg);
     if (!ignoreInvuln) peer.hitInvuln = 0.55;

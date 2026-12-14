@@ -105,7 +105,13 @@ export type MapId =
   | 'rahal_gdid'
   | 'marsa_park_ride';
 
-export type GameModeId = 'late_5m' | 'standard_10m' | 'long_20m' | 'endless';
+export type GameModeId =
+  | 'late_5m'
+  | 'standard_10m'
+  | 'long_20m'
+  | 'endless'
+  | 'ghal_pjacir_fish'
+  | 'ghal_pjacir_buildings';
 
 export interface PreRunDishSelection {
   dishId: string;
@@ -123,7 +129,9 @@ export type ClassId =
   | 'art'
   | 'maritime'
   | 'business'
-  | 'health';
+  | 'health'
+  | 'angler'
+  | 'construction';
 
 export type WeaponId =
   | 'baseball_bat'
@@ -139,7 +147,9 @@ export type WeaponId =
   | 'noise_pulse'
   | 'backpack_swing'
   | 'tallinja_orbit'
-  | 'phone_decoy';
+  | 'phone_decoy'
+  | 'fishing_rod'
+  | 'jackhammer';
 
 export type EvolutionId =
   | 'total_ghost_mode'
@@ -176,7 +186,9 @@ export type RelicId =
   | 'maltese_cross'
   | 'hobz_zejt'
   | 'twistees_pack'
-  | 'festa_dropper';
+  | 'festa_dropper'
+  | 'tackle_box'
+  | 'hard_hat';
 
 export type BeggarType =
   | 'classic'
@@ -288,6 +300,7 @@ export interface StudentClassConfig {
   activeDesc: string;
   activeCooldown: number;
   unlockCost: number;
+  unlockRequirement?: string;
 }
 
 export interface MetaUpgradeConfig {
@@ -381,7 +394,17 @@ export interface UpgradeOption {
   weaponId?: WeaponId;
   relicId?: RelicId;
   evolutionId?: EvolutionId;
-  statKey?: 'heal_max' | 'euro_stash' | 'speed_up' | 'damage_up';
+  statKey?:
+    | 'heal_max'
+    | 'euro_stash'
+    | 'speed_up'
+    | 'damage_up'
+    | 'fun_speed'
+    | 'fun_dmg_reduce'
+    | 'fun_armor'
+    | 'fun_dash_cdr'
+    | 'fun_max_hp'
+    | 'fun_regen';
   title: string;
   subtitle: string;
   description: string;
@@ -661,6 +684,12 @@ export interface RunCheckpoint {
   lastChanceLeft?: number;
   extraLivesLeft?: number;
   extraLifeUsed?: boolean;
+  tempArmorBonus?: number;
+  tempDamageReduction?: number;
+  tempHpRegenBonus?: number;
+  tempDashCdrBonus?: number;
+  tempSpeedBonus?: number;
+  tempMaxHpBonus?: number;
   roseBlessings?: number;
   bankedSummary?: {
     kills: number;
@@ -732,6 +761,7 @@ export interface SaveData {
   claimedAchievements: string[];
   dailyBest: DailyChallengeRecord | null;
   fishStormsSurvived: number;
+  funModeBestSec?: Partial<Record<'ghal_pjacir_fish' | 'ghal_pjacir_buildings', number>>;
   ozSofraDealsTaken: number;
   elitesKilled: number;
   bossChestsOpened: number;
@@ -863,13 +893,13 @@ export type NetEvent =
   | { kind: 'pillar'; x: number; z: number; color: number; radius: number; height: number; duration: number }
   | { kind: 'slash'; x: number; z: number; facing: number; radius: number; color: number; sweepAngle: number; duration: number }
   | { kind: 'karozzin_stampede'; x: number; z: number; dirX: number; dirZ: number }
-  | { kind: 'apartment_drop'; x: number; z: number }
+  | { kind: 'apartment_drop'; x: number; z: number; scale?: number; warnDur?: number; fallDur?: number }
   | { kind: 'festa_nuke'; x: number; z: number }
   | { kind: 'shake'; amount: number }
   | { kind: 'pickupBanner'; title: string; subtitle: string; theme: PickupBannerTheme }
   | { kind: 'announcement'; title: string; subtitle: string }
   | { kind: 'weather'; event: WeatherEventKind; duration: number; isNight: boolean }
-  | { kind: 'fish_drop'; x: number; z: number }
+  | { kind: 'fish_drop'; x: number; z: number; fallDur?: number }
   | { kind: 'oz_sofra_spawn'; x: number; z: number }
   | { kind: 'oz_sofra_dismiss' }
   | { kind: 'flower_seller_spawn'; x: number; z: number }

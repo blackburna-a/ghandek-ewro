@@ -61,6 +61,8 @@ const ALL_CLASS_IDS: ClassId[] = [
   'maritime',
   'business',
   'health',
+  'angler',
+  'construction',
 ];
 
 function getMetaMaxRank(id: MetaUpgradeId): number {
@@ -483,6 +485,30 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
         ? Math.max(0, Math.floor(raw.extraLivesLeft))
         : undefined,
     extraLifeUsed: Boolean(raw.extraLifeUsed),
+    tempArmorBonus:
+      typeof raw.tempArmorBonus === 'number' && Number.isFinite(raw.tempArmorBonus)
+        ? Math.max(0, raw.tempArmorBonus)
+        : 0,
+    tempDamageReduction:
+      typeof raw.tempDamageReduction === 'number' && Number.isFinite(raw.tempDamageReduction)
+        ? Math.max(0, Math.min(0.55, raw.tempDamageReduction))
+        : 0,
+    tempHpRegenBonus:
+      typeof raw.tempHpRegenBonus === 'number' && Number.isFinite(raw.tempHpRegenBonus)
+        ? Math.max(0, raw.tempHpRegenBonus)
+        : 0,
+    tempDashCdrBonus:
+      typeof raw.tempDashCdrBonus === 'number' && Number.isFinite(raw.tempDashCdrBonus)
+        ? Math.max(0, Math.min(0.55, raw.tempDashCdrBonus))
+        : 0,
+    tempSpeedBonus:
+      typeof raw.tempSpeedBonus === 'number' && Number.isFinite(raw.tempSpeedBonus)
+        ? Math.max(0, raw.tempSpeedBonus)
+        : 0,
+    tempMaxHpBonus:
+      typeof raw.tempMaxHpBonus === 'number' && Number.isFinite(raw.tempMaxHpBonus)
+        ? Math.max(0, Math.floor(raw.tempMaxHpBonus))
+        : 0,
     roseBlessings:
       typeof raw.roseBlessings === 'number' && Number.isFinite(raw.roseBlessings)
         ? Math.max(0, Math.floor(raw.roseBlessings))
@@ -682,6 +708,18 @@ export function loadSave(): SaveData {
       defeatedBosses: sanitizeStringList(parsed.defeatedBosses) as BeggarType[],
       activeCheckpoint: sanitizeCheckpoint(parsed.activeCheckpoint),
       quests: sanitizeQuestsState(parsed.quests),
+      funModeBestSec: isPlainRecord(parsed.funModeBestSec)
+        ? {
+            ghal_pjacir_fish:
+              typeof parsed.funModeBestSec.ghal_pjacir_fish === 'number' && Number.isFinite(parsed.funModeBestSec.ghal_pjacir_fish)
+                ? Math.max(0, Math.floor(parsed.funModeBestSec.ghal_pjacir_fish))
+                : 0,
+            ghal_pjacir_buildings:
+              typeof parsed.funModeBestSec.ghal_pjacir_buildings === 'number' && Number.isFinite(parsed.funModeBestSec.ghal_pjacir_buildings)
+                ? Math.max(0, Math.floor(parsed.funModeBestSec.ghal_pjacir_buildings))
+                : 0,
+          }
+        : {},
       activeMutators: Array.isArray(parsed.activeMutators)
         ? Array.from(
             new Set(

@@ -25,6 +25,7 @@ import {
   BASE_PLAYER_STATS,
   DIFFICULTIES,
   GAME_MODES,
+  isFunSurvivalMode,
   META_UPGRADES,
   RARITY_TIERS,
   STUDENT_CLASSES,
@@ -95,6 +96,11 @@ export class RunState implements RunSnapshotMutator {
   tempDamageBonus = 0;
   tempSpeedBonus = 0;
   tempMaxHpBonus = 0;
+  tempArmorBonus = 0;
+  tempDamageReduction = 0;
+  tempHpRegenBonus = 0;
+  tempDashCdrBonus = 0;
+  awardedFunMilestones = new Set<number>();
   nextZoneSpawnMult = 1;
 
   cigSpeedTimer = 0;
@@ -194,6 +200,7 @@ export class RunState implements RunSnapshotMutator {
     this.classMasteryLevel = Math.max(1, options?.classMasteryLevel ?? saveData.classMastery?.[classId]?.level ?? 1);
     this.coopUniqueClasses = Math.max(1, options?.coopUniqueClasses ?? 1);
 
+    const isFun = isFunSurvivalMode(requestedMode);
     if (requestedMode === 'endless') {
       this.endlessMode = true;
       this.endlessWave = 1;
@@ -207,19 +214,23 @@ export class RunState implements RunSnapshotMutator {
 
     const startWpnLv = this.equippedCardMods.includes('express_boarding') ? 2 : 1;
     const startRelLv = this.classMasteryLevel >= 3 ? 2 : 1;
-    this.weapons.set(cls.startingWeapon, startWpnLv);
-    this.weaponRarityMult.set(cls.startingWeapon, 1);
-    this.relics.push(cls.startingRelic);
-    this.relicLevels.set(cls.startingRelic, startRelLv);
-    this.relicRarityMult.set(cls.startingRelic, 1);
+    if (!isFun) {
+      this.weapons.set(cls.startingWeapon, startWpnLv);
+      this.weaponRarityMult.set(cls.startingWeapon, 1);
+      this.relics.push(cls.startingRelic);
+      this.relicLevels.set(cls.startingRelic, startRelLv);
+      this.relicRarityMult.set(cls.startingRelic, 1);
+    }
 
     this.maxWeaponSlots = 4 + (meta.weapon_slots ?? 0) * META_UPGRADES.weapon_slots.perRankValue;
     this.maxAccessorySlots = 4 + (meta.accessory_slots ?? 0) * META_UPGRADES.accessory_slots.perRankValue;
 
-    this.euros = Math.round(
-      (cls.startingEuros + (meta.starting_euro ?? 0) * META_UPGRADES.starting_euro.perRankValue) *
-        Math.max(0.5, mapCfg.coinDropMult)
-    );
+    this.euros = isFun
+      ? 0
+      : Math.round(
+          (cls.startingEuros + (meta.starting_euro ?? 0) * META_UPGRADES.starting_euro.perRankValue) *
+            Math.max(0.5, mapCfg.coinDropMult)
+        );
     const masteryUtilityBonus = this.classMasteryLevel >= 7 ? 1 : 0;
     const discountReroll = this.equippedCardMods.includes('student_discount') ? 1 : 0;
     this.rerollsLeft = 1 + (meta.rerolls ?? 0) * META_UPGRADES.rerolls.perRankValue + masteryUtilityBonus + discountReroll;
@@ -251,6 +262,7 @@ export class RunState implements RunSnapshotMutator {
       powerupFreqMult: 1,
     };
 
+    this.xpToNext = this.computeXpToNext(1);
     this.recalculateStats(true);
   }
 
@@ -267,6 +279,7 @@ export class RunState implements RunSnapshotMutator {
   }
 
   isAllItemsMaxed(): boolean {
+    if (isFunSurvivalMode(this.gameMode)) return false;
     const maxWpnLv = this.getMaxWeaponLevel();
     const maxRelLv = this.getMaxRelicLevel();
 
@@ -599,8 +612,20 @@ export class RunState implements RunSnapshotMutator {
         case 'festa_dropper':
           powerupFreqMult += 0.25 * scale;
           break;
+        case 'tackle_box':
+          critChance += 0.08 * scale;
+          luck += 0.14 * scale;
+          break;
+        case 'hard_hat':
+          armor += 2.5 * scale;
+          maxHp += Math.round(24 * scale);
+          break;
       }
     }
+
+    armor += this.tempArmorBonus;
+    hpRegen += this.tempHpRegenBonus;
+    dashCd *= Math.max(0.45, 1 - this.tempDashCdrBonus);
 
     rarityMod += luck * 0.85;
 
@@ -814,6 +839,10 @@ export class RunState implements RunSnapshotMutator {
       incomingDmgMult *= Math.pow(1.15, this.roseBlessings);
     }
 
+    if (this.tempDamageReduction > 0) {
+      incomingDmgMult *= 1 - Math.min(0.55, this.tempDamageReduction);
+    }
+
     this.incomingDamageMult = incomingDmgMult;
     this.euroDropMult = euroDropMult;
     this.healDropMult = healDropMult;
@@ -873,6 +902,9 @@ export class RunState implements RunSnapshotMutator {
   }
 
   computeXpToNext(level: number): number {
+    if (isFunSurvivalMode(this.gameMode)) {
+      return 300;
+    }
     const base =
       level <= 1
         ? 54
@@ -907,6 +939,22 @@ export class RunState implements RunSnapshotMutator {
     return leveled;
   }
 
+  /** Advances auto-filling EXP bar for Għal pjaċir modes (ticks up smoothly every 30s). */
+  advanceFunModeXp(dt: number): boolean {
+    if (!isFunSurvivalMode(this.gameMode) || dt <= 0) return false;
+    this.xpToNext = 300;
+    this.xp += dt * 10;
+    let leveled = false;
+    while (this.xp >= this.xpToNext) {
+      this.xp -= this.xpToNext;
+      this.level += 1;
+      this.pendingLevelUps += 1;
+      this.recalculateStats(false);
+      leveled = true;
+    }
+    return leveled;
+  }
+
   heal(amount: number): number {
     const before = this.stats.hp;
     this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + amount * this.healDropMult);
@@ -936,6 +984,7 @@ export class RunState implements RunSnapshotMutator {
   }
 
   addEuros(amount: number): number {
+    if (isFunSurvivalMode(this.gameMode)) return 0;
     const idLv = this.getRelicLevel('mcast_id');
     const festaLv = this.getRelicLevel('festa_murtali');
     const relicMult =
@@ -1007,6 +1056,91 @@ export class RunState implements RunSnapshotMutator {
   }
 
   buildLevelUpChoices(count = 3): UpgradeOption[] {
+    if (isFunSurvivalMode(this.gameMode)) {
+      const passiveDefs: Array<{
+        id: string;
+        statKey: NonNullable<UpgradeOption['statKey']>;
+        title: string;
+        subtitle: string;
+        description: string;
+        statPreview: (m: number) => string;
+        icon: string;
+      }> = [
+        {
+          id: 'fun_speed',
+          statKey: 'fun_speed',
+          title: 'Sprint Pass',
+          subtitle: 'Passive Mobility',
+          description: 'Boosts movement speed to weave around hazards.',
+          statPreview: (m) => `+${Math.round(8 * m)}% Move Speed`,
+          icon: './icons/skateboard.jpg',
+        },
+        {
+          id: 'fun_dmg_reduce',
+          statKey: 'fun_dmg_reduce',
+          title: 'Steel Nerve',
+          subtitle: 'Passive Damage Reduction',
+          description: 'Reduces all incoming hazard damage taken.',
+          statPreview: (m) => `-${Math.round(8 * m)}% Damage Taken`,
+          icon: './icons/hard_hat.svg',
+        },
+        {
+          id: 'fun_armor',
+          statKey: 'fun_armor',
+          title: 'Ġilda Ħoxna',
+          subtitle: 'Passive Armour',
+          description: 'Adds flat armour against direct impacts and splashes.',
+          statPreview: (m) => `+${Math.max(1, Math.round(2 * m))} Armour`,
+          icon: './icons/ftira.jpg',
+        },
+        {
+          id: 'fun_dash_cdr',
+          statKey: 'fun_dash_cdr',
+          title: 'Quick Reflex',
+          subtitle: 'Passive Dodge Haste',
+          description: 'Shortens your Space / Dash cooldown for tighter dodges.',
+          statPreview: (m) => `-${Math.round(8 * m)}% Dash Cooldown`,
+          icon: './icons/espresso.jpg',
+        },
+        {
+          id: 'fun_max_hp',
+          statKey: 'fun_max_hp',
+          title: 'Pastizzi Vitality',
+          subtitle: 'Passive Max Ħajja & Heal',
+          description: 'Raises Max Ħajja and restores part of your health.',
+          statPreview: (m) => `+${Math.round(18 * m)} Max HP • Heal 25%`,
+          icon: './icons/pastizz.jpg',
+        },
+        {
+          id: 'fun_regen',
+          statKey: 'fun_regen',
+          title: 'Sea Breeze Recovery',
+          subtitle: 'Passive Regeneration',
+          description: 'Steadily regenerates Ħajja HP over time.',
+          statPreview: (m) => `+${(0.6 * m).toFixed(1)} HP/s Regen`,
+          icon: './icons/kinnie.jpg',
+        },
+      ];
+      const pool = this.rng.shuffle([...passiveDefs]).slice(0, count);
+      return pool.map((p) => {
+        const rarity = this.rollCardRarity();
+        const tier = RARITY_TIERS[rarity];
+        return {
+          id: p.id,
+          kind: 'stat',
+          statKey: p.statKey,
+          title: p.title,
+          subtitle: p.subtitle,
+          description: p.description,
+          statPreview: p.statPreview(tier.mult),
+          icon: p.icon,
+          rarity,
+          rarityLabel: tier.label,
+          rarityMult: tier.mult,
+        };
+      });
+    }
+
     const candidates: UpgradeOption[] = [];
     const maxWpnLv = this.getMaxWeaponLevel();
     const maxRelLv = this.getMaxRelicLevel();
@@ -1191,6 +1325,23 @@ export class RunState implements RunSnapshotMutator {
         this.euros += Math.round(10 * rMult);
       } else if (opt.statKey === 'speed_up') {
         this.addTempSpeedBonus(0.05 * rMult);
+      } else if (opt.statKey === 'fun_speed') {
+        this.addTempSpeedBonus(0.08 * rMult);
+      } else if (opt.statKey === 'fun_dmg_reduce') {
+        this.tempDamageReduction = Math.min(0.55, this.tempDamageReduction + 0.08 * rMult);
+        this.recalculateStats(false);
+      } else if (opt.statKey === 'fun_armor') {
+        this.tempArmorBonus += Math.max(1, Math.round(2 * rMult));
+        this.recalculateStats(false);
+      } else if (opt.statKey === 'fun_dash_cdr') {
+        this.tempDashCdrBonus = Math.min(0.55, this.tempDashCdrBonus + 0.08 * rMult);
+        this.recalculateStats(false);
+      } else if (opt.statKey === 'fun_max_hp') {
+        this.addTempMaxHpBonus(Math.round(18 * rMult));
+        this.healPercent(0.25);
+      } else if (opt.statKey === 'fun_regen') {
+        this.tempHpRegenBonus += 0.6 * rMult;
+        this.recalculateStats(false);
       }
     }
 
@@ -1201,6 +1352,7 @@ export class RunState implements RunSnapshotMutator {
   }
 
   computeStipendjuEarned(victory: boolean): number {
+    if (isFunSurvivalMode(this.gameMode)) return 0;
     const diffMult = DIFFICULTIES[this.difficultyId].stipendjuMult;
     const nightMult = this.nightMode ? 1.5 : 1.0;
     const metaMult = 1 + (this.saveData.metaUpgrades.stipendju_bonus ?? 0) * META_UPGRADES.stipendju_bonus.perRankValue;

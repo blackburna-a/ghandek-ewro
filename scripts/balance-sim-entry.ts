@@ -2,7 +2,16 @@ import { createDefaultSave } from '../src/utils/storage';
 import { RunState } from '../src/game/RunState';
 import { WEAPONS } from '../src/data/upgrades';
 import { BEGGARS } from '../src/data/beggars';
-import { DIFFICULTIES, META_UPGRADES, getMetaUpgradeCost } from '../src/data/config';
+import {
+  DIFFICULTIES,
+  FUN_MODE_MILESTONES,
+  META_UPGRADES,
+  STUDENT_CLASSES,
+  getMetaUpgradeCost,
+  isFunSurvivalMode,
+  isRelicUnlocked,
+  isWeaponUnlocked,
+} from '../src/data/config';
 import { WaveDirector } from '../src/game/WaveDirector';
 import { SUPER5_ENTRY_TIERS } from '../src/data/items';
 import { buyScratchCard, claimScratchCard, buySuper5Entry, resolveSuper5Entry } from '../src/game/GambleSystem';
@@ -636,4 +645,80 @@ console.log('Regression checks passed:', {
     origMaxHp,
     cutMaxHp: lcRun.stats.maxHp,
   });
+
+  // Għal pjaċir dodge survival modes + Angler / Construction Worker classes regression checks
+  const funModes = ['ghal_pjacir_fish', 'ghal_pjacir_buildings'] as const;
+  for (const fm of funModes) {
+    if (!isFunSurvivalMode(fm)) {
+      throw new Error(`Expected ${fm} to be recognized by isFunSurvivalMode`);
+    }
+    const fmSave = createDefaultSave();
+    fmSave.metaUpgrades.starting_euro = 5;
+    fmSave.metaUpgrades.stipendju_bonus = 5;
+    const fmRun = new RunState(`fun-${fm}`, 'chill', 'sports', fmSave, 'valletta', false, null, { gameMode: fm });
+    if (
+      fmRun.euros !== 0 ||
+      fmRun.xpToNext !== 300 ||
+      fmRun.addEuros(50) !== 0 ||
+      fmRun.euros !== 0 ||
+      fmRun.computeStipendjuEarned(true) !== 0 ||
+      fmRun.isAtLevelCap()
+    ) {
+      throw new Error(
+        `Fun mode ${fm} economy/EXP invariant failed: euros=${fmRun.euros}, xpToNext=${fmRun.xpToNext}, stipend=${fmRun.computeStipendjuEarned(true)}`
+      );
+    }
+    if (fmRun.advanceFunModeXp(15) || Math.round(fmRun.xp) !== 150) {
+      throw new Error(`Fun mode ${fm} 15s XP advance mismatch: xp=${fmRun.xp}`);
+    }
+    if (!fmRun.advanceFunModeXp(15) || fmRun.pendingLevelUps !== 1 || fmRun.xp !== 0) {
+      throw new Error(
+        `Fun mode ${fm} 30s level-up trigger failed: pendingLevelUps=${fmRun.pendingLevelUps}, xp=${fmRun.xp}`
+      );
+    }
+    const choices = fmRun.buildLevelUpChoices(3);
+    if (choices.length !== 3 || choices.some((c) => c.kind !== 'stat' || !c.statKey?.startsWith('fun_'))) {
+      throw new Error(`Fun mode ${fm} choices must be passive-only fun_* upgrades: ${JSON.stringify(choices)}`);
+    }
+    for (const c of choices) {
+      fmRun.applyUpgradeOption(c);
+    }
+  }
+
+  // Angler & Construction Worker exclusive weapons/relics gating + unlockEverythingSave
+  const baseGateSave = createDefaultSave();
+  if (
+    isWeaponUnlocked('fishing_rod', baseGateSave) ||
+    isRelicUnlocked('tackle_box', baseGateSave) ||
+    isWeaponUnlocked('jackhammer', baseGateSave) ||
+    isRelicUnlocked('hard_hat', baseGateSave)
+  ) {
+    throw new Error('Angler/Construction exclusive weapons or relics should be locked initially!');
+  }
+  baseGateSave.unlockedClasses.push('angler', 'construction');
+  if (
+    !isWeaponUnlocked('fishing_rod', baseGateSave) ||
+    !isRelicUnlocked('tackle_box', baseGateSave) ||
+    !isWeaponUnlocked('jackhammer', baseGateSave) ||
+    !isRelicUnlocked('hard_hat', baseGateSave)
+  ) {
+    throw new Error('Angler/Construction exclusive weapons or relics did not unlock after class unlock!');
+  }
+  if (!STUDENT_CLASSES.angler.unlockRequirement || !STUDENT_CLASSES.construction.unlockRequirement) {
+    throw new Error('Expected unlockRequirement on Angler and Construction Worker classes!');
+  }
+  if (!unlockedAll.unlockedClasses.includes('angler') || !unlockedAll.unlockedClasses.includes('construction')) {
+    throw new Error('unlockEverythingSave did not unlock angler and construction classes!');
+  }
+  for (const fm of funModes) {
+    for (const ms of FUN_MODE_MILESTONES[fm]) {
+      if (ms.kind === 'gear' && !unlockedAll.ownedGear.includes(ms.gearId)) {
+        throw new Error(`unlockEverythingSave missing fun milestone gear ${ms.gearId}!`);
+      }
+      if (ms.kind === 'class' && !unlockedAll.unlockedClasses.includes(ms.classId)) {
+        throw new Error(`unlockEverythingSave missing fun milestone class ${ms.classId}!`);
+      }
+    }
+  }
+  console.log('Għal pjaċir & new class regression checks passed!');
 }

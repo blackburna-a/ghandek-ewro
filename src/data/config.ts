@@ -21,7 +21,34 @@ export interface GameModeDef {
   durationSec: number;
   icon: string;
   paceMult: number;
+  category?: 'standard' | 'ghal_pjacir';
+  isFunMode?: boolean;
 }
+
+export type FunModeId = 'ghal_pjacir_fish' | 'ghal_pjacir_buildings';
+
+export function isFunSurvivalMode(mode: GameModeId): mode is FunModeId {
+  return mode === 'ghal_pjacir_fish' || mode === 'ghal_pjacir_buildings';
+}
+
+export type FunModeMilestone =
+  | { timeSec: number; kind: 'gear'; gearId: string; label: string; icon: string }
+  | { timeSec: number; kind: 'class'; classId: ClassId; label: string; icon: string };
+
+export const FUN_MODE_MILESTONES: Record<FunModeId, FunModeMilestone[]> = {
+  ghal_pjacir_fish: [
+    { timeSec: 120, kind: 'gear', gearId: 'gear_fish_souwester', label: "Marsaxlokk Sou'wester", icon: '🎩' },
+    { timeSec: 300, kind: 'gear', gearId: 'gear_fish_wellies', label: 'Harbour Rain Wellies', icon: '🥾' },
+    { timeSec: 480, kind: 'gear', gearId: 'gear_golden_lampuka', label: 'Golden Lampuka Pendant', icon: '🐟' },
+    { timeSec: 600, kind: 'class', classId: 'angler', label: 'Angler (Sajjied) Class', icon: '🎣' },
+  ],
+  ghal_pjacir_buildings: [
+    { timeSec: 120, kind: 'gear', gearId: 'gear_site_hivis', label: 'Malta Site Hi-Vis Vest', icon: '🦺' },
+    { timeSec: 300, kind: 'gear', gearId: 'gear_steel_boots', label: 'Steel-Toe Site Boots', icon: '🥾' },
+    { timeSec: 480, kind: 'gear', gearId: 'gear_golden_hardhat', label: 'Golden Contractor Hard Hat', icon: '⛑️' },
+    { timeSec: 600, kind: 'class', classId: 'construction', label: 'Construction Worker Class', icon: '🏗️' },
+  ],
+};
 
 export const GAME_MODES: Record<GameModeId, GameModeDef> = {
   late_5m: {
@@ -31,6 +58,7 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
     durationSec: 300,
     icon: '🏃',
     paceMult: 1.55,
+    category: 'standard',
   },
   standard_10m: {
     id: 'standard_10m',
@@ -39,6 +67,7 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
     durationSec: 600,
     icon: '🚌',
     paceMult: 1.0,
+    category: 'standard',
   },
   long_20m: {
     id: 'long_20m',
@@ -47,6 +76,7 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
     durationSec: 1200,
     icon: '⏱️',
     paceMult: 0.95,
+    category: 'standard',
   },
   endless: {
     id: 'endless',
@@ -55,6 +85,27 @@ export const GAME_MODES: Record<GameModeId, GameModeDef> = {
     durationSec: 0,
     icon: '♾️',
     paceMult: 1.0,
+    category: 'standard',
+  },
+  ghal_pjacir_fish: {
+    id: 'ghal_pjacir_fish',
+    label: 'Għal Pjaċir: Xita tal-Ħut',
+    shortLabel: 'Xita tal-Ħut',
+    durationSec: 0,
+    icon: '🐟',
+    paceMult: 1.0,
+    category: 'ghal_pjacir',
+    isFunMode: true,
+  },
+  ghal_pjacir_buildings: {
+    id: 'ghal_pjacir_buildings',
+    label: 'Għal Pjaċir: Xita tal-Blokki',
+    shortLabel: 'Xita tal-Blokki',
+    durationSec: 0,
+    icon: '🏗️',
+    paceMult: 1.0,
+    category: 'ghal_pjacir',
+    isFunMode: true,
   },
 };
 
@@ -306,6 +357,50 @@ export const STUDENT_CLASSES: Record<ClassId, StudentClassConfig> = {
     activeDesc: 'Restores 35 Ħajja HP immediately and pushes nearby beggars away.',
     activeCooldown: 13,
     unlockCost: 15000,
+  },
+  angler: {
+    id: 'angler',
+    name: 'Angler (Sajjied)',
+    institute: 'Marsaxlokk Harbour • Lampuki Fleet',
+    subtitle: 'Fishing Rod • Storm Dodge Champion',
+    description:
+      'Seasoned Marsaxlokk fisherman armed with a whipping Lampuki rod and lucky tackle box.',
+    primaryColor: 0x1e6b8c,
+    accentColor: 0xf2c94c,
+    hpBonus: 15,
+    speedBonus: 0.55,
+    critBonus: 0.16,
+    dashCdrBonus: 0.15,
+    startingEuros: 5,
+    startingWeapon: 'fishing_rod',
+    startingRelic: 'tackle_box',
+    activeName: 'Cast Net Surge',
+    activeDesc: 'Whips a weighted harbour cast-net outward, snaring and slamming nearby crowds.',
+    activeCooldown: 11,
+    unlockCost: 0,
+    unlockRequirement: 'Survive 10:00 in Għal Pjaċir: Xita tal-Ħut',
+  },
+  construction: {
+    id: 'construction',
+    name: 'Construction Worker',
+    institute: 'Maltese Site Crew • Crane & Limestone Ops',
+    subtitle: 'Pneumatic Jackhammer • Iron Hard Hat',
+    description:
+      'Heavy-duty site veteran carrying a rattling pneumatic jackhammer and crane-calling radio.',
+    primaryColor: 0xe68a1e,
+    accentColor: 0xf5d033,
+    hpBonus: 55,
+    speedBonus: 0.05,
+    critBonus: 0.06,
+    dashCdrBonus: 0.05,
+    startingEuros: 6,
+    startingWeapon: 'jackhammer',
+    startingRelic: 'hard_hat',
+    activeName: 'Site Tremor Slam',
+    activeDesc: 'Drives the jackhammer into the limestone for a massive seismic shockwave & stun.',
+    activeCooldown: 12,
+    unlockCost: 0,
+    unlockRequirement: 'Survive 10:00 in Għal Pjaċir: Xita tal-Blokki',
   },
 };
 
@@ -567,6 +662,8 @@ export const LOCKED_CLASS_EXCLUSIVE_WEAPONS: Partial<Record<WeaponId, ClassId>> 
   noise_pulse: 'health',
   festa_petard: 'art',
   prickly_pear: 'agriculture',
+  fishing_rod: 'angler',
+  jackhammer: 'construction',
 };
 
 export const LOCKED_CLASS_EXCLUSIVE_RELICS: Partial<Record<RelicId, ClassId>> = {
@@ -576,6 +673,8 @@ export const LOCKED_CLASS_EXCLUSIVE_RELICS: Partial<Record<RelicId, ClassId>> = 
   mcast_id: 'business',
   harbour_rope: 'maritime',
   pastizzi_pouch: 'health',
+  tackle_box: 'angler',
+  hard_hat: 'construction',
 };
 
 export const LOCKED_CLASS_EXCLUSIVE_EVOS: Partial<Record<EvolutionId, ClassId>> = {
