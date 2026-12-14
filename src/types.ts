@@ -662,6 +662,7 @@ export interface RunCheckpoint {
     damageDealt: number;
     damageTaken: number;
     coinsPicked: number;
+    stipendjuEarned?: number;
     super5Progressed: boolean;
   };
   difficulty: DifficultyId;

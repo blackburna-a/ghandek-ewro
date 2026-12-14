@@ -476,6 +476,10 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
           damageDealt: typeof raw.bankedSummary.damageDealt === 'number' && Number.isFinite(raw.bankedSummary.damageDealt) ? Math.max(0, raw.bankedSummary.damageDealt) : 0,
           damageTaken: typeof raw.bankedSummary.damageTaken === 'number' && Number.isFinite(raw.bankedSummary.damageTaken) ? Math.max(0, raw.bankedSummary.damageTaken) : 0,
           coinsPicked: typeof raw.bankedSummary.coinsPicked === 'number' && Number.isFinite(raw.bankedSummary.coinsPicked) ? Math.max(0, Math.floor(raw.bankedSummary.coinsPicked)) : 0,
+          stipendjuEarned:
+            typeof raw.bankedSummary.stipendjuEarned === 'number' && Number.isFinite(raw.bankedSummary.stipendjuEarned)
+              ? Math.max(0, Math.floor(raw.bankedSummary.stipendjuEarned))
+              : 0,
           super5Progressed: Boolean(raw.bankedSummary.super5Progressed),
         }
       : undefined,

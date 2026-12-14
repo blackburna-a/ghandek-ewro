@@ -501,14 +501,17 @@ export function recordRunQuestProgress(
     eurosCollected: number;
     pickupsCollected: number;
     damageDealt: number;
+    isContinuation?: boolean;
   }
 ): void {
   ensureQuestPeriodsUpToDate(save);
-  recordQuestEvent(save, 'runs_completed', 1);
+  if (!stats.isContinuation) {
+    recordQuestEvent(save, 'runs_completed', 1);
+    if (stats.nightMode) recordQuestEvent(save, 'night_runs', 1);
+  }
   if (stats.kills > 0) recordQuestEvent(save, 'kills', stats.kills);
   if (stats.bossKills > 0) recordQuestEvent(save, 'boss_kills', stats.bossKills);
   if (stats.victory) recordQuestEvent(save, 'victories', 1);
-  if (stats.nightMode) recordQuestEvent(save, 'night_runs', 1);
   if (stats.eurosCollected > 0) recordQuestEvent(save, 'euros_collected', stats.eurosCollected);
   if (stats.pickupsCollected > 0) recordQuestEvent(save, 'pickups_collected', stats.pickupsCollected);
   if (stats.damageDealt > 0) recordQuestEvent(save, 'damage_dealt', Math.round(stats.damageDealt));

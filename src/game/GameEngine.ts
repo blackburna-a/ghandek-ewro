@@ -233,6 +233,7 @@ export class GameEngine {
     damageDealt: number;
     damageTaken: number;
     coinsPicked: number;
+    stipendjuEarned: number;
     super5Progressed: boolean;
   } | null = null;
 
@@ -608,7 +609,9 @@ export class GameEngine {
     if (this.run.roseBlessings > 0) {
       this.run.recalculateStats(false);
     }
-    this.bankedSummary = cp.bankedSummary ? { ...cp.bankedSummary } : null;
+    this.bankedSummary = cp.bankedSummary
+      ? { ...cp.bankedSummary, stipendjuEarned: cp.bankedSummary.stipendjuEarned ?? 0 }
+      : null;
     this.waitingForTeammates = false;
     this.hostModalLabel = '';
     this.pausedByName = '';
@@ -1391,7 +1394,9 @@ export class GameEngine {
     this.hostModalLabel = '';
     this.pausedByName = '';
     this.lastRunCombatStats = [];
-    this.saveData = clearCheckpoint(this.saveData, true);
+    if (this.currentRunIsSolo) {
+      this.saveData = clearCheckpoint(this.saveData, true);
+    }
 
     this.maltaDiorama.root.visible = true;
     for (const arena of Object.values(this.arenas)) if (arena) arena.root.visible = false;
@@ -2409,6 +2414,7 @@ export class GameEngine {
   continueEndlessFromVictory(): void {
     if (!this.run || this.state !== 'VICTORY' || this.net.role === 'client') return;
     this.sound.playMenuClick();
+    this.lastBusTriggeredSent = false;
     this.waveDirector.startEndlessMode(this.run);
     if (this.net.role === 'host') {
       this.net.broadcast({ type: 'resume_play' });
@@ -2451,7 +2457,10 @@ export class GameEngine {
     if (this.currentRunIsSolo) {
       this.saveData = clearCheckpoint(this.saveData, true);
     }
-    const earned = this.run.computeStipendjuEarned(victory);
+    const cumulativeEarned = this.run.computeStipendjuEarned(victory || Boolean(this.bankedSummary));
+    const earned = this.bankedSummary
+      ? Math.max(0, cumulativeEarned - this.bankedSummary.stipendjuEarned)
+      : cumulativeEarned;
     this.endSummaryStipendju = earned;
     const playerStats = this.combat.buildRunCombatStats(this.run);
     this.lastRunCombatStats = playerStats;
@@ -2613,6 +2622,7 @@ export class GameEngine {
       eurosCollected: dCoins,
       pickupsCollected: totalPickupsThisRun,
       damageDealt: dDmgDealt,
+      isContinuation: Boolean(prev),
     });
 
     if (!prev) {
@@ -2629,12 +2639,13 @@ export class GameEngine {
       damageDealt: mine.totalDamageDealt,
       damageTaken: mine.damageTaken,
       coinsPicked: this.run.eurosCollectedTotal,
+      stipendjuEarned: (prev?.stipendjuEarned ?? 0) + earned,
       super5Progressed: true,
     };
 
     const masteryXpGained = Math.max(
-      25,
-      Math.round(durSec * 0.45 + this.run.kills * 0.6 + this.run.bossKills * 65 + (victory ? 150 : 0))
+      prev ? 0 : 25,
+      Math.round(dDurSec * 0.45 + dKills * 0.6 + dBossKills * 65 + (!prev && victory ? 150 : 0))
     );
     const masteryRes = awardClassMasteryXp(this.saveData, this.run.classId, masteryXpGained);
     this.lastRunMasteryReport = {
@@ -2676,7 +2687,9 @@ export class GameEngine {
       this.callbacks.onPickupBanner(`🏅 MEDAL: ${ach.name}`, `Claim +${ach.stipendjuReward} 🎓 in Medals tab!`, 'achievement');
     }
 
-    this.saveData = clearCheckpoint(this.saveData, true);
+    if (this.currentRunIsSolo) {
+      this.saveData = clearCheckpoint(this.saveData, true);
+    }
     saveProgress(this.saveData);
     this.callbacks.onSaveChanged();
   }
