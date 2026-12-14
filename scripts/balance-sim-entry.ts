@@ -247,12 +247,16 @@ console.log('Migrated legacy save:', {
 });
 
 // Buy ingredients, cook Artisan Wudy Roll, select & consume
+migrated.stipendju = 50000;
 buyMaypoleIngredient(migrated, 'ing_puff_pastry', 'artisan', 2);
 buyMaypoleIngredient(migrated, 'ing_wudy_sausage', 'artisan', 1);
 const cooked = cookDish(migrated, 'dish_wudy_roll', 'artisan');
 selectPreRunDish(migrated, { dishId: 'dish_wudy_roll', quality: 'artisan' });
 const activeMeal = consumePreRunDishForRun(migrated);
-console.log('Cooking Artisan Wudy Roll:', { cookedOk: cooked.ok, consumedMeal: activeMeal });
+if (!cooked.ok || !activeMeal || migrated.selectedPreRunDish !== null) {
+  throw new Error('Cooking/consuming Artisan Wudy Roll assertion failed!');
+}
+console.log('Cooking Artisan Wudy Roll:', { cookedOk: cooked.ok, consumedMeal: activeMeal.dishId });
 
 // Dual-layer Stat vs Cosmetic override fallback test
 buyTerranovaGear(migrated, 'gear_moto_helmet');
@@ -261,6 +265,9 @@ equipStatGear(migrated, 'sports', 'hat', 'gear_moto_helmet');
 const visBefore = getEffectiveVisualGear(migrated, 'sports');
 equipCosmeticGear(migrated, 'sports', 'hat', 'gear_bucket_hat');
 const visAfter = getEffectiveVisualGear(migrated, 'sports');
+if (visBefore.hat?.id !== 'gear_moto_helmet' || visAfter.hat?.id !== 'gear_bucket_hat') {
+  throw new Error('Dual-layer visual override assertion failed!');
+}
 console.log('Dual-layer visual override check:', {
   fallbackUsesStatGear: visBefore.hat?.id === 'gear_moto_helmet',
   cosmeticOverridesStatGear: visAfter.hat?.id === 'gear_bucket_hat',
@@ -327,17 +334,21 @@ console.log('Regression checks passed:', {
 
 // Isolated WaveDirector final-boss checkpoint reload & Daily date preservation tests
 {
-  const makeStubArena = () => ({
-    mapId: 'rabat' as const,
-    extractionPos: { x: 0, z: 0 },
-    prepareForEndless: () => {},
-    setZone: () => {},
-    resetBusState: () => {},
-    triggerExtractionBus: () => { busArrivedCount += 1; },
-    isBusReadyForBoarding: () => busArrivedCount > 0,
-    startBusDeparture: () => {},
-    constrainPoint: (x: number, z: number) => ({ x, z }),
-  });
+  const makeStubArena = () => {
+    const events: string[] = [];
+    return {
+      mapId: 'rabat' as const,
+      extractionPos: { x: 0, z: 0 },
+      events,
+      prepareForEndless: () => { events.push('prepareForEndless'); },
+      setZone: (z: number, immediate?: boolean) => { events.push(`setZone:${z}:${Boolean(immediate)}`); },
+      resetBusState: () => { events.push('resetBusState'); },
+      triggerExtractionBus: () => { busArrivedCount += 1; events.push('triggerExtractionBus'); },
+      isBusReadyForBoarding: () => busArrivedCount > 0,
+      startBusDeparture: () => {},
+      constrainPoint: (x: number, z: number) => ({ x, z }),
+    };
+  };
 
   const makeStubCombat = () => {
     const beggars: Array<{ id: number; type: keyof typeof BEGGARS; def: (typeof BEGGARS)[keyof typeof BEGGARS]; hp: number; maxHp: number }> = [];
@@ -456,5 +467,54 @@ console.log('Regression checks passed:', {
     restoredBossHp: restoredBoss.hp,
     legacyReplayExtracted: busArrivedCount === 1,
     preservedDailyDateKey: dailyRun.dailyDateKey,
+  });
+
+  // Additional Fix-All regression checks:
+  // 1) shopCostMult must not compound across repeated recalculateStats() calls
+  const shopSave = createDefaultSave();
+  shopSave.unlockedCardMods = ['student_discount'];
+  shopSave.equippedCardMods = ['student_discount'];
+  const shopRun = new RunState('SHOP1', 'chill', 'sports', shopSave, 'valletta', false);
+  const firstMult = shopRun.shopCostMult;
+  shopRun.recalculateStats(false);
+  shopRun.recalculateStats(false);
+  if (Math.abs(shopRun.shopCostMult - firstMult) > 0.0001 || Math.abs(firstMult - 0.75) > 0.0001) {
+    throw new Error(`shopCostMult compounded unexpectedly: ${firstMult} -> ${shopRun.shopCostMult}`);
+  }
+
+  // 2) consumePreRunDishForRun must clear selectedPreRunDish even when remaining > 0
+  shopSave.inventory['dish_wudy_roll::standard'] = 3;
+  shopSave.selectedPreRunDish = { dishId: 'dish_wudy_roll', quality: 'standard' };
+  const dishOnce = consumePreRunDishForRun(shopSave);
+  if (!dishOnce || shopSave.inventory['dish_wudy_roll::standard'] !== 2 || shopSave.selectedPreRunDish !== null) {
+    throw new Error('consumePreRunDishForRun did not clear selectedPreRunDish while qty remained!');
+  }
+
+  // 3) WaveDirector.restoreFromCheckpoint must resetBusState BEFORE setZone(z, true)
+  const restoreArena = makeStubArena();
+  const wdRestoreOrder = new WaveDirector(restoreArena as never, makeStubCombat() as never, {
+    onAnnouncement: () => {},
+    onZoneCleared: () => {},
+    onBusArrived: () => {},
+    onVictoryBoarded: () => {},
+  }, false);
+  wdRestoreOrder.restoreFromCheckpoint(dailyRun, {
+    ...reloadedCpSave.activeCheckpoint,
+    mapId: 'rabat',
+    gameMode: 'late_5m',
+    endlessMode: false,
+    elapsedSec: 120,
+    zoneIndex: 2,
+    extractionUnlocked: false,
+  });
+  const resetIdx = restoreArena.events.indexOf('resetBusState');
+  const setZoneIdx = restoreArena.events.indexOf('setZone:2:true');
+  if (resetIdx < 0 || setZoneIdx < 0 || resetIdx > setZoneIdx) {
+    throw new Error(`WaveDirector arena restore ordering check failed: ${JSON.stringify(restoreArena.events)}`);
+  }
+  console.log('Additional Fix-All regression checks passed:', {
+    shopCostMultStable: shopRun.shopCostMult === firstMult,
+    preRunDishClearedWithStock: shopSave.selectedPreRunDish === null,
+    restoreArenaOrdering: restoreArena.events.slice(0, 2),
   });
 }

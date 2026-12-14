@@ -168,6 +168,8 @@ export function createDefaultSave(): SaveData {
     elitesKilled: 0,
     bossChestsOpened: 0,
     maxKillStreak: 0,
+    nightVictories: 0,
+    gambleWins: 0,
   };
 }
 
@@ -447,6 +449,7 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
         ? Math.max(0, Math.floor(raw.lastEndlessAnnouncementMin))
         : undefined,
     extractionUnlocked: Boolean(raw.extractionUnlocked),
+    pendingExtractionBus: Boolean(raw.pendingExtractionBus),
     activeBosses: Array.isArray(raw.activeBosses)
       ? raw.activeBosses
           .filter(isPlainRecord)
@@ -454,9 +457,28 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
           .map((b) => ({
             type: b.type as BeggarType,
             hp: typeof b.hp === 'number' && Number.isFinite(b.hp) ? Math.max(1, Math.round(b.hp)) : BEGGARS[b.type as BeggarType].maxHp,
+            maxHp: typeof b.maxHp === 'number' && Number.isFinite(b.maxHp) ? Math.max(1, Math.round(b.maxHp)) : undefined,
+            x: typeof b.x === 'number' && Number.isFinite(b.x) ? b.x : undefined,
+            z: typeof b.z === 'number' && Number.isFinite(b.z) ? b.z : undefined,
           }))
       : undefined,
     activeBossOpensZone: Boolean(raw.activeBossOpensZone),
+    roseBlessings:
+      typeof raw.roseBlessings === 'number' && Number.isFinite(raw.roseBlessings)
+        ? Math.max(0, Math.floor(raw.roseBlessings))
+        : undefined,
+    bankedSummary: isPlainRecord(raw.bankedSummary)
+      ? {
+          kills: typeof raw.bankedSummary.kills === 'number' && Number.isFinite(raw.bankedSummary.kills) ? Math.max(0, Math.floor(raw.bankedSummary.kills)) : 0,
+          bossKills: typeof raw.bankedSummary.bossKills === 'number' && Number.isFinite(raw.bankedSummary.bossKills) ? Math.max(0, Math.floor(raw.bankedSummary.bossKills)) : 0,
+          score: typeof raw.bankedSummary.score === 'number' && Number.isFinite(raw.bankedSummary.score) ? Math.max(0, Math.floor(raw.bankedSummary.score)) : 0,
+          durationSec: typeof raw.bankedSummary.durationSec === 'number' && Number.isFinite(raw.bankedSummary.durationSec) ? Math.max(0, raw.bankedSummary.durationSec) : 0,
+          damageDealt: typeof raw.bankedSummary.damageDealt === 'number' && Number.isFinite(raw.bankedSummary.damageDealt) ? Math.max(0, raw.bankedSummary.damageDealt) : 0,
+          damageTaken: typeof raw.bankedSummary.damageTaken === 'number' && Number.isFinite(raw.bankedSummary.damageTaken) ? Math.max(0, raw.bankedSummary.damageTaken) : 0,
+          coinsPicked: typeof raw.bankedSummary.coinsPicked === 'number' && Number.isFinite(raw.bankedSummary.coinsPicked) ? Math.max(0, Math.floor(raw.bankedSummary.coinsPicked)) : 0,
+          super5Progressed: Boolean(raw.bankedSummary.super5Progressed),
+        }
+      : undefined,
     difficulty: raw.difficulty as RunCheckpoint['difficulty'],
     classId: raw.classId as ClassId,
     nightMode: Boolean(raw.nightMode),
@@ -538,7 +560,9 @@ export function loadSave(): SaveData {
     const unlockedSet = new Set<ClassId>(STARTER_CLASSES);
     if (Array.isArray(parsed.unlockedClasses)) {
       for (const c of parsed.unlockedClasses) {
-        unlockedSet.add(c);
+        if (typeof c === 'string' && ALL_CLASS_IDS.includes(c as ClassId)) {
+          unlockedSet.add(c as ClassId);
+        }
       }
     }
     const rawSpeed = parsed.gameSpeed;
@@ -564,7 +588,12 @@ export function loadSave(): SaveData {
           mapPlayCounts: { ...(rawStats.mapPlayCounts ?? {}) },
         }
       : baseStats;
-    const history = Array.isArray(parsed.runHistory) ? parsed.runHistory.slice(0, 15) : defaults.runHistory;
+    const history = Array.isArray(parsed.runHistory)
+      ? parsed.runHistory
+          .filter(isPlainRecord)
+          .filter((r) => typeof r.dateIso === 'string' && typeof r.classId === 'string')
+          .slice(0, 15) as unknown as SaveData['runHistory']
+      : defaults.runHistory;
     if (!rawStats && history.length > 0) {
       for (const r of history) {
         lifetimeStats.totalKills += r.kills ?? 0;
@@ -608,16 +637,16 @@ export function loadSave(): SaveData {
       metaUpgrades,
       lifetimeStats,
       discoveredBeggars: Array.isArray(parsed.discoveredBeggars)
-        ? parsed.discoveredBeggars
+        ? (sanitizeStringList(parsed.discoveredBeggars).filter((b) => b in BEGGARS) as BeggarType[])
         : defaults.discoveredBeggars,
       discoveredWeapons: Array.isArray(parsed.discoveredWeapons)
-        ? parsed.discoveredWeapons
+        ? (sanitizeStringList(parsed.discoveredWeapons).filter((w) => w in WEAPONS) as WeaponId[])
         : defaults.discoveredWeapons,
       discoveredRelics: Array.isArray(parsed.discoveredRelics)
-        ? parsed.discoveredRelics
+        ? (sanitizeStringList(parsed.discoveredRelics).filter((r) => r in RELICS) as RelicId[])
         : defaults.discoveredRelics,
       discoveredEvolutions: Array.isArray(parsed.discoveredEvolutions)
-        ? parsed.discoveredEvolutions
+        ? (sanitizeStringList(parsed.discoveredEvolutions).filter((e) => e in EVOLUTIONS) as EvolutionId[])
         : defaults.discoveredEvolutions,
       runHistory: history,
       inventory: sanitizeInventory(parsed.inventory),
@@ -647,15 +676,22 @@ export function loadSave(): SaveData {
             )
           )
         : [],
-      equippedCardMods: Array.isArray(parsed.equippedCardMods)
-        ? Array.from(
-            new Set(
-              parsed.equippedCardMods.filter(
-                (m): m is TalLinjaModId => typeof m === 'string' && m in TAL_LINJA_MODS
+      equippedCardMods: (() => {
+        const unlockedMods = new Set(
+          Array.isArray(parsed.unlockedCardMods)
+            ? parsed.unlockedCardMods.filter((m): m is TalLinjaModId => typeof m === 'string' && m in TAL_LINJA_MODS)
+            : []
+        );
+        return Array.isArray(parsed.equippedCardMods)
+          ? Array.from(
+              new Set(
+                parsed.equippedCardMods.filter(
+                  (m): m is TalLinjaModId => typeof m === 'string' && m in TAL_LINJA_MODS && unlockedMods.has(m as TalLinjaModId)
+                )
               )
-            )
-          ).slice(0, 2)
-        : [],
+            ).slice(0, 2)
+          : [];
+      })(),
       classMastery: (() => {
         const res: Partial<Record<ClassId, ClassMasteryEntry>> = {};
         if (isPlainRecord(parsed.classMastery)) {
@@ -720,6 +756,14 @@ export function loadSave(): SaveData {
       maxKillStreak:
         typeof parsed.maxKillStreak === 'number' && Number.isFinite(parsed.maxKillStreak)
           ? Math.max(0, Math.floor(parsed.maxKillStreak))
+          : 0,
+      nightVictories:
+        typeof parsed.nightVictories === 'number' && Number.isFinite(parsed.nightVictories)
+          ? Math.max(0, Math.floor(parsed.nightVictories))
+          : history.filter((r) => r.victory && r.nightMode).length,
+      gambleWins:
+        typeof parsed.gambleWins === 'number' && Number.isFinite(parsed.gambleWins)
+          ? Math.max(0, Math.floor(parsed.gambleWins))
           : 0,
     };
   } catch {

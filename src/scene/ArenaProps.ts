@@ -505,8 +505,19 @@ const CAR_VARIANTS: readonly ('car_sedan' | 'car_hatchback' | 'car_taxi' | 'car_
   'car_truck',
 ];
 
+function isObjectDisposed(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur.userData?.disposed) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 function disposeFallbackGroup(group: THREE.Group): void {
+  group.userData.disposed = true;
   group.traverse((obj) => {
+    obj.userData.disposed = true;
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     if (mesh.geometry && !mesh.geometry.userData.shared) {
@@ -564,7 +575,7 @@ export function createParkedCarMesh(bodyColor: number, options: ParkedCarOptions
   let glbMounted = false;
 
   const tryMountGlb = (): boolean => {
-    if (glbMounted) return true;
+    if (glbMounted || isObjectDisposed(g)) return false;
     const glbClone = AssetRegistry.getInstance().cloneSync(variant, {
       colorOverride: variant === 'car_taxi' ? undefined : bodyColor,
       castShadow: true,
@@ -749,7 +760,7 @@ export function createTreeMesh(
   let treeFallback: THREE.Group | null = null;
   let treeMounted = false;
   const tryMountTree = (): boolean => {
-    if (treeMounted) return true;
+    if (treeMounted || isObjectDisposed(g)) return false;
     const glbTree = AssetRegistry.getInstance().cloneSync(chosenKey, {
       castShadow: true,
       receiveShadow: true,
@@ -809,7 +820,7 @@ export function createBushMesh(scale = 1.0): THREE.Group {
   let fallback: THREE.Group | null = null;
   let mounted = false;
   const tryMount = (): boolean => {
-    if (mounted) return true;
+    if (mounted || isObjectDisposed(g)) return false;
     const glb = AssetRegistry.getInstance().cloneSync('nature_bush_1', {
       castShadow: true,
       receiveShadow: true,
@@ -858,7 +869,7 @@ export function createStreetSignProp(kind: 'no_parking' | 'stop', scale = 1.0): 
   let fallback: THREE.Group | null = null;
   let mounted = false;
   const tryMount = (): boolean => {
-    if (mounted) return true;
+    if (mounted || isObjectDisposed(g)) return false;
     const glb = AssetRegistry.getInstance().cloneSync(key, {
       castShadow: true,
       receiveShadow: true,
@@ -1026,7 +1037,7 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
   g.add(lightPool);
 
   const tryMountLamp = (): boolean => {
-    if (glbLampMounted) return true;
+    if (glbLampMounted || isObjectDisposed(g)) return false;
     const glbLamp = AssetRegistry.getInstance().cloneSync('street_lamp', {
       castShadow: true,
       receiveShadow: true,
@@ -1048,6 +1059,7 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
           const mat = mats[idx];
           if (mat instanceof THREE.MeshStandardMaterial && /light/i.test(mat.name)) {
             const cloned = mat.clone();
+            if (cloned.userData) delete cloned.userData.shared;
             cloned.emissive.setHex(PALETTE.NIGHT_LAMP);
             cloned.emissiveIntensity = currentNight ? 2.6 : 0.15;
             if (Array.isArray(m.material)) m.material[idx] = cloned;

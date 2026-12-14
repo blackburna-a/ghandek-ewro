@@ -234,7 +234,6 @@ export function createRolledScratchCard(
 
   save.scratchCards.push(instance);
   pruneScratchCards(save);
-  recordQuestEvent(save, 'scratch_scratched', 1);
   saveProgress(save);
   return instance;
 }
@@ -354,6 +353,10 @@ export function claimScratchCard(save: SaveData, instanceId: string): ClaimScrat
       totalStipendju += DUPLICATE_SCRATCH_BONUS;
       save.stipendju += DUPLICATE_SCRATCH_BONUS;
     }
+  }
+
+  if (card.outcomeKind !== 'loss') {
+    save.gambleWins = (save.gambleWins ?? 0) + 1;
   }
 
   pruneScratchCards(save);
@@ -574,6 +577,9 @@ export function resolveSuper5Entry(save: SaveData, entryId: string): ResolveSupe
     save.super5.history = save.super5.history.slice(0, MAX_SUPER5_HISTORY);
   }
   save.super5.drawsCompleted += 1;
+  if (matches >= 2 || totalStipendju > 0 || Boolean(candidateItemId)) {
+    save.gambleWins = (save.gambleWins ?? 0) + 1;
+  }
   saveProgress(save);
 
   let rewardText = `Matched ${matches} number${matches === 1 ? '' : 's'}. Better luck next draw!`;

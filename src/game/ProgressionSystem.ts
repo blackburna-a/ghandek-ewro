@@ -121,7 +121,6 @@ export function rollBossChestRewards(run: RunState, save: SaveData): BossChestRe
           : ticketIds[0];
       const card = createRolledScratchCard(save, tid, 0);
       if (card) {
-        save.scratchCards.push(card);
         const tDef = SCRATCH_TICKETS[tid];
         const cardRarity = tDef?.rarity === 'epic' ? 'legendary' : (tDef?.rarity ?? 'rare');
         rewards.push({

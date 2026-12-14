@@ -708,7 +708,11 @@ export class UIController {
         },
         onConfirmReset: () => {
           this.resetConfirmPending = false;
+          resetShopGambleUiState();
+          resetCustomiseUiState();
+          resetQuestsUiState();
           this.titleModal = 'phone';
+          this.renderState('TITLE');
         },
         onRefresh: () => this.renderState('TITLE'),
       });
@@ -2037,7 +2041,7 @@ export class UIController {
       sub = `Accessory • ${r.malteseTag}`;
       icon = r.icon;
       desc = r.description;
-      stats = 'Equips in Accessory slot • +34% scaling potency per level (Lv.1–5+, boosted by Livell Extra)';
+      stats = 'Equips in Accessory slot • +22% scaling potency per level (Lv.1–5+, boosted by Livell Extra)';
     }
 
     const modal = document.createElement('div');
@@ -2666,13 +2670,20 @@ export class UIController {
         this.hudWeatherBanner.textContent = run.nightMode
           ? `⚡🌑 ENEMALTA BLACKOUT • ${Math.max(0, Math.ceil(run.weatherTimer))}s`
           : `⚡☀️ HEATWAVE POWERCUT (-22% SPD) • ${Math.max(0, Math.ceil(run.weatherTimer))}s`;
+      } else if (this.engine.net.role === 'client' && this.engine.hostModalLabel) {
+        this.hudWeatherBanner.style.display = 'inline-block';
+        this.hudWeatherBanner.className = 'hud-weather-banner is-heat';
+        this.hudWeatherBanner.textContent = `⏸️ Host in ${this.engine.hostModalLabel.replace(/_/g, ' ')}...`;
       } else {
         this.hudWeatherBanner.style.display = 'none';
       }
     }
 
     if (this.hudObjectiveBanner) {
-      const obj = this.engine.combat.getActiveObjectiveSnapshot();
+      const obj =
+        this.engine.net.role === 'client'
+          ? this.engine.clientMirror.activeObjective
+          : this.engine.combat.getActiveObjectiveSnapshot();
       if (obj) {
         this.hudObjectiveBanner.classList.remove('hidden');
         const pct = Math.max(0, Math.min(100, Math.round(obj.progress * 100)));

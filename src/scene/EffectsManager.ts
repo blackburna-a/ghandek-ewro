@@ -49,6 +49,7 @@ export interface HazardZone {
   id: number;
   kind: 'stink' | 'smoke' | 'flask_splash' | 'dirt_patch' | 'grease_slick';
   x: number;
+  y?: number;
   z: number;
   radius: number;
   dps: number;
@@ -481,16 +482,22 @@ export function disposeObject3D(
   sharedGeos?: Set<THREE.BufferGeometry>,
   sharedMats?: Set<THREE.Material>
 ): void {
+  obj.userData.disposed = true;
   obj.traverse((child) => {
+    child.userData.disposed = true;
     const mesh = child as THREE.Mesh;
-    if (mesh.geometry && (!sharedGeos || !sharedGeos.has(mesh.geometry))) {
+    if (
+      mesh.geometry &&
+      !mesh.geometry.userData?.shared &&
+      (!sharedGeos || !sharedGeos.has(mesh.geometry))
+    ) {
       mesh.geometry.dispose();
     }
     const m = mesh.material;
     if (m) {
       const mats = Array.isArray(m) ? m : [m];
       for (const mat of mats) {
-        if (!sharedMats || !sharedMats.has(mat)) {
+        if (!mat.userData?.shared && (!sharedMats || !sharedMats.has(mat))) {
           mat.dispose();
         }
       }
@@ -1180,7 +1187,8 @@ export class EffectsManager {
     life: number,
     fromPlayer = false,
     ownerId?: string,
-    sourceKey?: string
+    sourceKey?: string,
+    y = 0
   ): void {
     const color =
       kind === 'stink'
@@ -1202,7 +1210,7 @@ export class EffectsManager {
       })
     );
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, 0.06, z);
+    mesh.position.set(x, y + 0.06, z);
     if (kind === 'dirt_patch') {
       const soilRim = new THREE.Mesh(
         new THREE.RingGeometry(radius * 0.9, radius, 32),
@@ -1219,6 +1227,7 @@ export class EffectsManager {
       id: this.nextEntityId++,
       kind,
       x,
+      y,
       z,
       radius,
       dps,
@@ -1234,17 +1243,24 @@ export class EffectsManager {
     });
   }
 
-  spawnTelegraph(x: number, z: number, radius: number, duration: number, onTrigger: () => void): void {
+  spawnTelegraph(
+    x: number,
+    z: number,
+    radius: number,
+    duration: number,
+    onTrigger: () => void,
+    color = 0xff3d3d
+  ): void {
     const outerMesh = new THREE.Mesh(
       new THREE.RingGeometry(radius * 0.9, radius, 32),
-      new THREE.MeshBasicMaterial({ color: 0xff3d3d, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
     );
     outerMesh.rotation.x = -Math.PI / 2;
     outerMesh.position.set(x, 0.08, z);
 
     const innerMesh = new THREE.Mesh(
       new THREE.CircleGeometry(radius, 32),
-      new THREE.MeshBasicMaterial({ color: 0xff4538, transparent: true, opacity: 0.32, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32, depthWrite: false })
     );
     innerMesh.rotation.x = -Math.PI / 2;
     innerMesh.position.set(x, 0.07, z);

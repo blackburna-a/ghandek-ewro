@@ -102,12 +102,19 @@ export class WaveDirector {
     nextEscalationAt: number;
     lastEndlessAnnouncementMin: number;
     extractionUnlocked: boolean;
-    activeBosses: Array<{ type: BeggarType; hp: number }>;
+    pendingExtractionBus: boolean;
+    activeBosses: Array<{ type: BeggarType; hp: number; maxHp: number; x: number; z: number }>;
     activeBossOpensZone: boolean;
   } {
     const activeBosses = this.combat.beggars
       .filter((b) => b.def.isBoss && b.hp > 0)
-      .map((b) => ({ type: b.type, hp: Math.max(1, Math.round(b.hp)) }));
+      .map((b) => ({
+        type: b.type,
+        hp: Math.max(1, Math.round(b.hp)),
+        maxHp: Math.max(1, Math.round(b.maxHp)),
+        x: Math.round(b.x * 100) / 100,
+        z: Math.round(b.z * 100) / 100,
+      }));
     return {
       nextBossScheduleIdx: this.nextBossScheduleIdx,
       bossTimeShiftSec: this.bossTimeShiftSec,
@@ -115,6 +122,7 @@ export class WaveDirector {
       nextEscalationAt: this.nextEscalationAt,
       lastEndlessAnnouncementMin: this.lastEndlessAnnouncementMin,
       extractionUnlocked: this.extractionUnlocked,
+      pendingExtractionBus: this.extractionUnlocked && !this.arena.isBusReadyForBoarding(),
       activeBosses,
       activeBossOpensZone: this.activeBossOpensZone,
     };
@@ -161,11 +169,10 @@ export class WaveDirector {
     if (isEndless) {
       this.arena.prepareForEndless();
     } else {
-      this.arena.setZone(run.zoneIndex);
+      this.arena.resetBusState();
+      this.arena.setZone(run.zoneIndex, true);
       if (this.extractionUnlocked) {
         this.arena.triggerExtractionBus();
-      } else {
-        this.arena.resetBusState();
       }
     }
 
@@ -179,16 +186,23 @@ export class WaveDirector {
         );
         cp.activeBosses.forEach((savedBoss, idx) => {
           const spawnPos =
-            idx === 0
-              ? basePos
-              : this.arena.constrainPoint(basePos.x + 3.4 * idx, basePos.z - 2.6, 1.5, run.zoneIndex);
+            typeof savedBoss.x === 'number' && typeof savedBoss.z === 'number'
+              ? this.arena.constrainPoint(savedBoss.x, savedBoss.z, 1.5, run.zoneIndex)
+              : idx === 0
+                ? basePos
+                : this.arena.constrainPoint(basePos.x + 3.4 * idx, basePos.z - 2.6, 1.5, run.zoneIndex);
           const spawned = this.combat.spawnBeggar(savedBoss.type, spawnPos.x, spawnPos.z, run);
+          if (typeof savedBoss.maxHp === 'number' && savedBoss.maxHp > 0) {
+            spawned.maxHp = Math.max(spawned.maxHp, savedBoss.maxHp);
+          }
           spawned.hp = Math.max(1, Math.min(spawned.maxHp, savedBoss.hp));
         });
       } else if (!isEndless && schedule.length > 0 && this.nextBossScheduleIdx >= schedule.length && !this.combat.getActiveBoss()) {
         this.nextBossScheduleIdx = schedule.length - 1;
         this.activeBossOpensZone = schedule[schedule.length - 1].opensNextZone;
       }
+    } else if (cp.pendingExtractionBus) {
+      this.arena.triggerExtractionBus();
     }
   }
 
@@ -257,7 +271,10 @@ export class WaveDirector {
       return;
     }
 
-    if (this.activeBossOpensZone || (run.mapId === 'valletta' && run.gameMode === 'late_5m' && run.zoneIndex < 2)) {
+    if (
+      (this.activeBossOpensZone || (run.mapId === 'valletta' && run.gameMode === 'late_5m' && run.zoneIndex < 2)) &&
+      !this.combat.getActiveBoss()
+    ) {
       this.activeBossOpensZone = false;
       this.zoneTransitionPending = true;
       this.callbacks.onZoneCleared(run.zoneIndex);
@@ -284,11 +301,25 @@ export class WaveDirector {
 
     if (this.extractionUnlocked) {
       if (this.arena.isBusReadyForBoarding()) {
-        const d = Math.hypot(
-          this.combat.playerX - this.arena.extractionPos.x,
-          this.combat.playerZ - this.arena.extractionPos.z
-        );
-        if (d < 2.8) {
+        let canBoard = false;
+        if (!this.combat.playerDowned) {
+          const d = Math.hypot(
+            this.combat.playerX - this.arena.extractionPos.x,
+            this.combat.playerZ - this.arena.extractionPos.z
+          );
+          if (d < 2.8) canBoard = true;
+        }
+        if (!canBoard) {
+          for (const p of this.combat.coopPeers.values()) {
+            if (p.downed) continue;
+            const d = Math.hypot(p.x - this.arena.extractionPos.x, p.z - this.arena.extractionPos.z);
+            if (d < 2.8) {
+              canBoard = true;
+              break;
+            }
+          }
+        }
+        if (canBoard) {
           this.extractionUnlocked = false;
           this.arena.startBusDeparture();
           this.callbacks.onVictoryBoarded();

@@ -601,7 +601,7 @@ export class CombatSystem {
       p.reviveProgress = 0;
       p.hp = p.maxHp;
       p.damageMult *= 1.4;
-      p.cooldownMult = Math.max(0.35, p.cooldownMult * 0.8);
+      p.cooldownMult = Math.min(p.cooldownMult, Math.max(0.35, p.cooldownMult * 0.8));
       p.speed *= 1.2;
       p.incomingDamageMult *= 1.15;
       this.emitShockDome(p.x, p.z, 0xe63956, 7.0, 0.48);
@@ -713,7 +713,7 @@ export class CombatSystem {
       }
     } else if (opt.kind === 'relic') {
       peer.damageMult += 0.1 * rMult;
-      peer.cooldownMult = Math.max(0.6, peer.cooldownMult * 0.92);
+      peer.cooldownMult = Math.min(peer.cooldownMult, Math.max(0.35, peer.cooldownMult * 0.92));
       peer.maxHp += Math.round(12 * rMult);
       peer.hp = Math.min(peer.maxHp, peer.hp + Math.round(12 * rMult));
     }
@@ -923,10 +923,22 @@ export class CombatSystem {
     this.emitNetEvent({ kind: 'slash', x, z, facing, radius, color, sweepAngle, duration });
   }
 
+  private emitTelegraph(
+    x: number,
+    z: number,
+    radius: number,
+    duration: number,
+    onTrigger: () => void,
+    color = 0xff3d3d
+  ): void {
+    this.effects.spawnTelegraph(x, z, radius, duration, onTrigger);
+    this.emitNetEvent({ kind: 'telegraph', x, z, radius, duration, color });
+  }
+
   spawnBeggar(type: BeggarType, x: number, z: number, run: RunState): BeggarEntity {
     const def = BEGGARS[type];
     const diff = DIFFICULTIES[run.difficultyId];
-    const mapDuration = MAP_CONFIGS[run.mapId].durationSec;
+    const mapDuration = run.targetDurationSec > 0 ? run.targetDurationSec : MAP_CONFIGS[run.mapId].durationSec;
     const halfGameSec = Math.max(240, mapDuration * 0.5);
     const earlyPaceMult =
       run.elapsedSec <= halfGameSec
@@ -1088,6 +1100,7 @@ export class CombatSystem {
   ): void {
     const areaMult = isHost ? run.stats.areaMult : 1.0;
     const ownerId = isHost ? this.hostId : (peer?.id ?? this.hostId);
+    const sy = isHost ? this.playerY : (peer?.y ?? 0);
     const useAlt = isHost && run.useAltSpecial;
 
     if (useAlt) {
@@ -1171,7 +1184,7 @@ export class CombatSystem {
           const ang = facing + (k - 1) * 1.1;
           const px = sx + Math.sin(ang) * 3.8;
           const pz = sz + Math.cos(ang) * 3.8;
-          this.effects.spawnHazardZone('flask_splash', px, pz, 4.2 * areaMult, 32 * dmgMult, 6.8, true, ownerId, 'class_skill');
+          this.effects.spawnHazardZone('flask_splash', px, pz, 4.2 * areaMult, 32 * dmgMult, 6.8, true, ownerId, 'class_skill', sy);
           this.emitBurst(px, 0.9, pz, 0x52f7a2, 14, 7.5);
         }
         this.emitSpeech(sx, 2.4, sz, '🧪 ACID BARRAGE!', true, 2.0);
@@ -1254,7 +1267,7 @@ export class CombatSystem {
       if (isHost) this.callbacks.onCameraShake(0.45);
     } else if (classId === 'agriculture') {
       const radius = 5.8 * areaMult;
-      this.effects.spawnHazardZone('dirt_patch', sx, sz, radius, 34 * dmgMult, 7.5, true, ownerId, 'class_skill');
+      this.effects.spawnHazardZone('dirt_patch', sx, sz, radius, 34 * dmgMult, 7.5, true, ownerId, 'class_skill', sy);
       this.emitShockDome(sx, sz, 0x8f5b2e, radius * 1.12, 0.58);
       this.emitPillar(sx, sz, 0x62d94c, 1.35, 7.8, 0.52);
       this.emitRing(sx, sz, 0x8f5b2e, 0.9, radius * 1.25, 0.46);
@@ -1262,7 +1275,7 @@ export class CombatSystem {
       this.emitBurst(sx, 0.7, sz, 0x7a4d28, 18, 9.5);
       this.emitBurst(sx, 1.1, sz, 0x62d94c, 12, 7.5);
       if (isHost) this.callbacks.onCameraShake(0.72);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
@@ -1285,7 +1298,7 @@ export class CombatSystem {
       this.emitRing(sx, sz, 0xffffff, 0.5, 5.2, 0.28);
       this.emitBurst(sx, 0.9, sz, 0xffe066, 26, 10.0);
       if (isHost) this.callbacks.onCameraShake(0.68);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
@@ -1300,7 +1313,7 @@ export class CombatSystem {
       this.emitRing(sx, sz, 0xffe094, 0.6, 6.0, 0.32);
       this.emitBurst(sx, 1.0, sz, 0xffa630, 28, 10.5);
       if (isHost) this.callbacks.onCameraShake(0.7);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
@@ -1311,14 +1324,14 @@ export class CombatSystem {
       }
     } else if (classId === 'science') {
       const r = 5.6 * areaMult;
-      this.effects.spawnHazardZone('flask_splash', sx, sz, r, 28 * dmgMult, 6.2, true, ownerId, 'class_skill');
+      this.effects.spawnHazardZone('flask_splash', sx, sz, r, 28 * dmgMult, 6.2, true, ownerId, 'class_skill', sy);
       this.emitShockDome(sx, sz, 0x52f7a2, r * 1.15, 0.55);
       this.emitPillar(sx, sz, 0x3cf296, 1.25, 8.0, 0.48);
       this.emitRing(sx, sz, 0x52f7a2, 0.8, r * 1.2, 0.44);
       this.emitRing(sx, sz, 0xa8ffcf, 0.5, r * 0.85, 0.32);
       this.emitBurst(sx, 1.0, sz, 0x52f7a2, 26, 9.0);
       if (isHost) this.callbacks.onCameraShake(0.6);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         if (Math.hypot(b.x - sx, b.z - sz) < r + 0.5) {
           b.confuseTimer = Math.max(b.confuseTimer, 2.4);
         }
@@ -1330,7 +1343,7 @@ export class CombatSystem {
       this.emitRing(sx, sz, 0x57d4ff, 0.8, 7.2, 0.38);
       this.emitBurst(sx, 1.0, sz, 0x57d4ff, 28, 10.5);
       if (isHost) this.callbacks.onCameraShake(0.76);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
@@ -1354,7 +1367,7 @@ export class CombatSystem {
       this.emitRing(sx, sz, 0x4af29d, 0.5, 5.4, 0.32);
       this.emitBurst(sx, 1.0, sz, 0x4af29d, 24, 9.0);
       if (isHost) this.callbacks.onCameraShake(0.54);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         const dx = b.x - sx;
         const dz = b.z - sz;
         const d = Math.hypot(dx, dz) || 0.01;
@@ -1380,7 +1393,7 @@ export class CombatSystem {
       this.emitRing(sx, sz, 0xffe066, 0.5, 5.2, 0.3);
       this.emitBurst(sx, 0.9, sz, 0xff70a6, 26, 9.5);
       if (isHost) this.callbacks.onCameraShake(0.6);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         if (Math.hypot(b.x - sx, b.z - sz) < 7.2) {
           b.confuseTimer = Math.max(b.confuseTimer, 2.5);
           this.damageBeggar(b, 30 * dmgMult, 0, 0, run, true, ownerId, 'class_skill');
@@ -1394,7 +1407,7 @@ export class CombatSystem {
       this.emitRing(sx, sz, 0xffffff, 0.5, 5.8, 0.32);
       this.emitBurst(sx, 1.0, sz, 0xf4c842, 28, 10.0);
       if (isHost) this.callbacks.onCameraShake(0.6);
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         if (Math.hypot(b.x - sx, b.z - sz) < 8.2) {
           b.confuseTimer = Math.max(b.confuseTimer, 2.4);
           this.damageBeggar(b, 28 * dmgMult, 0, 0, run, false, ownerId, 'class_skill');
@@ -1434,6 +1447,7 @@ export class CombatSystem {
     if (!this.playerDowned) {
       for (const h of this.effects.hazardZones) {
         if (h.fromPlayer) continue;
+        if (Math.abs(this.playerY - (h.y ?? 0)) > 1.85) continue;
         if (Math.hypot(this.playerX - h.x, this.playerZ - h.z) <= h.radius) {
           hazardSlow = Math.min(hazardSlow, h.slowFactor);
           this.hazardDmgAccum += dt * h.dps;
@@ -1452,7 +1466,8 @@ export class CombatSystem {
       this.flaskTickAccum = 0;
       for (const h of this.effects.hazardZones) {
         if (!h.fromPlayer) continue;
-        for (const b of this.beggars) {
+        for (const b of [...this.beggars]) {
+          if (Math.abs(b.y - (h.y ?? 0)) > 1.85) continue;
           if (Math.hypot(b.x - h.x, b.z - h.z) <= h.radius + b.radius) {
             b.slowTimer = Math.max(b.slowTimer, 0.8);
             this.damageBeggar(
@@ -1766,44 +1781,6 @@ export class CombatSystem {
     }
   }
 
-  private createTmBoothMesh(): THREE.Group {
-    const g = new THREE.Group();
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(2.1, 2.55, 28),
-      new THREE.MeshBasicMaterial({ color: 0x317c9c, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.05;
-    const base = new THREE.Mesh(
-      new THREE.BoxGeometry(1.75, 1.4, 1.25),
-      new THREE.MeshStandardMaterial({ color: 0x1e4f6e, roughness: 0.6 })
-    );
-    base.position.y = 0.7;
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(1.8, 0.28, 1.3),
-      new THREE.MeshStandardMaterial({ color: 0xf4e9d4, roughness: 0.5 })
-    );
-    stripe.position.y = 1.02;
-    const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(2.05, 0.24, 1.55),
-      new THREE.MeshStandardMaterial({ color: 0x262b35, roughness: 0.55 })
-    );
-    roof.position.y = 1.85;
-    const beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 12, 10),
-      new THREE.MeshBasicMaterial({ color: 0xffc83d })
-    );
-    beacon.name = 'tmBeacon';
-    beacon.position.y = 2.18;
-    const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.08, 0.55, 8),
-      new THREE.MeshStandardMaterial({ color: 0xd9e0e6, roughness: 0.4 })
-    );
-    post.position.set(1.25, 0.3, 0);
-    g.add(ring, base, stripe, roof, beacon, post);
-    return g;
-  }
-
   private createBusBayMarkerMesh(): THREE.Group {
     const g = new THREE.Group();
     const outer = new THREE.Mesh(
@@ -1938,7 +1915,7 @@ export class CombatSystem {
             run.zoneIndex
           );
           if (!this.pointHitsObstacle(clamped.x, clamped.z, obstacles)) {
-            const mesh = this.createTmBoothMesh();
+            const mesh = createTmBoothMesh();
             mesh.position.set(clamped.x, 0, clamped.z);
             this.actorGroup.add(mesh);
             this.activeTmCheckpoint = {
@@ -2371,6 +2348,7 @@ export class CombatSystem {
         let pHazardSlow = 1.0;
         for (const h of this.effects.hazardZones) {
           if (h.fromPlayer) continue;
+          if (Math.abs(p.y - (h.y ?? 0)) > 1.85) continue;
           if (Math.hypot(p.x - h.x, p.z - h.z) <= h.radius) {
             pHazardSlow = Math.min(pHazardSlow, h.slowFactor);
             p.hazardDmgAccum += dt * h.dps;
@@ -2668,9 +2646,9 @@ export class CombatSystem {
         if (evoHoe) {
           const px = ox + Math.sin(facingAngle) * 2.4;
           const pz = oz + Math.cos(facingAngle) * 2.4;
-          this.effects.spawnHazardZone('dirt_patch', px, pz, 3.0 * run.stats.areaMult, dmg * 0.45, 3.4, true, ownerId, wId);
+          this.effects.spawnHazardZone('dirt_patch', px, pz, 3.0 * run.stats.areaMult, dmg * 0.45, 3.4, true, ownerId, wId, oy);
         }
-        for (const b of this.beggars) {
+        for (const b of [...this.beggars]) {
           if (Math.abs(b.y - oy) > 1.85) continue;
           const dx = b.x - ox;
           const dz = b.z - oz;
@@ -2691,7 +2669,7 @@ export class CombatSystem {
         const sweep = evoBat ? Math.PI * 1.9 : 2.2;
         this.emitSlash(ox, oz, facingAngle, radius, ringColor, sweep, 0.25);
         this.emitRing(ox, oz, ringColor, 0.7, radius, 0.25);
-        for (const b of this.beggars) {
+        for (const b of [...this.beggars]) {
           if (Math.abs(b.y - oy) > 1.85) continue;
           const dx = b.x - ox;
           const dz = b.z - oz;
@@ -2718,7 +2696,7 @@ export class CombatSystem {
           0.25
         );
         this.emitRing(ox, oz, ringColor, 0.7, radius, 0.25);
-        for (const b of this.beggars) {
+        for (const b of [...this.beggars]) {
           if (Math.abs(b.y - oy) > 1.85) continue;
           const dx = b.x - ox;
           const dz = b.z - oz;
@@ -2845,7 +2823,7 @@ export class CombatSystem {
         const radius = spec.range * areaScale;
         this.emitSlash(ox, oz, facingAngle, radius, 0xffaa44, spec.count >= 2 ? Math.PI * 1.85 : 2.2, 0.25);
         this.emitRing(ox, oz, 0xffaa44, 0.7, radius, 0.26);
-        for (const b of this.beggars) {
+        for (const b of [...this.beggars]) {
           if (Math.abs(b.y - oy) > 1.85) continue;
           const dx = b.x - ox;
           const dz = b.z - oz;
@@ -2888,7 +2866,7 @@ export class CombatSystem {
         this.sound.playNoisePulse();
         const radius = spec.range * areaScale;
         this.emitRing(ox, oz, 0x8a7dff, 0.8, radius, 0.38);
-        for (const b of this.beggars) {
+        for (const b of [...this.beggars]) {
           if (Math.abs(b.y - oy) > 1.85) continue;
           const dx = b.x - ox;
           const dz = b.z - oz;
@@ -3063,7 +3041,7 @@ export class CombatSystem {
       card.rotation.y = -ang;
       applyObjectOpacity(card, this.effects.effectOpacity);
 
-      for (const b of this.beggars) {
+      for (const b of [...this.beggars]) {
         if (hitTimers.has(b.id)) continue;
         if (Math.abs(b.y - ownerY) > 1.85) continue;
         const d = Math.hypot(b.x - cx, b.z - cz);
@@ -3174,7 +3152,7 @@ export class CombatSystem {
             projSource
           );
           if (p.kind === 'lab_flask') {
-            this.effects.spawnHazardZone('flask_splash', p.x, p.z, 2.7 * p.scale, p.damage * 0.85, 4.2, true, projOwner, projSource);
+            this.effects.spawnHazardZone('flask_splash', p.x, p.z, 2.7 * p.scale, p.damage * 0.85, 4.2, true, projOwner, projSource, py);
             this.emitBurst(p.x, 0.6, p.z, 0x3cf296, 8, 4.5);
           } else if (p.kind === 'firework') {
             const blastR = 3.8 * p.scale;
@@ -3357,7 +3335,7 @@ export class CombatSystem {
               color: b.type === 'tm_officer' ? 0xdff533 : 0xd9468f,
             });
           }
-        } else if (b.type === 'blocker' && dist < 5.2) {
+        } else if (b.type === 'blocker' && dist < 5.2 && Math.abs(b.y - nearestTarget.y) <= 1.85) {
           b.specialTimer = 3.2;
           this.emitRing(b.x, b.z, 0xc97b3e, 0.6, 4.4, 0.35);
           if (dist < 4.4) {
@@ -3368,16 +3346,19 @@ export class CombatSystem {
           const enraged = b.hp < b.maxHp * 0.5;
           if (b.type === 'boss_stinky') {
             b.specialTimer = enraged ? 2.1 : 2.9;
-            this.effects.spawnHazardZone('stink', b.x, b.z, 3.8, 10, 7.5);
+            this.effects.spawnHazardZone('stink', b.x, b.z, 3.8, 10, 7.5, false, undefined, undefined, b.y);
             // Telegraphed 5.8m toxic nova slam
-            this.effects.spawnTelegraph(b.x, b.z, 5.8, 1.0, () => {
-              this.emitRing(b.x, b.z, 0x7cd926, 0.9, 5.8, 0.36);
-              if (!this.playerDowned && Math.hypot(this.playerX - b.x, this.playerZ - b.z) <= 5.8) {
-                this.damagePlayer(Math.round(b.damage * 0.9), run);
+            const tx = b.x;
+            const tz = b.z;
+            const bDmg = b.damage;
+            this.emitTelegraph(tx, tz, 5.8, 1.0, () => {
+              this.emitRing(tx, tz, 0x7cd926, 0.9, 5.8, 0.36);
+              if (!this.playerDowned && Math.hypot(this.playerX - tx, this.playerZ - tz) <= 5.8) {
+                this.damagePlayer(Math.round(bDmg * 0.9), run, false, true);
               }
               for (const cp of this.coopPeers.values()) {
-                if (!cp.downed && Math.hypot(cp.x - b.x, cp.z - b.z) <= 5.8) {
-                  this.damagePeer(cp, Math.round(b.damage * 0.9), false, run.nightMode);
+                if (!cp.downed && Math.hypot(cp.x - tx, cp.z - tz) <= 5.8) {
+                  this.damagePeer(cp, Math.round(bDmg * 0.9), false, run.nightMode);
                 }
               }
             });
@@ -3410,13 +3391,20 @@ export class CombatSystem {
               });
             }
             // Telegraphed ash mortar strikes around target student
+            const by = b.y;
+            const bDmg = b.damage;
             for (let m = 0; m < (enraged ? 3 : 2); m++) {
               const mx = nearestTarget.x + run.rng.range(-4.5, 4.5);
               const mz = nearestTarget.z + run.rng.range(-4.5, 4.5);
-              this.effects.spawnTelegraph(mx, mz, 2.8, 1.15, () => {
-                this.effects.spawnHazardZone('smoke', mx, mz, 2.8, 9.0, 5.5);
+              this.emitTelegraph(mx, mz, 2.8, 1.15, () => {
+                this.effects.spawnHazardZone('smoke', mx, mz, 2.8, 9.0, 5.5, false, undefined, undefined, by);
                 if (!this.playerDowned && Math.hypot(this.playerX - mx, this.playerZ - mz) <= 2.8) {
-                  this.damagePlayer(Math.round(b.damage * 0.75), run);
+                  this.damagePlayer(Math.round(bDmg * 0.75), run, false, true);
+                }
+                for (const cp of this.coopPeers.values()) {
+                  if (!cp.downed && Math.hypot(cp.x - mx, cp.z - mz) <= 2.8) {
+                    this.damagePeer(cp, Math.round(bDmg * 0.75), false, run.nightMode);
+                  }
                 }
               });
             }
@@ -3469,10 +3457,18 @@ export class CombatSystem {
               });
             }
             if (enraged) {
-              this.effects.spawnTelegraph(nearestTarget.x, nearestTarget.z, 3.6, 1.05, () => {
-                this.emitRing(nearestTarget.x, nearestTarget.z, 0xff4538, 0.6, 3.6, 0.35);
-                if (!this.playerDowned && Math.hypot(this.playerX - nearestTarget.x, this.playerZ - nearestTarget.z) <= 3.6) {
-                  this.damagePlayer(Math.round(b.damage * 0.9), run);
+              const tx = nearestTarget.x;
+              const tz = nearestTarget.z;
+              const bDmg = b.damage;
+              this.emitTelegraph(tx, tz, 3.6, 1.05, () => {
+                this.emitRing(tx, tz, 0xff4538, 0.6, 3.6, 0.35);
+                if (!this.playerDowned && Math.hypot(this.playerX - tx, this.playerZ - tz) <= 3.6) {
+                  this.damagePlayer(Math.round(bDmg * 0.9), run, false, true);
+                }
+                for (const cp of this.coopPeers.values()) {
+                  if (!cp.downed && Math.hypot(cp.x - tx, cp.z - tz) <= 3.6) {
+                    this.damagePeer(cp, Math.round(bDmg * 0.9), false, run.nightMode);
+                  }
                 }
               });
             }
@@ -3565,6 +3561,7 @@ export class CombatSystem {
     sourceKey = 'pickups',
     skipSetProc = false
   ): void {
+    if (b.hp <= 0) return;
     const flashlightMult = this.isInAttackerFlashlight(b, ownerId, run) ? 1.25 : 1.0;
     const isCrit = forceCrit || run.rng.chance(run.stats.critChance);
     const dmg = Math.max(1, Math.round(rawDmg * flashlightMult * (isCrit ? run.stats.critMult : 1)));
@@ -3622,9 +3619,8 @@ export class CombatSystem {
 
   private handleBeggarDefeated(b: BeggarEntity, run: RunState): void {
     const idx = this.beggars.indexOf(b);
-    if (idx !== -1) {
-      this.beggars.splice(idx, 1);
-    }
+    if (idx === -1) return;
+    this.beggars.splice(idx, 1);
     this.actorGroup.remove(b.visual.root);
     disposeCharacterVisual(b.visual);
 
@@ -3742,8 +3738,13 @@ export class CombatSystem {
       this.effects.spawnPickup('bcrs_ticket', b.x - 0.4, b.z + 0.4, 1, b.y);
     }
 
-    // Lottery Scratch Card Drops: 0.1% from regular mobs, 15% from bosses
-    if (run.rng.chance(b.def.isBoss ? 0.15 : 0.001)) {
+    // Lottery Scratch Card Drops: 0.1% from regular mobs, 15% from bosses (guaranteed with Golden Elite Rush)
+    const scratchChance = b.def.isBoss
+      ? run.endlessEscalations.includes('elite_gold_rush')
+        ? 1.0
+        : 0.15
+      : 0.001;
+    if (run.rng.chance(scratchChance)) {
       this.effects.spawnPickup('lottery_ticket', b.x + 0.3, b.z + 0.55, b.def.isBoss ? 2 : 1, b.y);
     }
 
@@ -3799,7 +3800,7 @@ export class CombatSystem {
         this.callbacks.onCameraShake(0.85);
         this.emitFloatText(this.playerX, 2.5, this.playerZ, 'SECOND BUS! REVIVED!', 'heal');
         this.emitSpeech(this.playerX, 2.4, this.playerZ, 'Il-linja li jmiss — għadni hawn!', true, 2.4);
-        for (const b of this.beggars) {
+        for (const b of [...this.beggars]) {
           const dx = b.x - this.playerX;
           const dz = b.z - this.playerZ;
           const d = Math.hypot(dx, dz) || 0.01;
@@ -3893,9 +3894,11 @@ export class CombatSystem {
             this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
             if (run.pendingLevelUps > 0) {
               this.callbacks.onLevelUp();
+              return;
             } else if (run.pendingPostCapShop) {
               run.pendingPostCapShop = false;
               this.callbacks.onPostCapShop();
+              return;
             }
           }
         } else if (pk.kind === 'euro') {
@@ -3980,7 +3983,7 @@ export class CombatSystem {
           }
           if (nearest.kind === 'host' && run.activeSetCounts.street_food >= 3) {
             const wide = run.activeSetCounts.street_food >= 4;
-            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, wide ? 6.8 : 4.6, (wide ? 32 : 24) * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
+            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, wide ? 6.8 : 4.6, (wide ? 32 : 24) * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food', nearest.y);
             this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
           }
           this.emitPickupBanner('🍯 IMQARET!', '', 'imqaret');
@@ -3994,6 +3997,7 @@ export class CombatSystem {
           this.emitShake(0.65);
           this.emitFloatText(nearest.x, 2.5, nearest.z, '🎁 BOSS CHEST!', 'euro');
           this.callbacks.onBossChestPickup();
+          return;
         } else if (pk.kind === 'carrot') {
           this.sound.playHorseNeigh();
           this.emitNetEvent({ kind: 'sfx', sound: 'horseNeigh' });
@@ -4089,7 +4093,7 @@ export class CombatSystem {
           }
           if (nearest.kind === 'host' && run.activeSetCounts.street_food >= 3) {
             const wide = run.activeSetCounts.street_food >= 4;
-            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, wide ? 6.8 : 4.6, (wide ? 32 : 24) * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food');
+            this.effects.spawnHazardZone('grease_slick', nearest.x, nearest.z, wide ? 6.8 : 4.6, (wide ? 32 : 24) * run.stats.damageMult, 6.5, true, pickerId, 'set_street_food', nearest.y);
             this.emitNetEvent({ kind: 'grease_slick', x: nearest.x, z: nearest.z });
           }
           this.emitPickupBanner(`🥟 +${Math.max(1, healedAmt)} Ħajja`, '', 'heal');
@@ -4263,4 +4267,42 @@ export class CombatSystem {
     const constrained = this.arena.constrainPoint(rx, rz, radius, this.arena.getZoneIndex());
     return { x: constrained.x, y: 0, z: constrained.z };
   }
+}
+
+export function createTmBoothMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(2.1, 2.55, 28),
+    new THREE.MeshBasicMaterial({ color: 0x317c9c, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.05;
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(1.75, 1.4, 1.25),
+    new THREE.MeshStandardMaterial({ color: 0x1e4f6e, roughness: 0.6 })
+  );
+  base.position.y = 0.7;
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 0.28, 1.3),
+    new THREE.MeshStandardMaterial({ color: 0xf4e9d4, roughness: 0.5 })
+  );
+  stripe.position.y = 1.02;
+  const roof = new THREE.Mesh(
+    new THREE.BoxGeometry(2.05, 0.24, 1.55),
+    new THREE.MeshStandardMaterial({ color: 0x262b35, roughness: 0.55 })
+  );
+  roof.position.y = 1.85;
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xffc83d })
+  );
+  beacon.name = 'tmBeacon';
+  beacon.position.y = 2.18;
+  const post = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.08, 0.55, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd9e0e6, roughness: 0.4 })
+  );
+  post.position.set(1.25, 0.3, 0);
+  g.add(ring, base, stripe, roof, beacon, post);
+  return g;
 }

@@ -159,7 +159,9 @@ export function harmonizeMaterial(
  * to prevent mobile WebGL GPU memory leaks across long sessions.
  */
 export function disposeObject3D(obj: THREE.Object3D, forceDisposeShared = false): void {
+  obj.userData.disposed = true;
   obj.traverse((child) => {
+    child.userData.disposed = true;
     const mesh = child as THREE.Mesh;
     if (mesh.geometry && (forceDisposeShared || !mesh.geometry.userData?.shared)) {
       mesh.geometry.dispose();

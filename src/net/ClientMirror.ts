@@ -5,6 +5,7 @@ import type {
   ClassCustomisation,
   ClassId,
   LobbyMember,
+  MiniObjectiveSnapshot,
   PickupBannerTheme,
   SnapshotPlayer,
   WeatherEventKind,
@@ -12,6 +13,7 @@ import type {
 } from '../types';
 import type { GameArena } from '../scene/ArenaTypes';
 import { ELITE_MODIFIERS } from '../data/roguelike';
+import { createTmBoothMesh } from '../game/CombatSystem';
 import { createOzSofraStallMesh } from '../scene/ArenaProps';
 import { createBeggarMesh, createFlowerSellerMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import {
@@ -96,10 +98,14 @@ export class ClientMirror {
   private hazards = new Map<number, THREE.Mesh>();
   private vendorMesh: THREE.Group | null = null;
   private ozSofraMesh: THREE.Group | null = null;
+  private tmCheckpointMesh: THREE.Group | null = null;
   private flowerSellerMesh: THREE.Group | null = null;
   private memberCustomisations = new Map<string, ClassCustomisation>();
   private animElapsed = 0;
+  private timeSinceSnapshot = 0;
 
+  hostModalActive = false;
+  activeObjective: MiniObjectiveSnapshot | null = null;
   latestSnapshot: WorldSnapshot | null = null;
 
   private readonly effects: EffectsManager;
@@ -192,6 +198,11 @@ export class ClientMirror {
       disposeObject3D(this.ozSofraMesh);
       this.ozSofraMesh = null;
     }
+    if (this.tmCheckpointMesh) {
+      this.root.remove(this.tmCheckpointMesh);
+      disposeObject3D(this.tmCheckpointMesh);
+      this.tmCheckpointMesh = null;
+    }
     if (this.flowerSellerMesh) {
       this.root.remove(this.flowerSellerMesh);
       disposeObject3D(this.flowerSellerMesh);
@@ -199,6 +210,9 @@ export class ClientMirror {
     }
     this.effects.setWeatherVisual('none', false);
     this.latestSnapshot = null;
+    this.activeObjective = null;
+    this.hostModalActive = false;
+    this.timeSinceSnapshot = 0;
   }
 
   applySnapshot(
@@ -209,6 +223,8 @@ export class ClientMirror {
     onWeatherChanged?: (event: WeatherEventKind, isNight: boolean) => void
   ): void {
     this.latestSnapshot = snap;
+    this.timeSinceSnapshot = 0;
+    this.activeObjective = snap.activeObjective ?? null;
 
     const seenPlayers = new Set<string>();
     for (const sp of snap.players) {
@@ -499,6 +515,18 @@ export class ClientMirror {
       this.ozSofraMesh = null;
     }
 
+    if (snap.tmCheckpoint) {
+      if (!this.tmCheckpointMesh) {
+        this.tmCheckpointMesh = createTmBoothMesh();
+        this.root.add(this.tmCheckpointMesh);
+      }
+      this.tmCheckpointMesh.position.set(snap.tmCheckpoint.x, 0, snap.tmCheckpoint.z);
+    } else if (this.tmCheckpointMesh) {
+      this.root.remove(this.tmCheckpointMesh);
+      disposeObject3D(this.tmCheckpointMesh);
+      this.tmCheckpointMesh = null;
+    }
+
     if (snap.flowerSeller) {
       if (!this.flowerSellerMesh) {
         this.flowerSellerMesh = createFlowerSellerMesh();
@@ -563,6 +591,8 @@ export class ClientMirror {
         }
       } else if (ev.kind === 'coop_callout') {
         this.effects.spawnSpeechBubble(ev.x, ev.y, ev.z, ev.text, true, 2.5);
+      } else if (ev.kind === 'telegraph') {
+        this.effects.spawnTelegraph(ev.x, ev.z, ev.radius, ev.duration, () => {}, ev.color);
       } else if (ev.kind === 'grease_slick') {
         this.effects.spawnHazardZone('grease_slick', ev.x, ev.z, 4.6, 0, 6.5, true);
       } else if (ev.kind === 'chain_lightning') {
@@ -629,17 +659,48 @@ export class ClientMirror {
     if (!mp || mp.downed) return;
     const len = Math.hypot(mx, mz);
     if (len > 0.05) {
-      const nx = mp.x + (mx / len) * speed * dt * 0.45;
-      const nz = mp.z + (mz / len) * speed * dt * 0.45;
-      if (arena?.resolveElevationMovement) {
-        const res = arena.resolveElevationMovement(mp.x, mp.z, mp.y, nx, nz, 0.56);
-        mp.x = res.x;
-        mp.y = res.y;
-        mp.z = res.z;
-      } else {
-        mp.x = nx;
-        mp.z = nz;
+      let nx = mp.x + (mx / len) * speed * dt * 0.45;
+      let nz = mp.z + (mz / len) * speed * dt * 0.45;
+      let ny = mp.y;
+      if (arena) {
+        const zoneIdx = this.latestSnapshot?.zoneIndex ?? 0;
+        if (arena.resolveElevationMovement) {
+          const res = arena.resolveElevationMovement(mp.x, mp.z, mp.y, nx, nz, 0.56);
+          nx = res.x;
+          ny = res.y;
+          nz = res.z;
+        }
+        const bounded = arena.constrainPoint(nx, nz, 0.56, zoneIdx);
+        nx = bounded.x;
+        nz = bounded.z;
+        if (ny < 0.3) {
+          for (const obs of arena.getObstacles(zoneIdx)) {
+            if (obs.kind === 'circle') {
+              const odx = nx - obs.x;
+              const odz = nz - obs.z;
+              const minR = obs.radius + 0.56;
+              const od = Math.hypot(odx, odz);
+              if (od < minR && od > 0.001) {
+                nx = obs.x + (odx / od) * minR;
+                nz = obs.z + (odz / od) * minR;
+              }
+            } else {
+              const cx = Math.max(obs.minX, Math.min(obs.maxX, nx));
+              const cz = Math.max(obs.minZ, Math.min(obs.maxZ, nz));
+              const odx = nx - cx;
+              const odz = nz - cz;
+              const od = Math.hypot(odx, odz);
+              if (od < 0.56 && od > 0.001) {
+                nx = cx + (odx / od) * 0.56;
+                nz = cz + (odz / od) * 0.56;
+              }
+            }
+          }
+        }
       }
+      mp.x = nx;
+      mp.y = ny;
+      mp.z = nz;
       mp.moving = true;
     }
   }
@@ -656,12 +717,16 @@ export class ClientMirror {
 
   update(dt: number): void {
     this.animElapsed += dt;
+    this.timeSinceSnapshot += dt;
+    const extrapolate = !this.hostModalActive && this.timeSinceSnapshot <= 0.22;
     const corr = 1 - Math.exp(-14 * dt);
     const rotAlpha = 1 - Math.exp(-16 * dt);
 
     for (const p of this.players.values()) {
-      p.targetX += p.vx * dt;
-      p.targetZ += p.vz * dt;
+      if (extrapolate) {
+        p.targetX += p.vx * dt;
+        p.targetZ += p.vz * dt;
+      }
       if (Math.hypot(p.targetX - p.x, p.targetZ - p.z) > 6.0) {
         p.x = p.targetX;
         p.y = p.targetY;
@@ -801,8 +866,10 @@ export class ClientMirror {
     }
 
     for (const b of this.beggars.values()) {
-      b.targetX += b.vx * dt;
-      b.targetZ += b.vz * dt;
+      if (extrapolate) {
+        b.targetX += b.vx * dt;
+        b.targetZ += b.vz * dt;
+      }
       if (Math.hypot(b.targetX - b.x, b.targetZ - b.z) > 6.0) {
         b.x = b.targetX;
         b.y = b.targetY;
@@ -827,8 +894,10 @@ export class ClientMirror {
     }
 
     for (const pr of this.projectiles.values()) {
-      pr.tx += pr.vx * dt;
-      pr.tz += pr.vz * dt;
+      if (extrapolate) {
+        pr.tx += pr.vx * dt;
+        pr.tz += pr.vz * dt;
+      }
       pr.mesh.position.x += (pr.tx - pr.mesh.position.x) * corr;
       pr.mesh.position.y += (pr.ty + 1.0 - pr.mesh.position.y) * corr;
       pr.mesh.position.z += (pr.tz - pr.mesh.position.z) * corr;
@@ -860,6 +929,13 @@ export class ClientMirror {
     if (this.ozSofraMesh) {
       const spit = this.ozSofraMesh.getObjectByName('donerSpit');
       if (spit) spit.rotation.y += dt * 1.8;
+    }
+    if (this.tmCheckpointMesh) {
+      const beacon = this.tmCheckpointMesh.getObjectByName('tmBeacon');
+      if (beacon) {
+        const s = 0.85 + Math.sin(this.animElapsed * 4.2) * 0.25;
+        beacon.scale.setScalar(s);
+      }
     }
     if (this.flowerSellerMesh) {
       const body = this.flowerSellerMesh.getObjectByName('flowerSellerBody');

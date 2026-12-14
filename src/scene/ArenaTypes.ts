@@ -21,7 +21,7 @@ export interface GameArena {
   getZoneBounds(zoneIndex: number): { minX: number; maxX: number; minZ: number; maxZ: number };
   getObstacles(zoneIndex?: number): readonly ArenaObstacle[];
   getZoneIndex(): number;
-  setZone(zoneIndex: number): void;
+  setZone(zoneIndex: number, immediate?: boolean): void;
   resetBusState(): void;
   prepareForEndless(): void;
   triggerExtractionBus(): void;

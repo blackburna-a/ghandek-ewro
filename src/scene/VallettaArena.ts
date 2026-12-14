@@ -1681,11 +1681,18 @@ export class VallettaArena implements GameArena {
     return { x: rx, z: rz };
   }
 
-  setZone(zoneIndex: number): void {
+  setZone(zoneIndex: number, immediate = false): void {
     this.activeZone = zoneIndex;
     for (let i = 0; i < this.zoneGates.length; i++) {
       if (i < zoneIndex) {
-        this.zoneGates[i].opened = true;
+        const gate = this.zoneGates[i];
+        gate.opened = true;
+        if (immediate) {
+          gate.openProgress = 1;
+          gate.bus.visible = false;
+          gate.gateLeft.position.y = -1.4;
+          gate.gateRight.position.y = -1.4;
+        }
       }
     }
   }

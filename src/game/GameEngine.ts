@@ -141,6 +141,7 @@ export class GameEngine {
   joinRoomInput = '';
   waitingForTeammates = false;
   pausedByName = '';
+  hostModalLabel = '';
   fullMapPaused = false;
 
   currentUpgradeChoices: UpgradeOption[] = [];
@@ -221,6 +222,19 @@ export class GameEngine {
 
   private pendingNetAnnouncements: NetEvent[] = [];
   private lastBusTriggeredSent = false;
+  private lastClientBusTriggered = false;
+  private lastClientEndlessMode = false;
+  private currentRunIsSolo = true;
+  private bankedSummary: {
+    kills: number;
+    bossKills: number;
+    score: number;
+    durationSec: number;
+    damageDealt: number;
+    damageTaken: number;
+    coinsPicked: number;
+    super5Progressed: boolean;
+  } | null = null;
 
   constructor(
     canvasContainer: HTMLElement,
@@ -589,6 +603,15 @@ export class GameEngine {
     this.effects.root.visible = true;
     this.combat.actorGroup.visible = true;
     this.clientMirror.root.visible = false;
+    this.currentRunIsSolo = true;
+    this.run.roseBlessings = cp.roseBlessings ?? 0;
+    if (this.run.roseBlessings > 0) {
+      this.run.recalculateStats(false);
+    }
+    this.bankedSummary = cp.bankedSummary ? { ...cp.bankedSummary } : null;
+    this.waitingForTeammates = false;
+    this.hostModalLabel = '';
+    this.pausedByName = '';
     this.applyArenaAtmosphere(this.nightMode);
     this.checkpointAccum = 0;
     this.setState('PLAYING');
@@ -631,6 +654,13 @@ export class GameEngine {
     this.maltaDiorama.setNightMode(enabled);
     if (this.state === 'PLAYING') {
       this.applyArenaAtmosphere(enabled, this.run?.weatherEvent ?? 'none');
+    } else if (
+      this.state === 'TITLE' ||
+      this.state === 'MENU' ||
+      this.state === 'MAP_SELECT' ||
+      this.state === 'DISH_SELECT'
+    ) {
+      this.applyDioramaAtmosphere(enabled);
     }
     saveProgress(this.saveData);
     this.net.updateHostSettings(this.selectedDifficulty, this.seedInput, this.selectedMap, enabled, false, this.selectedMutators, this.selectedGameMode);
@@ -771,7 +801,7 @@ export class GameEngine {
     if (!this.run || this.state !== 'PLAYING' || this.net.role === 'client' || this.combat.coopPeers.size === 0) return;
     this.currentFlowerCostEuros = Math.max(25, Math.round(this.run.euros * 0.75));
     this.sound.playMenuClick();
-    this.net.broadcast({ type: 'open_flower_seller', costEuros: this.currentFlowerCostEuros });
+    this.net.broadcast({ type: 'open_flower_seller', costEuros: this.currentFlowerCostEuros, wallet: this.run.euros });
     this.setState('FLOWER_SELLER');
   }
 
@@ -837,6 +867,9 @@ export class GameEngine {
     const first = this.currentEscalationChoices[0];
     if (first && this.run) {
       this.run.applyEndlessEscalation(first);
+      if (first === 'permanent_fish_rain') {
+        this.handleWeatherChanged('fish_rain');
+      }
     }
     this.currentEscalationChoices = [];
     this.setState('PLAYING');
@@ -919,22 +952,44 @@ export class GameEngine {
     if (next !== 'ZOOMING') {
       this.fadeEl.style.opacity = '0';
     }
+    const isModalState =
+      next === 'PAUSED' ||
+      next === 'LEVEL_UP' ||
+      next === 'SHOP' ||
+      next === 'ROUTE_CHOICE' ||
+      next === 'OZ_SOFRA' ||
+      next === 'TM_CHECKPOINT' ||
+      next === 'ENDLESS_ESCALATION' ||
+      next === 'BOSS_CHEST' ||
+      next === 'FLOWER_SELLER';
+
     if (next !== 'PLAYING') {
       this.fullMapPaused = false;
       this.clearHeldMovementInput();
-    } else if (
-      prev === 'LEVEL_UP' ||
-      prev === 'SHOP' ||
-      prev === 'OZ_SOFRA' ||
-      prev === 'TM_CHECKPOINT' ||
-      prev === 'ENDLESS_ESCALATION' ||
-      prev === 'FLOWER_SELLER' ||
-      prev === 'BOSS_CHEST' ||
-      prev === 'ROUTE_CHOICE' ||
-      prev === 'PAUSED'
-    ) {
-      // Clear movement after modal picks so movement resumes only on fresh input
-      this.clearHeldMovementInput();
+      if (isModalState && this.currentRunIsSolo && this.run && this.net.role === 'solo') {
+        this.writeSoloCheckpoint();
+      }
+      if (isModalState && this.net.role === 'host' && this.combat.coopPeers.size > 0) {
+        this.net.broadcast({ type: 'host_modal_sync', active: true, label: next });
+      }
+    } else {
+      if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
+        this.net.broadcast({ type: 'host_modal_sync', active: false });
+      }
+      if (
+        prev === 'LEVEL_UP' ||
+        prev === 'SHOP' ||
+        prev === 'OZ_SOFRA' ||
+        prev === 'TM_CHECKPOINT' ||
+        prev === 'ENDLESS_ESCALATION' ||
+        prev === 'FLOWER_SELLER' ||
+        prev === 'BOSS_CHEST' ||
+        prev === 'ROUTE_CHOICE' ||
+        prev === 'PAUSED'
+      ) {
+        // Clear movement after modal picks so movement resumes only on fresh input
+        this.clearHeldMovementInput();
+      }
     }
     this.maltaDiorama.setMapBeaconsMode(next === 'MAP_SELECT');
     this.callbacks.onStateChanged(next);
@@ -1152,23 +1207,7 @@ export class GameEngine {
     }
   }
 
-  private showMaltaDiorama(): void {
-    const isNight = this.nightMode;
-    document.body.classList.toggle('night-mode', isNight);
-    this.maltaDiorama.root.visible = true;
-    this.maltaDiorama.setNightMode(isNight);
-    for (const arena of Object.values(this.arenas)) {
-      if (!arena) continue;
-      arena.root.visible = false;
-      arena.setNightMode(false);
-    }
-    this.effects.root.visible = false;
-    this.combat.actorGroup.visible = false;
-    this.clientMirror.root.visible = false;
-    this.effects.clearAll();
-    this.combat.clearEntities();
-    this.clientMirror.clear();
-
+  private applyDioramaAtmosphere(isNight: boolean): void {
     if (isNight) {
       this.scene.background = new THREE.Color(0x10213d);
       this.scene.fog = new THREE.Fog(0x132647, 115, 560);
@@ -1192,6 +1231,25 @@ export class GameEngine {
       this.playerNightLight.intensity = 0;
       this.renderer.toneMappingExposure = 1.08;
     }
+  }
+
+  private showMaltaDiorama(): void {
+    const isNight = this.nightMode;
+    document.body.classList.toggle('night-mode', isNight);
+    this.maltaDiorama.root.visible = true;
+    this.maltaDiorama.setNightMode(isNight);
+    for (const arena of Object.values(this.arenas)) {
+      if (!arena) continue;
+      arena.root.visible = false;
+      arena.setNightMode(false);
+    }
+    this.effects.root.visible = false;
+    this.combat.actorGroup.visible = false;
+    this.clientMirror.root.visible = false;
+    this.effects.clearAll();
+    this.combat.clearEntities();
+    this.clientMirror.clear();
+    this.applyDioramaAtmosphere(isNight);
   }
 
   private getOrCreateArena(mapId: MapId): GameArena {
@@ -1229,20 +1287,18 @@ export class GameEngine {
   }
 
   private activateArena(mapId: MapId): void {
-    const targetArena = this.getOrCreateArena(mapId);
+    // On mobile, release previous arenas BEFORE allocating new ones to reduce peak VRAM spikes.
     for (const [id, arena] of Object.entries(this.arenas) as [MapId, GameArena | undefined][]) {
-      if (!arena) continue;
-      if (id === mapId) {
-        arena.root.visible = true;
-      } else {
-        arena.root.visible = false;
-        if (this.isMobile) {
-          this.scene.remove(arena.root);
-          disposeObject3D(arena.root, false);
-          delete this.arenas[id];
-        }
+      if (!arena || id === mapId) continue;
+      arena.root.visible = false;
+      if (this.isMobile) {
+        this.scene.remove(arena.root);
+        disposeObject3D(arena.root, false);
+        delete this.arenas[id];
       }
     }
+    const targetArena = this.getOrCreateArena(mapId);
+    targetArena.root.visible = true;
     this.activeArena = targetArena;
     this.combat.setArena(this.activeArena);
     this.waveDirector.setArena(this.activeArena);
@@ -1257,16 +1313,19 @@ export class GameEngine {
     dailyDateKey?: string
   ): void {
     if (this.net.role === 'client') return;
+    const chosenMap = mapIdOverride ?? this.selectedMap;
+    if (!isDaily && !this.isMapUnlocked(chosenMap)) return;
     this.sound.playZoomStart();
     const chosenSeed = (seed ?? this.seedInput).trim() || randomSeedCode();
     this.seedInput = chosenSeed;
-    const chosenMap = mapIdOverride ?? this.selectedMap;
     const chosenNight = nightOverride ?? this.nightMode;
     const chosenMode = modeOverride ?? this.selectedGameMode;
     this.selectedMap = chosenMap;
     this.nightMode = chosenNight;
     this.selectedGameMode = chosenMode;
     this.isDailyRun = isDaily;
+    this.currentRunIsSolo = this.net.role === 'solo';
+    this.bankedSummary = null;
 
     const isHost = this.net.role === 'host';
     const activeMutators = isHost ? this.net.hostMutators : this.selectedMutators;
@@ -1284,9 +1343,8 @@ export class GameEngine {
       });
     }
 
-    this.saveData = clearCheckpoint(this.saveData, true);
     this.activateArena(chosenMap);
-    const mealBuff = consumePreRunDishForRun(this.saveData);
+    const mealBuff = isDaily ? null : consumePreRunDishForRun(this.saveData);
     const masteryEntry = getClassMasteryEntry(this.saveData, this.selectedClass);
     const coopUniqueClasses = new Set<ClassId>([
       this.selectedClass,
@@ -1330,7 +1388,10 @@ export class GameEngine {
     this.lastBusTriggeredSent = false;
     this.pendingNetAnnouncements.length = 0;
     this.waitingForTeammates = false;
+    this.hostModalLabel = '';
+    this.pausedByName = '';
     this.lastRunCombatStats = [];
+    this.saveData = clearCheckpoint(this.saveData, true);
 
     this.maltaDiorama.root.visible = true;
     for (const arena of Object.values(this.arenas)) if (arena) arena.root.visible = false;
@@ -1360,6 +1421,12 @@ export class GameEngine {
     this.selectedGameMode = gameMode;
     this.nightMode = nightMode;
     this.isDailyRun = false;
+    this.currentRunIsSolo = false;
+    this.bankedSummary = null;
+    this.lastClientBusTriggered = false;
+    this.lastClientEndlessMode = false;
+    this.hostModalLabel = '';
+    this.pausedByName = '';
     this.activateArena(mapId);
     const mealBuff = consumePreRunDishForRun(this.saveData);
     const masteryEntry = getClassMasteryEntry(this.saveData, this.selectedClass);
@@ -1412,6 +1479,19 @@ export class GameEngine {
       if (!owned && this.run.relics.length >= this.run.maxAccessorySlots) return false;
       if (owned && this.run.getRelicLevel(item.relicId) >= maxRelLv) return false;
     }
+    if (!isRemotePeer && item.kind === 'weapon' && item.weaponId) {
+      const cur = this.run.weapons.get(item.weaponId) ?? 0;
+      if (cur === 0 && this.run.weapons.size >= this.run.maxWeaponSlots) return false;
+      if (cur >= maxWpnLv) return false;
+    }
+    if (isRemotePeer && targetPeerId) {
+      const peer = this.combat.coopPeers.get(targetPeerId);
+      if (peer && item.kind === 'weapon' && item.weaponId) {
+        const cur = peer.weapons.get(item.weaponId) ?? 0;
+        if (cur === 0 && peer.weapons.size >= this.run.maxWeaponSlots) return false;
+        if (cur >= maxWpnLv) return false;
+      }
+    }
 
     this.run.euros -= item.cost;
     item.sold = true;
@@ -1442,7 +1522,7 @@ export class GameEngine {
             break;
           case 'relic':
             peer.damageMult += 0.12;
-            peer.cooldownMult = Math.max(0.6, peer.cooldownMult * 0.92);
+            peer.cooldownMult = Math.min(peer.cooldownMult, Math.max(0.35, peer.cooldownMult * 0.92));
             break;
           case 'weapon':
             if (item.weaponId) {
@@ -1479,6 +1559,7 @@ export class GameEngine {
         if (item.weaponId) {
           const cur = this.run.weapons.get(item.weaponId) ?? 0;
           this.run.weapons.set(item.weaponId, Math.min(maxWpnLv, cur + 1));
+          this.run.recalculateStats(false);
           this.recordDiscoveredWeapon(item.weaponId);
         }
         break;
@@ -1526,11 +1607,17 @@ export class GameEngine {
         const peerItems = this.peerShopItems.get(fromPeerId) ?? this.currentShopItems;
         const item = peerItems[msg.itemIndex];
         if (item && this.applyShopItemToRun(item, fromPeerId)) {
+          const newWallet = this.run?.euros ?? 0;
           this.net.sendTo(fromPeerId, {
             type: 'shop_buy_ack',
             itemIndex: msg.itemIndex,
-            wallet: this.run?.euros ?? 0,
+            wallet: newWallet,
           });
+          for (const pid of this.combat.coopPeers.keys()) {
+            if (pid !== fromPeerId) {
+              this.net.sendTo(pid, { type: 'shop_wallet_sync', wallet: newWallet });
+            }
+          }
           if (this.state === 'SHOP') {
             this.callbacks.onShopOpened(this.currentShopItems);
           }
@@ -1580,6 +1667,9 @@ export class GameEngine {
       }
     } else if (msg.type === 'open_flower_seller') {
       this.currentFlowerCostEuros = msg.costEuros;
+      if (this.run && msg.wallet !== undefined) {
+        this.run.euros = msg.wallet;
+      }
       this.sound.playMenuClick();
       this.setState('FLOWER_SELLER');
     } else if (msg.type === 'close_flower_seller') {
@@ -1630,14 +1720,19 @@ export class GameEngine {
         this.run.activeSkillCooldown = me.skillCd;
         this.run.cigSpeedTimer = me.cigTimer ?? 0;
         this.run.skateSpeedTimer = me.skateTimer ?? 0;
+        this.run.scooterSpeedTimer = me.scooterTimer ?? 0;
       }
 
-      if (s.endlessMode && this.activeArena.mapId === 'valletta') {
-        this.activeArena.prepareForEndless();
-      } else if (this.activeArena.getZoneIndex() !== s.zoneIndex) {
-        this.activeArena.setZone(s.zoneIndex);
+      if (s.endlessMode && !this.lastClientEndlessMode) {
+        this.lastClientEndlessMode = true;
+        if (this.activeArena.mapId === 'valletta') {
+          this.activeArena.prepareForEndless();
+        }
+      } else if (!s.endlessMode && this.activeArena.getZoneIndex() !== s.zoneIndex) {
+        this.activeArena.setZone(s.zoneIndex, true);
       }
-      if (s.busTriggered && !this.activeArena.isBusReadyForBoarding()) {
+      if (s.busTriggered && !this.lastClientBusTriggered) {
+        this.lastClientBusTriggered = true;
         this.activeArena.triggerExtractionBus();
       }
       if (s.busDeparting) {
@@ -1723,15 +1818,35 @@ export class GameEngine {
       if (this.state === 'SHOP') {
         this.callbacks.onShopOpened(this.currentShopItems);
       }
+    } else if (msg.type === 'shop_wallet_sync') {
+      if (this.run) this.run.euros = msg.wallet;
+      if (this.state === 'SHOP') {
+        this.callbacks.onShopOpened(this.currentShopItems);
+      }
+    } else if (msg.type === 'host_modal_sync') {
+      this.clientMirror.hostModalActive = msg.active;
+      this.hostModalLabel = msg.active ? (msg.label ?? '') : '';
+      this.callbacks.onHudTick();
+    } else if (msg.type === 'return_to_lobby') {
+      this.run = null;
+      this.bankedSummary = null;
+      this.waitingForTeammates = false;
+      this.hostModalLabel = '';
+      this.pausedByName = '';
+      this.lastClientBusTriggered = false;
+      this.lastClientEndlessMode = false;
+      this.showMaltaDiorama();
+      this.setState('MENU');
     } else if (msg.type === 'resume_play') {
       this.waitingForTeammates = false;
+      this.hostModalLabel = '';
       this.pausedByName = '';
       if (this.state !== 'ZOOMING') {
         this.setState('PLAYING');
       }
     } else if (msg.type === 'route_selected') {
       this.waitingForTeammates = false;
-      this.activeArena.setZone(msg.zoneIndex);
+      this.activeArena.setZone(msg.zoneIndex, true);
       if (this.run) this.run.zoneIndex = msg.zoneIndex;
       this.setState('PLAYING');
     } else if (msg.type === 'run_ended') {
@@ -1876,12 +1991,22 @@ export class GameEngine {
 
   resetSaveFromScratch(): void {
     this.saveData = resetAllSaveData();
+    this.run = null;
+    this.bankedSummary = null;
+    this.waitingForTeammates = false;
+    this.pausedByName = '';
+    this.hostModalLabel = '';
+    this.checkpointAccum = 0;
     this.playerName = 'Student';
     this.selectedClass = 'sports';
     this.selectedMap = 'valletta';
+    this.selectedGameMode = 'standard_10m';
+    this.selectedMutators = [];
+    this.pendingDishSelection = null;
     this.nightMode = false;
     document.body.classList.remove('night-mode');
     this.maltaDiorama.setNightMode(false);
+    this.applyDioramaAtmosphere(false);
     this.effects.setEffectOpacity(this.saveData.effectOpacity);
     this.sound.setMuted(this.saveData.muted);
     this.net.updateLocalProfile(
@@ -2064,6 +2189,7 @@ export class GameEngine {
     this.sound.playMenuClick();
     this.run.banishesLeft -= 1;
     this.run.banishedIds.add(opt.id);
+    this.run.recalculateStats(false);
     this.currentUpgradeChoices = this.run.buildLevelUpChoices(3);
     this.callbacks.onLevelUpChoices(this.currentUpgradeChoices);
   }
@@ -2200,6 +2326,9 @@ export class GameEngine {
     }
 
     if (this.applyShopItemToRun(item)) {
+      if (this.net.role === 'host' && this.combat.coopPeers.size > 0) {
+        this.net.broadcast({ type: 'shop_wallet_sync', wallet: this.run.euros });
+      }
       this.callbacks.onShopOpened(this.currentShopItems);
       return true;
     }
@@ -2258,13 +2387,11 @@ export class GameEngine {
     this.sound.playMenuClick();
 
     if (this.net.role === 'client') {
-      this.pausedByName = nextPaused ? this.playerName : '';
       this.net.sendToHost({
         type: 'pause_sync',
         paused: nextPaused,
         pausedBy: this.playerName,
       });
-      this.setState(nextPaused ? 'PAUSED' : 'PLAYING');
       return;
     }
 
@@ -2287,13 +2414,23 @@ export class GameEngine {
       this.net.broadcast({ type: 'resume_play' });
     }
     this.setState('PLAYING');
+    if (this.currentRunIsSolo) {
+      this.writeSoloCheckpoint();
+    }
   }
 
   abandonRunToMenu(): void {
     this.sound.playMenuClick();
-    this.saveData = clearCheckpoint(this.saveData, true);
+    if (this.net.role === 'host') {
+      this.net.broadcast({ type: 'return_to_lobby' });
+    }
+    if (this.currentRunIsSolo) {
+      this.saveData = clearCheckpoint(this.saveData, true);
+    }
     this.run = null;
+    this.bankedSummary = null;
     this.waitingForTeammates = false;
+    this.hostModalLabel = '';
     this.pausedByName = '';
     this.showMaltaDiorama();
     this.setState('MENU');
@@ -2309,7 +2446,11 @@ export class GameEngine {
 
   private finishRun(victory: boolean): void {
     if (!this.run) return;
-    this.saveData = clearCheckpoint(this.saveData, true);
+    this.waitingForTeammates = false;
+    this.hostModalLabel = '';
+    if (this.currentRunIsSolo) {
+      this.saveData = clearCheckpoint(this.saveData, true);
+    }
     const earned = this.run.computeStipendjuEarned(victory);
     this.endSummaryStipendju = earned;
     const playerStats = this.combat.buildRunCombatStats(this.run);
@@ -2362,16 +2503,26 @@ export class GameEngine {
     }
     this.endSummaryStipendju = earned;
     this.lastRunCombatStats = playerStats ?? [];
+    this.waitingForTeammates = false;
+    this.hostModalLabel = '';
     this.saveRunSummary(victory, earned, this.lastRunCombatStats);
     this.setState(victory ? 'VICTORY' : 'GAME_OVER');
   }
 
   private saveRunSummary(victory: boolean, earned: number, playerStats: PlayerCombatStats[]): void {
     if (!this.run) return;
+    const prev = this.bankedSummary;
     this.saveData.stipendju += earned;
-    this.saveData.totalRuns += 1;
+    if (!prev) {
+      this.saveData.totalRuns += 1;
+    }
     if (victory) {
-      this.saveData.totalVictories += 1;
+      if (!prev) {
+        this.saveData.totalVictories += 1;
+        if (this.run.nightMode) {
+          this.saveData.nightVictories = (this.saveData.nightVictories ?? 0) + 1;
+        }
+      }
       const idx = MAP_ORDER.indexOf(this.run.mapId);
       if (idx >= 0 && idx + 1 < MAP_ORDER.length) {
         const nextMap = MAP_ORDER[idx + 1];
@@ -2398,61 +2549,88 @@ export class GameEngine {
       };
 
     const durSec = Math.round(this.run.elapsedSec);
+    const dKills = prev ? Math.max(0, this.run.kills - prev.kills) : this.run.kills;
+    const dBossKills = prev ? Math.max(0, this.run.bossKills - prev.bossKills) : this.run.bossKills;
+    const dDmgDealt = prev ? Math.max(0, mine.totalDamageDealt - prev.damageDealt) : mine.totalDamageDealt;
+    const dDmgTaken = prev ? Math.max(0, mine.damageTaken - prev.damageTaken) : mine.damageTaken;
+    const dDurSec = prev ? Math.max(0, durSec - prev.durationSec) : durSec;
+    const dCoins = prev ? Math.max(0, this.run.eurosCollectedTotal - prev.coinsPicked) : this.run.eurosCollectedTotal;
+
     const lt = this.saveData.lifetimeStats;
-    lt.totalKills += this.run.kills;
-    lt.totalBossKills += this.run.bossKills;
-    lt.totalDamageDealt += mine.totalDamageDealt;
-    lt.totalDamageTaken += mine.damageTaken;
-    lt.totalTimePlayedSec += durSec;
+    lt.totalKills += dKills;
+    lt.totalBossKills += dBossKills;
+    lt.totalDamageDealt += dDmgDealt;
+    lt.totalDamageTaken += dDmgTaken;
+    lt.totalTimePlayedSec += dDurSec;
     lt.longestRunSec = Math.max(lt.longestRunSec, durSec);
     lt.highestRunDamage = Math.max(lt.highestRunDamage, mine.totalDamageDealt);
     lt.bestAvgDps = Math.max(lt.bestAvgDps, mine.avgDps);
     lt.highestLevel = Math.max(lt.highestLevel, this.run.level);
     lt.bestEndlessWave = Math.max(lt.bestEndlessWave, this.run.endlessWave);
-    lt.totalEurosCollected += this.run.eurosCollectedTotal;
+    lt.totalEurosCollected += dCoins;
     lt.totalStipendjuEarned += earned;
-    for (const [k, cnt] of Object.entries(this.run.pickupsCollected)) {
-      lt.totalPickupsCollected += cnt;
-      lt.pickupsByKind[k] = (lt.pickupsByKind[k] ?? 0) + cnt;
+    if (!prev) {
+      for (const [k, cnt] of Object.entries(this.run.pickupsCollected)) {
+        lt.totalPickupsCollected += cnt;
+        lt.pickupsByKind[k] = (lt.pickupsByKind[k] ?? 0) + cnt;
+      }
+      for (const [wk, dmg] of Object.entries(mine.weaponDamage)) {
+        lt.weaponDamageTotals[wk] = (lt.weaponDamageTotals[wk] ?? 0) + Math.round(dmg);
+      }
+      lt.classPlayCounts[this.run.classId] = (lt.classPlayCounts[this.run.classId] ?? 0) + 1;
+      lt.mapPlayCounts[this.run.mapId] = (lt.mapPlayCounts[this.run.mapId] ?? 0) + 1;
     }
-    for (const [wk, dmg] of Object.entries(mine.weaponDamage)) {
-      lt.weaponDamageTotals[wk] = (lt.weaponDamageTotals[wk] ?? 0) + Math.round(dmg);
-    }
-    lt.classPlayCounts[this.run.classId] = (lt.classPlayCounts[this.run.classId] ?? 0) + 1;
-    lt.mapPlayCounts[this.run.mapId] = (lt.mapPlayCounts[this.run.mapId] ?? 0) + 1;
 
-    this.saveData.runHistory.unshift({
+    const histEntry = {
       dateIso: new Date().toISOString(),
       seed: this.run.seed,
       mapId: this.run.mapId,
       nightMode: this.run.nightMode,
       difficulty: this.run.difficultyId,
       classId: this.run.classId,
-      victory,
+      victory: victory || Boolean(prev),
       endlessWave: this.run.endlessWave,
       kills: this.run.kills,
       score: this.run.score,
-      stipendjuEarned: earned,
+      stipendjuEarned: earned + (prev ? (this.saveData.runHistory[0]?.stipendjuEarned ?? 0) : 0),
       durationSec: durSec,
       damageDealt: mine.totalDamageDealt,
       damageTaken: mine.damageTaken,
       avgDps: mine.avgDps,
-    });
-    this.saveData.runHistory = this.saveData.runHistory.slice(0, 15);
-    const totalPickupsThisRun = Object.values(this.run.pickupsCollected).reduce((a, b) => a + b, 0);
+    };
+    if (prev && this.saveData.runHistory[0]?.seed === this.run.seed) {
+      this.saveData.runHistory[0] = histEntry;
+    } else {
+      this.saveData.runHistory.unshift(histEntry);
+      this.saveData.runHistory = this.saveData.runHistory.slice(0, 15);
+    }
+    const totalPickupsThisRun = prev ? 0 : Object.values(this.run.pickupsCollected).reduce((a, b) => a + b, 0);
     recordRunQuestProgress(this.saveData, {
-      kills: this.run.kills,
-      bossKills: this.run.bossKills,
-      victory,
+      kills: dKills,
+      bossKills: dBossKills,
+      victory: !prev && victory,
       nightMode: this.run.nightMode,
-      eurosCollected: this.run.eurosCollectedTotal,
+      eurosCollected: dCoins,
       pickupsCollected: totalPickupsThisRun,
-      damageDealt: mine.totalDamageDealt,
+      damageDealt: dDmgDealt,
     });
 
-    this.saveData.fishStormsSurvived = (this.saveData.fishStormsSurvived ?? 0) + this.run.fishStormsSurvivedInRun;
-    this.saveData.elitesKilled = (this.saveData.elitesKilled ?? 0) + this.run.elitesKilledInRun;
+    if (!prev) {
+      this.saveData.fishStormsSurvived = (this.saveData.fishStormsSurvived ?? 0) + this.run.fishStormsSurvivedInRun;
+      this.saveData.elitesKilled = (this.saveData.elitesKilled ?? 0) + this.run.elitesKilledInRun;
+    }
     this.saveData.maxKillStreak = Math.max(this.saveData.maxKillStreak ?? 0, this.run.maxKillStreak);
+
+    this.bankedSummary = {
+      kills: this.run.kills,
+      bossKills: this.run.bossKills,
+      score: this.run.score,
+      durationSec: durSec,
+      damageDealt: mine.totalDamageDealt,
+      damageTaken: mine.damageTaken,
+      coinsPicked: this.run.eurosCollectedTotal,
+      super5Progressed: true,
+    };
 
     const masteryXpGained = Math.max(
       25,
@@ -2663,8 +2841,10 @@ export class GameEngine {
           bounds,
           obstacles
         );
+        if (this.state !== 'PLAYING') break;
 
         this.waveDirector.update(stepDt, this.run);
+        if (this.state !== 'PLAYING') break;
         this.effects.updateVisuals(
           stepDt,
           this.camera,
@@ -2901,7 +3081,9 @@ export class GameEngine {
         })),
         vendor: this.combat.getVendorSnapshot(),
         ozSofra: this.combat.getOzSofraSnapshot(),
+        tmCheckpoint: this.combat.getTmCheckpointSnapshot(),
         flowerSeller: this.combat.getFlowerSellerSnapshot(),
+        activeObjective: this.combat.getActiveObjectiveSnapshot(),
         weatherEvent: this.run.weatherEvent,
         weatherTimer: r2(this.run.weatherTimer),
         killStreak: this.run.killStreak,
@@ -2971,6 +3153,7 @@ export class GameEngine {
       const sp = this.activeArena.playerSpawnPos;
       if (!this.zoomSwapped) {
         this.zoomSwapped = true;
+        this.maltaDiorama.setMapBeaconsMode(false);
         this.maltaDiorama.root.visible = false;
         this.activeArena.root.visible = true;
         this.effects.root.visible = true;
@@ -3057,6 +3240,8 @@ export class GameEngine {
       cursedDeals: [...this.run.cursedDeals],
       endlessEscalations: [...this.run.endlessEscalations],
       ...waveState,
+      roseBlessings: this.run.roseBlessings,
+      bankedSummary: this.bankedSummary ? { ...this.bankedSummary } : undefined,
       difficulty: this.run.difficultyId,
       classId: this.run.classId,
       nightMode: this.run.nightMode,
@@ -3130,7 +3315,15 @@ export class GameEngine {
     });
 
     const flushCheckpoint = () => {
-      if (this.net.role === 'solo' && this.run && this.state === 'PLAYING') {
+      if (
+        this.currentRunIsSolo &&
+        this.net.role === 'solo' &&
+        this.run &&
+        this.state !== 'TITLE' &&
+        this.state !== 'MENU' &&
+        this.state !== 'GAME_OVER' &&
+        this.state !== 'VICTORY'
+      ) {
         this.writeSoloCheckpoint();
       }
     };

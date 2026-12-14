@@ -203,20 +203,19 @@ export class AssetRegistry {
           mesh.frustumCulled = false;
         }
         if (options.colorOverride !== undefined || options.emissiveHint !== undefined) {
-          if (Array.isArray(mesh.material)) {
-            mesh.material = mesh.material.map((m) =>
-              harmonizeMaterial(m.clone(), {
-                colorOverride: options.colorOverride,
-                emissiveHint: options.emissiveHint,
-                emissiveIntensity: options.emissiveIntensity,
-              })
-            );
-          } else if (mesh.material) {
-            mesh.material = harmonizeMaterial(mesh.material.clone(), {
+          const cloneInstanceMat = (m: THREE.Material) => {
+            const c = m.clone();
+            if (c.userData) delete c.userData.shared;
+            return harmonizeMaterial(c, {
               colorOverride: options.colorOverride,
               emissiveHint: options.emissiveHint,
               emissiveIntensity: options.emissiveIntensity,
             });
+          };
+          if (Array.isArray(mesh.material)) {
+            mesh.material = mesh.material.map(cloneInstanceMat);
+          } else if (mesh.material) {
+            mesh.material = cloneInstanceMat(mesh.material);
           }
         }
       }

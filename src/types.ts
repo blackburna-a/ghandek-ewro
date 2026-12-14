@@ -650,8 +650,20 @@ export interface RunCheckpoint {
   nextEscalationAt?: number;
   lastEndlessAnnouncementMin?: number;
   extractionUnlocked?: boolean;
-  activeBosses?: Array<{ type: BeggarType; hp: number }>;
+  pendingExtractionBus?: boolean;
+  activeBosses?: Array<{ type: BeggarType; hp: number; maxHp?: number; x?: number; z?: number }>;
   activeBossOpensZone?: boolean;
+  roseBlessings?: number;
+  bankedSummary?: {
+    kills: number;
+    bossKills: number;
+    score: number;
+    durationSec: number;
+    damageDealt: number;
+    damageTaken: number;
+    coinsPicked: number;
+    super5Progressed: boolean;
+  };
   difficulty: DifficultyId;
   classId: ClassId;
   nightMode: boolean;
@@ -715,6 +727,8 @@ export interface SaveData {
   elitesKilled: number;
   bossChestsOpened: number;
   maxKillStreak: number;
+  nightVictories: number;
+  gambleWins: number;
 }
 
 export interface CircleCollider {
@@ -852,6 +866,7 @@ export type NetEvent =
   | { kind: 'flower_seller_spawn'; x: number; z: number }
   | { kind: 'flower_seller_dismiss' }
   | { kind: 'coop_callout'; x: number; y: number; z: number; text: string }
+  | { kind: 'telegraph'; x: number; z: number; radius: number; duration: number; color: number }
   | { kind: 'grease_slick'; x: number; z: number }
   | { kind: 'chain_lightning'; points: { x: number; z: number }[] }
   | {
@@ -997,6 +1012,8 @@ export interface WorldSnapshot {
   weatherTimer?: number;
   ozSofra?: SnapshotVendor | null;
   flowerSeller?: SnapshotVendor | null;
+  tmCheckpoint?: SnapshotVendor | null;
+  activeObjective?: MiniObjectiveSnapshot | null;
   killStreak?: number;
   festaFever?: boolean;
   players: SnapshotPlayer[];
@@ -1063,10 +1080,13 @@ export type NetMessage =
   | { type: 'shop_offer'; items: ShopItem[]; reason: 'zone' | 'level_cap' | 'vendor'; zoneIndex: number; wallet: number }
   | { type: 'shop_buy'; itemIndex: number }
   | { type: 'shop_buy_ack'; itemIndex: number; wallet: number }
+  | { type: 'shop_wallet_sync'; wallet: number }
   | { type: 'shop_done' }
-  | { type: 'open_flower_seller'; costEuros: number }
+  | { type: 'open_flower_seller'; costEuros: number; wallet?: number }
   | { type: 'close_flower_seller'; bought: boolean; buyerName?: string }
   | { type: 'flower_seller_decision'; buy: boolean }
+  | { type: 'host_modal_sync'; active: boolean; label?: string }
+  | { type: 'return_to_lobby' }
   | { type: 'coop_callout'; idx: number }
   | {
       type: 'run_ended';

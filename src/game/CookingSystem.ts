@@ -147,10 +147,10 @@ export function consumePreRunDishForRun(save: SaveData): ActiveMealBuff | null {
   const remaining = qty - 1;
   if (remaining <= 0) {
     delete save.inventory[key];
-    save.selectedPreRunDish = null;
   } else {
     save.inventory[key] = remaining;
   }
+  save.selectedPreRunDish = null;
 
   saveProgress(save);
   return buff;

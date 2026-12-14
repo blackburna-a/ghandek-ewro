@@ -499,6 +499,7 @@ export class RunState implements RunSnapshotMutator {
       (meta.crowd_curse ?? 0) * 0.05;
     let enemyCountMult = 1 + (meta.crowd_curse ?? 0) * META_UPGRADES.crowd_curse.perRankValue;
     let rarityMod = 1 + (meta.rarity_luck ?? 0) * META_UPGRADES.rarity_luck.perRankValue;
+    let shopCostMult = 1;
     let critMult = 1.75 + (eq.critMult ?? 0) + (meal?.critMult ?? 0);
     let powerupFreqMult =
       1 +
@@ -684,7 +685,7 @@ export class RunState implements RunSnapshotMutator {
       luck += Math.min(0.15, this.trophyBonusCount * 0.012);
     }
     if (this.hasCardMod('student_discount')) {
-      this.shopCostMult *= 0.75;
+      shopCostMult *= 0.75;
     }
     if (this.hasCardMod('night_owl') && this.nightMode) {
       damageMult += 0.15;
@@ -723,7 +724,8 @@ export class RunState implements RunSnapshotMutator {
     // Run Mutators (Xirokk Heat)
     const mutFx = computeMutatorEffects(this.mutators);
     this.enemySpeedMult = mutFx.enemySpeedMult;
-    this.shopCostMult *= mutFx.shopCostMult;
+    shopCostMult *= mutFx.shopCostMult;
+    this.shopCostMult = shopCostMult;
     this.doubleBossEnabled = mutFx.doubleBoss;
     this.eliteChanceMult = mutFx.eliteChanceMult;
     luck += mutFx.luckBonus;
@@ -875,7 +877,8 @@ export class RunState implements RunSnapshotMutator {
   }
 
   addXp(amount: number): boolean {
-    if (this.isAllItemsMaxed()) {
+    if (amount <= 0) return false;
+    if (this.coopPlayerCount === 1 && this.isAllItemsMaxed()) {
       this.xp = this.xpToNext;
       return false;
     }
@@ -1058,7 +1061,7 @@ export class RunState implements RunSnapshotMutator {
         title: rel.name,
         subtitle: lv === 0 ? `New Accessory • ${rel.malteseTag}` : `Accessory Lv.${lv} → Lv.${nextLv}`,
         description: rel.description,
-        statPreview: lv === 0 ? `Equip Slot${bonusNote}` : `+34% Scaling${bonusNote}`,
+        statPreview: lv === 0 ? `Equip Slot${bonusNote}` : `+22% Scaling${bonusNote}`,
         icon: rel.icon,
         rarity,
         rarityLabel: tier.label,
@@ -1126,13 +1129,16 @@ export class RunState implements RunSnapshotMutator {
 
     if (opt.kind === 'weapon' && opt.weaponId) {
       const cur = this.weapons.get(opt.weaponId) ?? 0;
+      if (cur === 0 && this.weapons.size >= this.maxWeaponSlots) return;
       const target = opt.nextLevel ?? cur + 1;
       this.weapons.set(opt.weaponId, Math.min(maxWpnLv, target));
       const prevBonus = this.weaponRarityMult.get(opt.weaponId) ?? 1.0;
       const bonusAdd = Math.max(0, (rMult - 1) * 0.22);
       this.weaponRarityMult.set(opt.weaponId, Math.min(1.65, prevBonus + bonusAdd));
+      this.recalculateStats(false);
     } else if (opt.kind === 'relic' && opt.relicId) {
       const cur = this.getRelicLevel(opt.relicId);
+      if (cur === 0 && !this.relics.includes(opt.relicId) && this.relics.length >= this.maxAccessorySlots) return;
       const target = opt.nextLevel ?? cur + 1;
       if (!this.relics.includes(opt.relicId)) {
         this.relics.push(opt.relicId);
@@ -1145,6 +1151,7 @@ export class RunState implements RunSnapshotMutator {
     } else if (opt.kind === 'evolution' && opt.evolutionId) {
       if (!this.evolutions.includes(opt.evolutionId)) {
         this.evolutions.push(opt.evolutionId);
+        this.recalculateStats(false);
       }
     } else if (opt.kind === 'stat') {
       if (opt.statKey === 'heal_max') {
@@ -1159,7 +1166,7 @@ export class RunState implements RunSnapshotMutator {
       }
     }
 
-    if (this.isAllItemsMaxed()) {
+    if (this.coopPlayerCount === 1 && this.isAllItemsMaxed()) {
       this.pendingLevelUps = 0;
       this.xp = this.xpToNext;
     }

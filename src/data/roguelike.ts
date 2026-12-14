@@ -679,7 +679,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     description: 'Defeat 30,000 enemies lifetime.',
     icon: '⚔️',
     stipendjuReward: 1200,
-    gearRewardId: 'crown_gold',
+    gearRewardId: 'gear_jackpot_crown',
     target: 30000,
     getProgress: (s) => s.lifetimeStats.totalKills,
   },
@@ -761,7 +761,8 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: '🌙',
     stipendjuReward: 750,
     target: 10,
-    getProgress: (s) => s.runHistory.filter((r) => r.victory && r.nightMode).length,
+    getProgress: (s) =>
+      Math.max(s.nightVictories ?? 0, s.runHistory.filter((r) => r.victory && r.nightMode).length),
   },
   {
     id: 'ach_daily_done',
@@ -793,8 +794,11 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     stipendjuReward: 480,
     target: 10,
     getProgress: (s) =>
-      (s.scratchCards ?? []).filter((c) => c.claimed && c.outcomeKind !== 'loss').length +
-      (s.super5?.history ?? []).filter((h) => (h.payoutStipendju ?? 0) > 0 || Boolean(h.prizeItemId)).length,
+      Math.max(
+        s.gambleWins ?? 0,
+        (s.scratchCards ?? []).filter((c) => c.claimed && c.outcomeKind !== 'loss').length +
+          (s.super5?.history ?? []).filter((h) => (h.payoutStipendju ?? 0) > 0 || Boolean(h.prizeItemId)).length
+      ),
   },
 ];
 
