@@ -88,6 +88,9 @@ export class RunState implements RunSnapshotMutator {
   rerollsLeft = 1;
   banishesLeft = 1;
   revivalsLeft = 0;
+  lastChanceLeft = 0;
+  extraLivesLeft = 0;
+  extraLifeUsed = false;
 
   tempDamageBonus = 0;
   tempSpeedBonus = 0;
@@ -222,6 +225,9 @@ export class RunState implements RunSnapshotMutator {
     this.rerollsLeft = 1 + (meta.rerolls ?? 0) * META_UPGRADES.rerolls.perRankValue + masteryUtilityBonus + discountReroll;
     this.banishesLeft = 1 + (meta.banishes ?? 0) * META_UPGRADES.banishes.perRankValue + masteryUtilityBonus;
     this.revivalsLeft = (meta.revival ?? 0) * META_UPGRADES.revival.perRankValue;
+    this.lastChanceLeft = (meta.last_chance ?? 0) * META_UPGRADES.last_chance.perRankValue;
+    this.extraLivesLeft = (meta.extra_life ?? 0) * META_UPGRADES.extra_life.perRankValue;
+    this.extraLifeUsed = false;
 
     this.stats = {
       hp: BASE_PLAYER_STATS.maxHp,
@@ -815,7 +821,11 @@ export class RunState implements RunSnapshotMutator {
     const maxSpeedCap = this.scooterSpeedTimer > 0 ? 19.5 : 16.5;
     const speed = Math.min(maxSpeedCap, (BASE_PLAYER_STATS.speed + cls.speedBonus) * speedMult);
 
-    this.stats.maxHp = Math.round(maxHp);
+    if (this.extraLifeUsed) {
+      maxHp = Math.max(1, Math.round(maxHp / 8));
+    }
+
+    this.stats.maxHp = Math.max(1, Math.round(maxHp));
     if (fillHp) {
       this.stats.hp = this.stats.maxHp;
     } else if (this.stats.maxHp > prevMax) {
@@ -901,6 +911,24 @@ export class RunState implements RunSnapshotMutator {
     const before = this.stats.hp;
     this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + amount * this.healDropMult);
     return Math.round(this.stats.hp - before);
+  }
+
+  /** L-Aħħar Ċans: survive one lethal blow at 1 HP; never reapplied once spent. */
+  tryTriggerLastChance(): boolean {
+    if (this.lastChanceLeft <= 0) return false;
+    this.lastChanceLeft = 0;
+    this.stats.hp = 1;
+    return true;
+  }
+
+  /** Ħajja Żejda: second life with Max HP permanently cut to 1/8th of original. */
+  tryTriggerExtraLife(): boolean {
+    if (this.extraLivesLeft <= 0) return false;
+    this.extraLivesLeft -= 1;
+    this.extraLifeUsed = true;
+    this.recalculateStats(false);
+    this.stats.hp = this.stats.maxHp;
+    return true;
   }
 
   healPercent(pct: number): void {

@@ -3787,6 +3787,26 @@ export class CombatSystem {
     this.emitFloatText(this.playerX, 2.3, this.playerZ, `-${finalDmg}`, 'crit');
 
     if (run.stats.hp <= 0) {
+      if (run.tryTriggerLastChance()) {
+        this.playerHitInvuln = 1.6;
+        this.sound.playLevelUp();
+        this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+        this.emitShockDome(this.playerX, this.playerZ, 0xdfaf39, 6.5, 0.45);
+        this.emitRing(this.playerX, this.playerZ, 0xd94f45, 0.9, 6.8, 0.42);
+        this.emitBurst(this.playerX, 1.0, this.playerZ, 0xdfaf39, 20, 8.5);
+        this.callbacks.onCameraShake(0.6);
+        this.emitFloatText(this.playerX, 2.5, this.playerZ, 'L-AĦĦAR ĊANS! 1 HP!', 'heal');
+        this.emitSpeech(this.playerX, 2.4, this.playerZ, 'L-aħħar ċans — għadni ħaj!', true, 2.4);
+        for (const b of [...this.beggars]) {
+          const dx = b.x - this.playerX;
+          const dz = b.z - this.playerZ;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d < 6.5) {
+            this.damageBeggar(b, 20 * run.stats.damageMult, (dx / d) * 14, (dz / d) * 14, run, false);
+          }
+        }
+        return;
+      }
       if (run.revivalsLeft > 0) {
         run.revivalsLeft -= 1;
         run.stats.hp = Math.round(run.stats.maxHp * 0.5);
@@ -3806,6 +3826,27 @@ export class CombatSystem {
           const d = Math.hypot(dx, dz) || 0.01;
           if (d < 9.5) {
             this.damageBeggar(b, 45 * run.stats.damageMult, (dx / d) * 18, (dz / d) * 18, run, true);
+          }
+        }
+        return;
+      }
+      if (run.tryTriggerExtraLife()) {
+        this.playerHitInvuln = 2.6;
+        this.sound.playLevelUp();
+        this.emitNetEvent({ kind: 'sfx', sound: 'levelUp' });
+        this.emitShockDome(this.playerX, this.playerZ, 0xff7b54, 9.5, 0.62);
+        this.emitPillar(this.playerX, this.playerZ, 0xd94f45, 1.5, 10.0, 0.6);
+        this.emitRing(this.playerX, this.playerZ, 0xff7b54, 1.0, 10.0, 0.5);
+        this.emitBurst(this.playerX, 1.0, this.playerZ, 0xff7b54, 30, 11.0);
+        this.callbacks.onCameraShake(0.85);
+        this.emitFloatText(this.playerX, 2.5, this.playerZ, 'ĦAJJA ŻEJDA! 2ND LIFE!', 'heal');
+        this.emitSpeech(this.playerX, 2.4, this.playerZ, 'Ħajja żejda — oqgħod attent!', true, 2.4);
+        for (const b of [...this.beggars]) {
+          const dx = b.x - this.playerX;
+          const dz = b.z - this.playerZ;
+          const d = Math.hypot(dx, dz) || 0.01;
+          if (d < 9.5) {
+            this.damageBeggar(b, 35 * run.stats.damageMult, (dx / d) * 18, (dz / d) * 18, run, false);
           }
         }
         return;

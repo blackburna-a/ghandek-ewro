@@ -20,6 +20,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'Added equippable Tal-Linja Card Mods and three-minute Endless Festa Escalation votes.',
       'Added Co-op revive shockwaves, cross-beam flashlight reactions, and a Boss Trophy cabinet inside Mowbajl.',
       'Added a co-op-only old man selling roses who offers a massive party-wide blessing at a steep cost.',
+      'Added L-Aħħar Ċans and Ħajja Żejda survival upgrades to the Level Up menu.',
       'Fixed timed boss extraction pacing, dish selection live sync, and mobile portrait touch button spacing.',
     ],
   },

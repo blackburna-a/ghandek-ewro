@@ -599,6 +599,10 @@ export class GameEngine {
       this.run.relicRarityMult.set(r.id, r.rarityMult);
     }
     this.run.evolutions = [...cp.evolutions];
+    if (typeof cp.revivalsLeft === 'number') this.run.revivalsLeft = cp.revivalsLeft;
+    if (typeof cp.lastChanceLeft === 'number') this.run.lastChanceLeft = cp.lastChanceLeft;
+    if (typeof cp.extraLivesLeft === 'number') this.run.extraLivesLeft = cp.extraLivesLeft;
+    this.run.extraLifeUsed = Boolean(cp.extraLifeUsed);
     this.run.recalculateStats(false);
     this.run.stats.hp = Math.max(1, Math.min(this.run.stats.maxHp, cp.hp));
 
@@ -3362,6 +3366,10 @@ export class GameEngine {
       endlessEscalations: [...this.run.endlessEscalations],
       ...waveState,
       pendingLevelUps: this.run.pendingLevelUps + (this.state === 'LEVEL_UP' ? 1 : 0),
+      revivalsLeft: this.run.revivalsLeft,
+      lastChanceLeft: this.run.lastChanceLeft,
+      extraLivesLeft: this.run.extraLivesLeft,
+      extraLifeUsed: this.run.extraLifeUsed,
       roseBlessings: this.run.roseBlessings,
       bankedSummary: this.bankedSummary ? { ...this.bankedSummary } : undefined,
       difficulty: this.run.difficultyId,

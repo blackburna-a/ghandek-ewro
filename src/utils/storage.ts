@@ -119,6 +119,8 @@ export function createDefaultSave(): SaveData {
       rerolls: 0,
       banishes: 0,
       revival: 0,
+      last_chance: 0,
+      extra_life: 0,
       crowd_curse: 0,
       starting_euro: 0,
       stipendju_bonus: 0,
@@ -468,6 +470,19 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
       typeof raw.pendingLevelUps === 'number' && Number.isFinite(raw.pendingLevelUps)
         ? Math.max(0, Math.floor(raw.pendingLevelUps))
         : 0,
+    revivalsLeft:
+      typeof raw.revivalsLeft === 'number' && Number.isFinite(raw.revivalsLeft)
+        ? Math.max(0, Math.floor(raw.revivalsLeft))
+        : undefined,
+    lastChanceLeft:
+      typeof raw.lastChanceLeft === 'number' && Number.isFinite(raw.lastChanceLeft)
+        ? Math.max(0, Math.floor(raw.lastChanceLeft))
+        : undefined,
+    extraLivesLeft:
+      typeof raw.extraLivesLeft === 'number' && Number.isFinite(raw.extraLivesLeft)
+        ? Math.max(0, Math.floor(raw.extraLivesLeft))
+        : undefined,
+    extraLifeUsed: Boolean(raw.extraLifeUsed),
     roseBlessings:
       typeof raw.roseBlessings === 'number' && Number.isFinite(raw.roseBlessings)
         ? Math.max(0, Math.floor(raw.roseBlessings))

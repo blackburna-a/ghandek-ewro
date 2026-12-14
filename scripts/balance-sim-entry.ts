@@ -2,7 +2,7 @@ import { createDefaultSave } from '../src/utils/storage';
 import { RunState } from '../src/game/RunState';
 import { WEAPONS } from '../src/data/upgrades';
 import { BEGGARS } from '../src/data/beggars';
-import { DIFFICULTIES } from '../src/data/config';
+import { DIFFICULTIES, META_UPGRADES, getMetaUpgradeCost } from '../src/data/config';
 import { WaveDirector } from '../src/game/WaveDirector';
 import { SUPER5_ENTRY_TIERS } from '../src/data/items';
 import { buyScratchCard, claimScratchCard, buySuper5Entry, resolveSuper5Entry } from '../src/game/GambleSystem';
@@ -226,7 +226,7 @@ console.log(`Super 5 5th consecutive loss guarantee (expected 80% of ${s5Cost * 
 });
 
 // Verify Backwards-Compatible Save Migration + Cooking + Dual Layer Customisation
-import { loadSave, saveCheckpoint } from '../src/utils/storage';
+import { loadSave, saveCheckpoint, unlockEverythingSave } from '../src/utils/storage';
 import { buyMaypoleIngredient, buyTerranovaGear, equipStatGear, equipCosmeticGear, getEffectiveVisualGear } from '../src/game/EconomySystem';
 import { cookDish, selectPreRunDish, consumePreRunDishForRun, restoreActiveMealBuff } from '../src/game/CookingSystem';
 
@@ -570,11 +570,70 @@ console.log('Regression checks passed:', {
     }
   }
 
+  // 6) L-Aħħar Ċans & Ħajja Żejda priority, non-reapplication, 1/8 Max HP respawn, and checkpoint persistence
+  const lcSave = createDefaultSave();
+  if (getMetaUpgradeCost('last_chance', lcSave) < 4500 || getMetaUpgradeCost('extra_life', lcSave) < 6500) {
+    throw new Error('last_chance / extra_life base costs are unexpectedly low!');
+  }
+  lcSave.metaUpgrades.last_chance = 1;
+  lcSave.metaUpgrades.extra_life = 1;
+  lcSave.metaUpgrades.max_hp = 5;
+  const lcRun = new RunState('LCCHECK', 'rush_hour', 'sports', lcSave, 'valletta', false);
+  const origMaxHp = lcRun.stats.maxHp;
+  if (lcRun.lastChanceLeft !== META_UPGRADES.last_chance.perRankValue || lcRun.extraLivesLeft !== META_UPGRADES.extra_life.perRankValue) {
+    throw new Error('RunState did not initialize lastChanceLeft / extraLivesLeft from metaUpgrades');
+  }
+  // 1st lethal hit -> L-Aħħar Ċans triggers first -> 1 HP, Max HP unchanged
+  if (!lcRun.tryTriggerLastChance() || lcRun.stats.hp !== 1 || lcRun.lastChanceLeft !== 0 || lcRun.extraLivesLeft !== 1 || lcRun.stats.maxHp !== origMaxHp) {
+    throw new Error('L-Aħħar Ċans trigger failed priority or state check!');
+  }
+  // 2nd lethal hit -> Ħajja Żejda triggers -> Max HP cut to 1/8th, L-Aħħar Ċans remains 0 (not reapplied)
+  if (!lcRun.tryTriggerExtraLife()) {
+    throw new Error('Ħajja Żejda failed to trigger on second lethal blow!');
+  }
+  const expectedCutMaxHp = Math.max(1, Math.round(origMaxHp / 8));
+  if (
+    lcRun.extraLivesLeft !== 0 ||
+    !lcRun.extraLifeUsed ||
+    lcRun.lastChanceLeft !== 0 ||
+    lcRun.stats.maxHp !== expectedCutMaxHp ||
+    lcRun.stats.hp !== expectedCutMaxHp
+  ) {
+    throw new Error(
+      `Ħajja Żejda mismatch: extraLives=${lcRun.extraLivesLeft}, lastChance=${lcRun.lastChanceLeft}, maxHp=${lcRun.stats.maxHp} vs ${expectedCutMaxHp}`
+    );
+  }
+  // Stat recalc afterwards preserves 1/8 cut and does not reapply L-Aħħar Ċans
+  lcRun.recalculateStats(false);
+  if (lcRun.stats.maxHp !== expectedCutMaxHp || lcRun.lastChanceLeft !== 0 || lcRun.tryTriggerLastChance()) {
+    throw new Error('L-Aħħar Ċans reapplied or 1/8 Max HP cut lost after recalculateStats!');
+  }
+  // Checkpoint persistence + unlockEverythingSave
+  saveCheckpoint(lcSave, {
+    ...reloadedCpSave.activeCheckpoint!,
+    lastChanceLeft: lcRun.lastChanceLeft,
+    extraLivesLeft: lcRun.extraLivesLeft,
+    extraLifeUsed: lcRun.extraLifeUsed,
+    revivalsLeft: 0,
+  });
+  const loadedLcCp = loadSave().activeCheckpoint;
+  if (!loadedLcCp || loadedLcCp.lastChanceLeft !== 0 || loadedLcCp.extraLivesLeft !== 0 || !loadedLcCp.extraLifeUsed) {
+    throw new Error('Checkpoint failed to persist L-Aħħar Ċans / Ħajja Żejda state!');
+  }
+  const unlockedAll = unlockEverythingSave(createDefaultSave());
+  if (unlockedAll.metaUpgrades.last_chance !== 1 || unlockedAll.metaUpgrades.extra_life !== 1) {
+    throw new Error('unlockEverythingSave did not unlock last_chance and extra_life!');
+  }
+
   console.log('Additional Fix-All regression checks passed:', {
     shopCostMultStable: shopRun.shopCostMult === firstMult,
     preRunDishClearedWithStock: shopSave.selectedPreRunDish === null,
     restoreArenaOrdering: restoreArena.events.slice(0, 2),
     vallettaZonePendingRestored: valRun.zoneIndex,
     bossChestCapacitySafe: true,
+    lastChanceCost: getMetaUpgradeCost('last_chance', createDefaultSave()),
+    extraLifeCost: getMetaUpgradeCost('extra_life', createDefaultSave()),
+    origMaxHp,
+    cutMaxHp: lcRun.stats.maxHp,
   });
 }

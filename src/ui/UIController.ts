@@ -2617,6 +2617,29 @@ export class UIController {
           border: '#d94f45',
         });
       }
+      if (run.lastChanceLeft > 0) {
+        buffEntries.push({
+          key: 'last_chance',
+          icon: '🛡️',
+          desc: 'L-Aħħar Ċans: Survive 1 killing blow at 1 HP',
+          border: '#dfaf39',
+        });
+      }
+      if (run.extraLivesLeft > 0) {
+        buffEntries.push({
+          key: 'extra_life',
+          icon: '❤️‍🔥',
+          desc: 'Ħajja Żejda: Extra life ready (respawns at 1/8 Max HP)',
+          border: '#ff7b54',
+        });
+      } else if (run.extraLifeUsed) {
+        buffEntries.push({
+          key: 'extra_life_used',
+          icon: '💔',
+          desc: 'Ħajja Żejda active: Max HP cut to 1/8th',
+          border: '#d94f45',
+        });
+      }
       if (run.equippedCardMods.length > 0) {
         const names = run.equippedCardMods.map((id) => TAL_LINJA_MODS[id]?.name ?? id).join(', ');
         buffEntries.push({

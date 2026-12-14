@@ -224,6 +224,8 @@ export type MetaUpgradeId =
   | 'rerolls'
   | 'banishes'
   | 'revival'
+  | 'last_chance'
+  | 'extra_life'
   | 'crowd_curse'
   | 'starting_euro'
   | 'stipendju_bonus'
@@ -655,6 +657,10 @@ export interface RunCheckpoint {
   activeBossOpensZone?: boolean;
   zoneTransitionPending?: boolean;
   pendingLevelUps?: number;
+  revivalsLeft?: number;
+  lastChanceLeft?: number;
+  extraLivesLeft?: number;
+  extraLifeUsed?: boolean;
   roseBlessings?: number;
   bankedSummary?: {
     kills: number;
