@@ -112,6 +112,7 @@ export class RunState implements RunSnapshotMutator {
 
   readonly mutators: MutatorId[];
   readonly isDailyChallenge: boolean;
+  readonly dailyDateKey: string | null;
   readonly useAltSpecial: boolean;
   readonly classMasteryLevel: number;
   coopUniqueClasses = 1;
@@ -165,6 +166,7 @@ export class RunState implements RunSnapshotMutator {
     options?: {
       mutators?: MutatorId[];
       isDailyChallenge?: boolean;
+      dailyDateKey?: string;
       useAltSpecial?: boolean;
       classMasteryLevel?: number;
       coopUniqueClasses?: number;
@@ -184,6 +186,7 @@ export class RunState implements RunSnapshotMutator {
     this.activeMealBuff = mealBuff;
     this.mutators = [...(options?.mutators ?? saveData.activeMutators ?? [])];
     this.isDailyChallenge = Boolean(options?.isDailyChallenge);
+    this.dailyDateKey = this.isDailyChallenge ? (options?.dailyDateKey ?? null) : null;
     this.useAltSpecial = Boolean(options?.useAltSpecial);
     this.classMasteryLevel = Math.max(1, options?.classMasteryLevel ?? saveData.classMastery?.[classId]?.level ?? 1);
     this.coopUniqueClasses = Math.max(1, options?.coopUniqueClasses ?? 1);

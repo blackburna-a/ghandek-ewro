@@ -523,6 +523,9 @@ export class GameEngine {
     this.activateArena(cp.mapId);
     const mealBuff = restoreActiveMealBuff(cp.activeDishId, cp.activeDishQuality);
     const masteryEntry = getClassMasteryEntry(this.saveData, cp.classId);
+    const resumedDailyDateKey = cp.isDailyChallenge
+      ? (cp.dailyDateKey ?? getDailyChallengeSpec(new Date(cp.createdAt)).dateKey)
+      : undefined;
     this.run = new RunState(
       cp.seed || randomSeedCode(),
       cp.difficulty,
@@ -534,6 +537,7 @@ export class GameEngine {
       {
         mutators: restoredMutators,
         isDailyChallenge: Boolean(cp.isDailyChallenge),
+        dailyDateKey: resumedDailyDateKey,
         useAltSpecial: masteryEntry.useAltSpecial,
         classMasteryLevel: masteryEntry.level,
         coopUniqueClasses: 1,
@@ -698,7 +702,7 @@ export class GameEngine {
     this.nightMode = spec.nightMode;
     this.selectedMutators = [...spec.mutators];
     this.seedInput = spec.seed;
-    this.startNewRun(spec.seed, spec.mapId, spec.nightMode, true, spec.gameMode);
+    this.startNewRun(spec.seed, spec.mapId, spec.nightMode, true, spec.gameMode, spec.dateKey);
   }
 
   claimAchievement(achievementId: string): { ok: boolean; stipendju: number; gearName?: string } {
@@ -1249,7 +1253,8 @@ export class GameEngine {
     mapIdOverride?: MapId,
     nightOverride?: boolean,
     isDaily = false,
-    modeOverride?: GameModeId
+    modeOverride?: GameModeId,
+    dailyDateKey?: string
   ): void {
     if (this.net.role === 'client') return;
     this.sound.playZoomStart();
@@ -1298,6 +1303,7 @@ export class GameEngine {
       {
         mutators: activeMutators,
         isDailyChallenge: isDaily,
+        dailyDateKey: isDaily ? (dailyDateKey ?? getDailyChallengeSpec().dateKey) : undefined,
         useAltSpecial: masteryEntry.useAltSpecial,
         classMasteryLevel: masteryEntry.level,
         coopUniqueClasses,
@@ -2462,22 +2468,27 @@ export class GameEngine {
     };
 
     if (this.run.isDailyChallenge) {
-      const dailySpec = getDailyChallengeSpec();
+      const runDateKey = this.run.dailyDateKey ?? getDailyChallengeSpec().dateKey;
       const prevDaily = this.saveData.dailyBest;
-      const isNewDay = !prevDaily || prevDaily.dateKey !== dailySpec.dateKey;
-      const better =
-        isNewDay ||
-        this.run.score > prevDaily.bestScore ||
-        (victory && !prevDaily.completed);
-      this.saveData.dailyBest = {
-        dateKey: dailySpec.dateKey,
-        bestScore: isNewDay ? this.run.score : Math.max(prevDaily.bestScore, this.run.score),
-        completed: Boolean((!isNewDay && prevDaily?.completed) || victory),
-        bestKills: isNewDay ? this.run.kills : Math.max(prevDaily.bestKills, this.run.kills),
-        bestDurationSec: isNewDay ? durSec : Math.max(prevDaily.bestDurationSec, durSec),
-      };
-      if (better && victory) {
-        this.callbacks.onAnnouncement('📅 DAILY CHALLENGE COMPLETE!', `Score: ${this.run.score.toLocaleString()}!`);
+      const prevIsNewerDay = Boolean(prevDaily && prevDaily.dateKey > runDateKey);
+      if (!prevIsNewerDay) {
+        const isNewDay = !prevDaily || prevDaily.dateKey !== runDateKey;
+        const better =
+          isNewDay ||
+          this.run.score > prevDaily.bestScore ||
+          (victory && !prevDaily.completed);
+        this.saveData.dailyBest = {
+          dateKey: runDateKey,
+          bestScore: isNewDay ? this.run.score : Math.max(prevDaily.bestScore, this.run.score),
+          completed: Boolean((!isNewDay && prevDaily?.completed) || victory),
+          bestKills: isNewDay ? this.run.kills : Math.max(prevDaily.bestKills, this.run.kills),
+          bestDurationSec: isNewDay ? durSec : Math.max(prevDaily.bestDurationSec, durSec),
+        };
+        if (better && victory) {
+          this.callbacks.onAnnouncement('📅 DAILY CHALLENGE COMPLETE!', `Score: ${this.run.score.toLocaleString()}!`);
+        }
+      } else if (victory) {
+        this.callbacks.onAnnouncement('📅 PAST DAILY COMPLETE!', `Score: ${this.run.score.toLocaleString()}!`);
       }
     }
 
@@ -3037,7 +3048,7 @@ export class GameEngine {
       endlessMode: this.run.endlessMode,
       endlessWave: this.run.endlessWave,
       isDailyChallenge: this.run.isDailyChallenge,
-      dailyDateKey: this.run.isDailyChallenge ? getDailyChallengeSpec().dateKey : undefined,
+      dailyDateKey: this.run.isDailyChallenge ? (this.run.dailyDateKey ?? getDailyChallengeSpec().dateKey) : undefined,
       mutators: [...this.run.mutators],
       zoneIndex: this.run.zoneIndex,
       waveNumber: this.run.waveNumber,

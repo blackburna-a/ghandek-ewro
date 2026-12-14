@@ -447,6 +447,16 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
         ? Math.max(0, Math.floor(raw.lastEndlessAnnouncementMin))
         : undefined,
     extractionUnlocked: Boolean(raw.extractionUnlocked),
+    activeBosses: Array.isArray(raw.activeBosses)
+      ? raw.activeBosses
+          .filter(isPlainRecord)
+          .filter((b) => typeof b.type === 'string' && b.type in BEGGARS && BEGGARS[b.type as BeggarType].isBoss)
+          .map((b) => ({
+            type: b.type as BeggarType,
+            hp: typeof b.hp === 'number' && Number.isFinite(b.hp) ? Math.max(1, Math.round(b.hp)) : BEGGARS[b.type as BeggarType].maxHp,
+          }))
+      : undefined,
+    activeBossOpensZone: Boolean(raw.activeBossOpensZone),
     difficulty: raw.difficulty as RunCheckpoint['difficulty'],
     classId: raw.classId as ClassId,
     nightMode: Boolean(raw.nightMode),
@@ -750,6 +760,7 @@ export function saveCheckpoint(save: SaveData, cp: RunCheckpoint): SaveData {
     ozSofraDeals: cp.ozSofraDeals ? [...cp.ozSofraDeals] : undefined,
     cursedDeals: cp.cursedDeals ? [...cp.cursedDeals] : undefined,
     endlessEscalations: cp.endlessEscalations ? [...cp.endlessEscalations] : undefined,
+    activeBosses: cp.activeBosses ? cp.activeBosses.map((b) => ({ ...b })) : undefined,
   };
   if (!saveProgress(save)) {
     save.activeCheckpoint = prev;

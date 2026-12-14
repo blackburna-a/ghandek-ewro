@@ -650,6 +650,8 @@ export interface RunCheckpoint {
   nextEscalationAt?: number;
   lastEndlessAnnouncementMin?: number;
   extractionUnlocked?: boolean;
+  activeBosses?: Array<{ type: BeggarType; hp: number }>;
+  activeBossOpensZone?: boolean;
   difficulty: DifficultyId;
   classId: ClassId;
   nightMode: boolean;

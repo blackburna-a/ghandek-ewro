@@ -3,6 +3,7 @@ import { RunState } from '../src/game/RunState';
 import { WEAPONS } from '../src/data/upgrades';
 import { BEGGARS } from '../src/data/beggars';
 import { DIFFICULTIES } from '../src/data/config';
+import { WaveDirector } from '../src/game/WaveDirector';
 import { SUPER5_ENTRY_TIERS } from '../src/data/items';
 import { buyScratchCard, claimScratchCard, buySuper5Entry, resolveSuper5Entry } from '../src/game/GambleSystem';
 
@@ -323,3 +324,137 @@ console.log('Regression checks passed:', {
   mealRestoredWithoutConsuming: reloadedCpSave.inventory['dish_wudy_roll::artisan'] === 1,
   roseIncomingMult: +roseRun.incomingDamageMult.toFixed(3),
 });
+
+// Isolated WaveDirector final-boss checkpoint reload & Daily date preservation tests
+{
+  const makeStubArena = () => ({
+    mapId: 'rabat' as const,
+    extractionPos: { x: 0, z: 0 },
+    prepareForEndless: () => {},
+    setZone: () => {},
+    resetBusState: () => {},
+    triggerExtractionBus: () => { busArrivedCount += 1; },
+    isBusReadyForBoarding: () => busArrivedCount > 0,
+    startBusDeparture: () => {},
+    constrainPoint: (x: number, z: number) => ({ x, z }),
+  });
+
+  const makeStubCombat = () => {
+    const beggars: Array<{ id: number; type: keyof typeof BEGGARS; def: (typeof BEGGARS)[keyof typeof BEGGARS]; hp: number; maxHp: number }> = [];
+    return {
+      playerX: 0,
+      playerZ: 0,
+      beggars,
+      getActiveBoss: () => beggars.find((b) => b.def.isBoss && b.hp > 0) ?? null,
+      spawnBeggar: (type: keyof typeof BEGGARS, _x: number, _z: number) => {
+        const def = BEGGARS[type];
+        const ent = { id: beggars.length + 1, type, def, hp: def.maxHp, maxHp: def.maxHp };
+        beggars.push(ent);
+        return ent;
+      },
+    };
+  };
+
+  let busArrivedCount = 0;
+  const arenaA = makeStubArena();
+  const combatA = makeStubCombat();
+  const wdA = new WaveDirector(arenaA as never, combatA as never, {
+    onAnnouncement: () => {},
+    onZoneCleared: () => {},
+    onBusArrived: () => {},
+    onVictoryBoarded: () => {},
+  }, false);
+
+  const dailyRun = new RunState('DAILY-20261213', 'rush_hour', 'sports', cpSave, 'rabat', false, null, {
+    isDailyChallenge: true,
+    dailyDateKey: '2026-12-13',
+    gameMode: 'late_5m',
+  });
+  if (dailyRun.dailyDateKey !== '2026-12-13') {
+    throw new Error('RunState failed to preserve original dailyDateKey!');
+  }
+
+  wdA.resetForNewRun(dailyRun);
+  // Progress through all earlier scheduled bosses (1 & 2) before reaching the final boss (#3 in late_5m)
+  dailyRun.elapsedSec = 301;
+  for (let bossNum = 1; bossNum <= 2; bossNum++) {
+    wdA.update(0.1, dailyRun);
+    const earlyBoss = combatA.getActiveBoss();
+    if (!earlyBoss) throw new Error(`Expected boss #${bossNum} to spawn`);
+    combatA.beggars.length = 0;
+    wdA.onBossDefeated(earlyBoss.type, dailyRun);
+  }
+  wdA.update(0.1, dailyRun);
+  const spawnedBoss = combatA.getActiveBoss();
+  if (!spawnedBoss) {
+    throw new Error('WaveDirector failed to spawn final scheduled boss!');
+  }
+  spawnedBoss.hp = Math.max(1, Math.round(spawnedBoss.maxHp * 0.4));
+  const savedWaveState = wdA.getCheckpointState();
+  if (!savedWaveState.activeBosses.length || savedWaveState.nextBossScheduleIdx !== 3) {
+    throw new Error('WaveDirector.getCheckpointState failed to record final active boss!');
+  }
+
+  // Case A: Restore from checkpoint with active final boss saved -> must recreate boss & unlock bus on defeat
+  const combatRestored = makeStubCombat();
+  const wdRestored = new WaveDirector(arenaA as never, combatRestored as never, {
+    onAnnouncement: () => {},
+    onZoneCleared: () => {},
+    onBusArrived: () => {},
+    onVictoryBoarded: () => {},
+  }, false);
+  wdRestored.restoreFromCheckpoint(dailyRun, {
+    ...reloadedCpSave.activeCheckpoint,
+    mapId: 'rabat',
+    gameMode: 'late_5m',
+    endlessMode: false,
+    elapsedSec: 301,
+    dailyDateKey: '2026-12-13',
+    ...savedWaveState,
+  });
+  const restoredBoss = combatRestored.getActiveBoss();
+  if (!restoredBoss || restoredBoss.hp !== spawnedBoss.hp) {
+    throw new Error('WaveDirector.restoreFromCheckpoint failed to restore final boss HP!');
+  }
+  combatRestored.beggars.length = 0;
+  wdRestored.onBossDefeated(restoredBoss.type, dailyRun);
+  if (busArrivedCount !== 1) {
+    throw new Error('Defeating restored final boss did not unlock extraction bus!');
+  }
+
+  // Case B: Legacy checkpoint without activeBosses at final boss stage -> must replay final boss, then extract
+  busArrivedCount = 0;
+  const combatLegacy = makeStubCombat();
+  const wdLegacy = new WaveDirector(arenaA as never, combatLegacy as never, {
+    onAnnouncement: () => {},
+    onZoneCleared: () => {},
+    onBusArrived: () => {},
+    onVictoryBoarded: () => {},
+  }, false);
+  wdLegacy.restoreFromCheckpoint(dailyRun, {
+    ...reloadedCpSave.activeCheckpoint,
+    mapId: 'rabat',
+    gameMode: 'late_5m',
+    endlessMode: false,
+    elapsedSec: 301,
+    nextBossScheduleIdx: savedWaveState.nextBossScheduleIdx,
+    extractionUnlocked: false,
+    activeBosses: undefined,
+  });
+  wdLegacy.update(0.1, dailyRun);
+  const replayedBoss = combatLegacy.getActiveBoss();
+  if (!replayedBoss) {
+    throw new Error('Legacy final-boss checkpoint did not replay final boss encounter!');
+  }
+  combatLegacy.beggars.length = 0;
+  wdLegacy.onBossDefeated(replayedBoss.type, dailyRun);
+  if (busArrivedCount !== 1) {
+    throw new Error('Defeating replayed legacy final boss did not unlock extraction bus!');
+  }
+  console.log('WaveDirector & Daily date regression checks passed:', {
+    restoredBossType: restoredBoss.type,
+    restoredBossHp: restoredBoss.hp,
+    legacyReplayExtracted: busArrivedCount === 1,
+    preservedDailyDateKey: dailyRun.dailyDateKey,
+  });
+}

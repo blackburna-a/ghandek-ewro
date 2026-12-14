@@ -102,7 +102,12 @@ export class WaveDirector {
     nextEscalationAt: number;
     lastEndlessAnnouncementMin: number;
     extractionUnlocked: boolean;
+    activeBosses: Array<{ type: BeggarType; hp: number }>;
+    activeBossOpensZone: boolean;
   } {
+    const activeBosses = this.combat.beggars
+      .filter((b) => b.def.isBoss && b.hp > 0)
+      .map((b) => ({ type: b.type, hp: Math.max(1, Math.round(b.hp)) }));
     return {
       nextBossScheduleIdx: this.nextBossScheduleIdx,
       bossTimeShiftSec: this.bossTimeShiftSec,
@@ -110,6 +115,8 @@ export class WaveDirector {
       nextEscalationAt: this.nextEscalationAt,
       lastEndlessAnnouncementMin: this.lastEndlessAnnouncementMin,
       extractionUnlocked: this.extractionUnlocked,
+      activeBosses,
+      activeBossOpensZone: this.activeBossOpensZone,
     };
   }
 
@@ -146,7 +153,7 @@ export class WaveDirector {
         ? cp.lastEndlessAnnouncementMin
         : Math.floor(run.elapsedSec / 60);
     this.extractionUnlocked = Boolean(cp.extractionUnlocked);
-    this.activeBossOpensZone = false;
+    this.activeBossOpensZone = Boolean(cp.activeBossOpensZone);
     this.zoneTransitionPending = false;
     this.spawnTimer = 0.6;
     this.surgeTimer = run.gameMode === 'late_5m' ? 28 : 42;
@@ -159,6 +166,28 @@ export class WaveDirector {
         this.arena.triggerExtractionBus();
       } else {
         this.arena.resetBusState();
+      }
+    }
+
+    if (!this.extractionUnlocked) {
+      if (cp.activeBosses && cp.activeBosses.length > 0) {
+        const basePos = this.arena.constrainPoint(
+          this.combat.playerX + (Math.abs(this.combat.playerX) < 3 ? 4 : 0),
+          this.combat.playerZ + 12,
+          1.5,
+          run.zoneIndex
+        );
+        cp.activeBosses.forEach((savedBoss, idx) => {
+          const spawnPos =
+            idx === 0
+              ? basePos
+              : this.arena.constrainPoint(basePos.x + 3.4 * idx, basePos.z - 2.6, 1.5, run.zoneIndex);
+          const spawned = this.combat.spawnBeggar(savedBoss.type, spawnPos.x, spawnPos.z, run);
+          spawned.hp = Math.max(1, Math.min(spawned.maxHp, savedBoss.hp));
+        });
+      } else if (!isEndless && schedule.length > 0 && this.nextBossScheduleIdx >= schedule.length && !this.combat.getActiveBoss()) {
+        this.nextBossScheduleIdx = schedule.length - 1;
+        this.activeBossOpensZone = schedule[schedule.length - 1].opensNextZone;
       }
     }
   }
