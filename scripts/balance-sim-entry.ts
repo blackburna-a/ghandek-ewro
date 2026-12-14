@@ -1,7 +1,11 @@
-import { createDefaultSave } from '../src/utils/storage';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createDefaultSave, saveProgress } from '../src/utils/storage';
 import { RunState } from '../src/game/RunState';
-import { WEAPONS } from '../src/data/upgrades';
+import { EVOLUTIONS, RELICS, WEAPONS } from '../src/data/upgrades';
 import { BEGGARS } from '../src/data/beggars';
+import { DETAILED_MODELS, PICKUP_MODEL_KEYS, getDetailedModelKey } from '../src/data/detailedModels';
+import { CURSED_DEALS, OZ_SOFRA_DEALS, TAL_LINJA_MODS } from '../src/data/roguelike';
 import {
   DIFFICULTIES,
   FUN_BOSS_WAVE_DURATION_SEC,
@@ -16,7 +20,13 @@ import {
   isWeaponUnlocked,
 } from '../src/data/config';
 import { WaveDirector } from '../src/game/WaveDirector';
-import { SUPER5_ENTRY_TIERS } from '../src/data/items';
+import {
+  DISH_RECIPES,
+  GEAR_CATALOG,
+  INGREDIENTS,
+  SCRATCH_TICKETS,
+  SUPER5_ENTRY_TIERS,
+} from '../src/data/items';
 import { buyScratchCard, claimScratchCard, buySuper5Entry, resolveSuper5Entry } from '../src/game/GambleSystem';
 import { rollBossChestRewards } from '../src/game/ProgressionSystem';
 
@@ -753,4 +763,73 @@ console.log('Regression checks passed:', {
     throw new Error(`Building boss wave scaling invalid: ${JSON.stringify([bldBossW1, bldBossW2, bldBossW3, bldBossW5])}`);
   }
   console.log('Għal pjaċir & new class regression checks passed!');
+
+  // Detailed-Models 224-asset catalog & useNewModels toggle persistence checks
+  const modelEntries = Object.values(DETAILED_MODELS);
+  if (modelEntries.length !== 224) {
+    throw new Error(`Expected 224 entries in DETAILED_MODELS, got ${modelEntries.length}`);
+  }
+  for (const spec of modelEntries) {
+    const relPath = spec.url.replace(/^\.\//, '');
+    const fullPath = path.resolve('public', relPath);
+    if (!fs.existsSync(fullPath)) {
+      throw new Error(`Missing extracted detailed GLB on disk for ${spec.key}: ${fullPath}`);
+    }
+  }
+  for (const wId of Object.keys(WEAPONS)) {
+    if (!DETAILED_MODELS[wId]) throw new Error(`Missing detailed model for weapon ${wId}`);
+  }
+  for (const rId of Object.keys(RELICS)) {
+    if (!DETAILED_MODELS[rId]) throw new Error(`Missing detailed model for relic ${rId}`);
+  }
+  for (const eId of Object.keys(EVOLUTIONS)) {
+    if (!DETAILED_MODELS[eId]) throw new Error(`Missing detailed model for evolution ${eId}`);
+  }
+  for (const gId of Object.keys(GEAR_CATALOG)) {
+    if (!DETAILED_MODELS[gId]) throw new Error(`Missing detailed model for gear ${gId}`);
+  }
+  for (const tId of Object.keys(SCRATCH_TICKETS)) {
+    if (!DETAILED_MODELS[tId]) throw new Error(`Missing detailed model for ticket ${tId}`);
+  }
+  for (const tier of SUPER5_ENTRY_TIERS) {
+    if (!DETAILED_MODELS[tier.id]) throw new Error(`Missing detailed model for Super 5 tier ${tier.id}`);
+  }
+  for (const deal of OZ_SOFRA_DEALS) {
+    if (!DETAILED_MODELS[deal.id]) throw new Error(`Missing detailed model for Oz Sofra meal ${deal.id}`);
+  }
+  for (const deal of CURSED_DEALS) {
+    if (!DETAILED_MODELS[deal.id]) throw new Error(`Missing detailed model for Cursed deal ${deal.id}`);
+  }
+  for (const modId of Object.keys(TAL_LINJA_MODS)) {
+    if (!DETAILED_MODELS[modId]) throw new Error(`Missing detailed model for Tal-Linja mod ${modId}`);
+  }
+  for (const metaId of Object.keys(META_UPGRADES)) {
+    if (!DETAILED_MODELS[metaId]) throw new Error(`Missing detailed model for Meta upgrade ${metaId}`);
+  }
+  for (const pk of PICKUP_MODEL_KEYS) {
+    if (!DETAILED_MODELS[pk]) throw new Error(`Missing detailed model for pickup ${pk}`);
+  }
+  const qualities = ['standard', 'fresh', 'artisan'] as const;
+  for (const ingId of Object.keys(INGREDIENTS)) {
+    for (const q of qualities) {
+      const mk = getDetailedModelKey(ingId, q);
+      if (!mk || !DETAILED_MODELS[mk]) throw new Error(`Missing detailed model for ingredient ${ingId} (${q})`);
+    }
+  }
+  for (const dishId of Object.keys(DISH_RECIPES)) {
+    for (const q of qualities) {
+      const mk = getDetailedModelKey(dishId, q);
+      if (!mk || !DETAILED_MODELS[mk]) throw new Error(`Missing detailed model for dish ${dishId} (${q})`);
+    }
+  }
+  const defaultModelsSave = createDefaultSave();
+  if (defaultModelsSave.useNewModels !== true) {
+    throw new Error('Expected createDefaultSave().useNewModels to default to true');
+  }
+  defaultModelsSave.useNewModels = false;
+  saveProgress(defaultModelsSave);
+  if (loadSave().useNewModels !== false) {
+    throw new Error('Expected useNewModels=false to persist across saveProgress/loadSave');
+  }
+  console.log('Detailed 224-model catalog, disk GLBs, and toggle persistence checks passed!');
 }

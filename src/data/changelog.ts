@@ -22,6 +22,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'Added a co-op-only old man selling roses who offers a massive party-wide blessing at a steep cost.',
       'Added L-Aħħar Ċans and Ħajja Żejda survival upgrades to the Level Up menu.',
       'Added two Għal pjaċir dodge-survival modes featuring escalating boss waves of giant fish and towering skyscrapers, passive-only upgrades, and unlockable Angler & Construction Worker classes.',
+      'Reworked 224 pickups, weapons, relics, dishes, gear, tickets & upgrade models in 3D, toggleable via "Use new models" on the main menu.',
       'Fixed timed boss extraction pacing, dish selection live sync, and mobile portrait touch button spacing.',
     ],
   },

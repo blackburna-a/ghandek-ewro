@@ -9,6 +9,7 @@ import {
   getQuestMilestones,
   type ActiveQuestView,
 } from '../game/QuestSystem';
+import { hydrateDetailedModelImages } from '../assets/DetailedModelManager';
 import type { GameEngine } from '../game/GameEngine';
 import { showGamblingWinCelebrate } from './ShopGambleUI';
 
@@ -63,7 +64,7 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
           <div style="display:flex;align-items:center;gap:9px">
             ${
               m.gear
-                ? `<img class="shop-icon-img" src="${esc(m.gear.icon)}" alt="${esc(m.gear.name)}" style="border-color:${esc(rarity.borderColor)}" />`
+                ? `<img class="shop-icon-img" src="${esc(m.gear.icon)}" data-model-key="${esc(m.gear.id)}" alt="${esc(m.gear.name)}" style="border-color:${esc(rarity.borderColor)}" />`
                 : ''
             }
             <div style="min-width:0;flex:1">
@@ -240,4 +241,6 @@ export function renderQuestsTab(container: HTMLDivElement, engine: GameEngine): 
       }
     });
   });
+
+  hydrateDetailedModelImages(container);
 }

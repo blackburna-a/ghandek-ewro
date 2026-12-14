@@ -102,6 +102,8 @@ import {
 import { countClaimableQuests } from '../game/QuestSystem';
 import { renderQuestsTab, resetQuestsUiState } from './QuestsUI';
 import { randomSeedCode } from '../utils/rng';
+import { DetailedModelManager, hydrateDetailedModelImages } from '../assets/DetailedModelManager';
+import { DETAILED_MODELS, getDetailedModelKey, resolveShopItemModelKey } from '../data/detailedModels';
 import { GameEngine } from '../game/GameEngine';
 
 type MenuTab =
@@ -147,6 +149,7 @@ export class UIController {
   private activeInspectorKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private activeCodexViewer: CodexViewerCleanup | null = null;
   private activeCustomiseViewer: CustomiseViewerCleanup | null = null;
+  private activeItemInspectorCleanup: (() => void) | null = null;
   private pickupFxLayer: HTMLDivElement | null = null;
   private pickupFxClearTimer: number | null = null;
   private summarySelectedActorId: string | null = null;
@@ -321,6 +324,10 @@ export class UIController {
     if (this.activeCustomiseViewer) {
       this.activeCustomiseViewer.dispose();
       this.activeCustomiseViewer = null;
+    }
+    if (this.activeItemInspectorCleanup) {
+      this.activeItemInspectorCleanup();
+      this.activeItemInspectorCleanup = null;
     }
     if (this.activeInspectorModal) {
       this.activeInspectorModal.remove();
@@ -587,6 +594,7 @@ export class UIController {
     } else if (state === 'GAME_OVER') {
       this.renderSummaryModal(false);
     }
+    hydrateDetailedModelImages(this.uiRoot);
   }
 
   private renderTitleScreen(): void {
@@ -623,6 +631,10 @@ export class UIController {
               <small>Apps &amp; Gear</small>
             </span>
             ${totalNotifs > 0 ? `<span class="phone-pullup-badge">${totalNotifs}</span>` : ''}
+          </button>
+          <button type="button" class="model-toggle-btn ui-interactive ${save.useNewModels ? 'is-on' : ''}" id="btn-title-new-models" aria-pressed="${save.useNewModels ? 'true' : 'false'}" title="Toggle reworked 3D item & pickup models">
+            <span>✨ Use new models</span>
+            <span class="model-toggle-pill">${save.useNewModels ? 'ON' : 'OFF'}</span>
           </button>`
           }
           ${
@@ -643,6 +655,10 @@ export class UIController {
     wrap.querySelector('#btn-title-phone')?.addEventListener('click', () => {
       this.engine.sound.playMenuClick();
       this.titleModal = this.titleModal === 'phone' ? 'none' : 'phone';
+      this.renderState('TITLE');
+    });
+    wrap.querySelector('#btn-title-new-models')?.addEventListener('click', () => {
+      this.engine.toggleUseNewModels();
       this.renderState('TITLE');
     });
     wrap.querySelector('#btn-title-join-room')?.addEventListener('click', () => {
@@ -1000,6 +1016,8 @@ export class UIController {
         this.engine.openMapSelect();
       }
     });
+
+    hydrateDetailedModelImages(panel);
   }
 
   private renderPlaySetupTab(container: HTMLDivElement): void {
@@ -1068,7 +1086,7 @@ export class UIController {
           <div class="select-card ${sel}" data-class="${id}" data-unlocked="1" title="${this.esc(`${c.institute} — ${c.description}`)}">
             <div class="card-title-row">
               <span class="card-title ${mEntry.level >= 10 ? 'mastery-crown' : ''}">${mEntry.level >= 10 ? '👑 ' : ''}${this.esc(c.name.replace(' Student', ''))}</span>
-              <img class="shop-icon-img" style="width:30px;height:30px" src="${wDef.icon}" alt="${this.esc(wDef.name)}" />
+              <img class="shop-icon-img" style="width:30px;height:30px" src="${wDef.icon}" data-model-key="${c.startingWeapon}" alt="${this.esc(wDef.name)}" />
             </div>
             <div class="card-sub">${this.esc(c.subtitle)}</div>
             <div style="font-size:11px;color:#ffd94a;margin-top:2px">
@@ -1177,7 +1195,10 @@ export class UIController {
         return `
           <div class="card-mod-card ${equipped ? 'equipped' : ''} ${owned ? '' : 'locked'}" data-card-mod="${modId}">
             <div class="card-title-row">
-              <span class="card-title" style="font-size:13px">${mod.icon} ${this.esc(mod.name)}</span>
+              <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                <img class="shop-icon-img detailed-only-thumb" style="width:32px;height:32px;flex-shrink:0" data-model-key="${modId}" alt="" />
+                <span class="card-title" style="font-size:13px">${mod.icon} ${this.esc(mod.name)}</span>
+              </div>
               <span class="card-tag" style="color:${equipped ? '#ffd94a' : owned ? '#4cc9a7' : '#e5c69b'}">
                 ${equipped ? 'EQUIPPED' : owned ? 'EQUIP' : `${mod.cost} 🎓`}
               </span>
@@ -1423,7 +1444,7 @@ export class UIController {
         <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(95px,1fr))">${classOpts}</div>
         <div class="coop-class-preview">
           <div style="display:flex;align-items:center;gap:8px">
-            <img class="shop-icon-img" style="width:32px;height:32px" src="${selWpn.icon}" alt="${this.esc(selWpn.name)}" />
+            <img class="shop-icon-img" style="width:32px;height:32px" src="${selWpn.icon}" data-model-key="${selCls.startingWeapon}" alt="${this.esc(selWpn.name)}" />
             <div>
               <div style="font-size:12.5px;font-weight:800;color:#ffffff">${this.esc(selCls.name)} <span style="color:#ffd94a">• ${this.esc(selCls.subtitle)}</span></div>
               <div style="font-size:11px;color:#34d6c4;font-weight:700">Starts: ${this.esc(selWpn.name)} & ${this.esc(selRel.name)}</div>
@@ -1557,7 +1578,10 @@ export class UIController {
         return `
           <div class="select-card" style="cursor:default">
             <div class="card-title-row">
-              <span class="card-title">${this.esc(u.name)}</span>
+              <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                <img class="shop-icon-img detailed-only-thumb" style="width:36px;height:36px;flex-shrink:0" data-model-key="${id}" alt="" />
+                <span class="card-title">${this.esc(u.name)}</span>
+              </div>
               ${dotsHtml}
             </div>
             <div class="card-sub">${this.esc(u.subtitle)}</div>
@@ -1854,7 +1878,7 @@ export class UIController {
         const unlocked = isWeaponUnlocked(id, save) && discW.has(id);
         return `
           <div class="unlock-tile ${unlocked ? '' : 'locked'}" ${unlocked ? `data-unlock-wpn="${id}"` : 'title="(???)"'}>
-            <img class="shop-icon-img" src="${w.icon}" alt="${unlocked ? this.esc(w.name) : '???'}" />
+            <img class="shop-icon-img" src="${w.icon}" data-model-key="${id}" alt="${unlocked ? this.esc(w.name) : '???'}" />
             <div style="text-align:left;min-width:0">
               <div class="card-title" style="font-size:13px">${unlocked ? this.esc(w.name) : '???'}</div>
               <div class="card-sub" style="font-size:11px">${unlocked ? this.esc(w.malteseTag) : '(???)'}</div>
@@ -1870,7 +1894,7 @@ export class UIController {
         const unlocked = isEvolutionUnlocked(id, save) && discE.has(id);
         return `
           <div class="unlock-tile ${unlocked ? '' : 'locked'}" ${unlocked ? `data-unlock-evo="${id}"` : 'title="(???)"'}>
-            <img class="shop-icon-img" src="${e.icon}" alt="${unlocked ? this.esc(e.name) : '???'}" />
+            <img class="shop-icon-img" src="${e.icon}" data-model-key="${id}" alt="${unlocked ? this.esc(e.name) : '???'}" />
             <div style="text-align:left;min-width:0">
               <div class="card-title" style="font-size:13px">${unlocked ? this.esc(e.name) : '???'}</div>
               <div class="card-sub" style="font-size:11px">${unlocked ? 'Maltese Evolution' : '(???)'}</div>
@@ -1886,7 +1910,7 @@ export class UIController {
         const unlocked = isRelicUnlocked(id, save) && discR.has(id);
         return `
           <div class="unlock-tile ${unlocked ? '' : 'locked'}" ${unlocked ? `data-unlock-rel="${id}"` : 'title="(???)"'}>
-            <img class="shop-icon-img" src="${r.icon}" alt="${unlocked ? this.esc(r.name) : '???'}" />
+            <img class="shop-icon-img" src="${r.icon}" data-model-key="${id}" alt="${unlocked ? this.esc(r.name) : '???'}" />
             <div style="text-align:left;min-width:0">
               <div class="card-title" style="font-size:13px">${unlocked ? this.esc(r.name) : '???'}</div>
               <div class="card-sub" style="font-size:11px">${unlocked ? this.esc(r.malteseTag) : '(???)'}</div>
@@ -1969,7 +1993,7 @@ export class UIController {
               const pct = Math.max(4, Math.round((dmg / maxWeaponDmg) * 100));
               return `
                 <div class="dmg-bar-row">
-                  <img class="shop-icon-img" style="width:28px;height:28px" src="${info.icon}" alt="${this.esc(info.name)}" />
+                  <img class="shop-icon-img" style="width:28px;height:28px" src="${info.icon}" ${DETAILED_MODELS[k] ? `data-model-key="${this.esc(k)}"` : ''} alt="${this.esc(info.name)}" />
                   <div style="flex:1;min-width:0">
                     <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700">
                       <span>${this.esc(info.name)}</span>
@@ -2091,14 +2115,19 @@ export class UIController {
       stats = 'Equips in Accessory slot • +22% scaling potency per level (Lv.1–5+, boosted by Livell Extra)';
     }
 
+    const useStage3d = Boolean(this.engine.saveData.useNewModels && DETAILED_MODELS[id]);
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
     modal.style.zIndex = '50';
     modal.innerHTML = `
       <div class="modal-box unlock-inspector-box" style="max-width:520px;text-align:center">
-        <div class="card-icon-frame unlock-inspector-icon">
+        ${
+          useStage3d
+            ? `<div id="unlock-3d-stage" style="position:relative;width:100%;height:210px;border-radius:14px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.16);background:radial-gradient(circle at 50% 35%, rgba(49,124,156,0.34), rgba(10,21,36,0.96));touch-action:none;cursor:grab;margin-bottom:10px"></div>`
+            : `<div class="card-icon-frame unlock-inspector-icon">
           <img class="card-icon-img" src="${icon}" alt="${this.esc(title)}" />
-        </div>
+        </div>`
+        }
         <div class="modal-title unlock-inspector-title">${this.esc(title)}</div>
         <div class="modal-sub">${this.esc(sub)}</div>
         <p class="unlock-inspector-desc">${this.esc(desc)}</p>
@@ -2109,6 +2138,12 @@ export class UIController {
       </div>
     `;
     document.body.appendChild(modal);
+    if (useStage3d) {
+      const stageHost = modal.querySelector('#unlock-3d-stage') as HTMLDivElement | null;
+      if (stageHost) {
+        this.activeItemInspectorCleanup = DetailedModelManager.getInstance().mountDetailedModelStage(stageHost, id);
+      }
+    }
     this.activeInspectorModal = modal;
     const onItemKeyDown = (e: KeyboardEvent) => {
       if (!modal.isConnected) return;
@@ -2314,7 +2349,7 @@ export class UIController {
             <div class="select-card ${active ? 'selected' : ''}" data-pick-dish="${this.esc(d.dishId)}" data-pick-quality="${d.quality}">
               <div class="card-title-row">
                 <div style="display:flex;align-items:center;gap:8px;min-width:0">
-                  <img src="${this.esc(d.icon)}" alt="${this.esc(d.name)}" style="width:36px;height:36px;border-radius:8px;object-fit:cover" />
+                  <img src="${this.esc(d.icon)}" data-model-key="${this.esc(getDetailedModelKey(d.dishId, d.quality) ?? d.dishId)}" alt="${this.esc(d.name)}" style="width:36px;height:36px;border-radius:8px;object-fit:cover" />
                   <span class="card-title">${this.esc(d.name)}</span>
                 </div>
                 <span class="card-tag" style="color:#ffd94a">x${d.qty}</span>
@@ -2958,7 +2993,7 @@ export class UIController {
             const desc = evoDef ? evoDef.description : def.description;
             return `
               <div class="slot-pill ${isEvo ? 'evo' : ''}">
-                <img class="slot-icon-img" src="${iconSrc}" alt="${this.esc(def.name)}" />
+                <img class="slot-icon-img" src="${iconSrc}" data-model-key="${evoDef ? evoDef.id : id}" alt="${this.esc(def.name)}" />
                 <span><span class="desktop-only">${this.esc(def.name.split(' ')[0])} </span>Lv.${lv}</span>
                 <div class="slot-tooltip">
                   <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(title)}</div>
@@ -2979,7 +3014,7 @@ export class UIController {
             const rLv = run.getRelicLevel(r);
             return `
               <div class="slot-pill accessory-pill">
-                <img class="slot-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
+                <img class="slot-icon-img" src="${rel.icon}" data-model-key="${r}" alt="${this.esc(rel.name)}" />
                 <span>Lv.${rLv}</span>
                 <div class="slot-tooltip">
                   <div style="font-weight:800;color:#ffd94a;font-size:13px">${this.esc(rel.name)} (Lv.${rLv}/${maxRel})</div>
@@ -3014,6 +3049,7 @@ export class UIController {
             }
           });
         });
+        hydrateDetailedModelImages(this.hudLoadout);
       }
     }
 
@@ -3276,12 +3312,14 @@ export class UIController {
       .map((c, idx) => {
         const tier = RARITY_TIERS[c.rarity] ?? RARITY_TIERS.common;
         const rLabel = c.rarityLabel ?? tier.label;
+        const mKey = c.evolutionId ?? c.weaponId ?? c.relicId ?? '';
+        const modelAttr = mKey && DETAILED_MODELS[mKey] ? `data-model-key="${this.esc(mKey)}"` : '';
         return `
         <div class="upgrade-card rarity-${c.rarity}" data-upg-idx="${idx}" style="position:relative">
           <span class="key-badge" style="position:absolute;top:10px;left:10px">[${idx + 1}]</span>
           <div style="width:100%">
             <div class="card-icon-frame">
-              <img class="card-icon-img" src="${c.icon}" alt="${this.esc(c.title)}" />
+              <img class="card-icon-img" src="${c.icon}" ${modelAttr} alt="${this.esc(c.title)}" />
             </div>
             <span class="card-tag rarity-badge-${c.rarity}" style="margin-bottom:8px;display:inline-block">${this.esc(rLabel)}</span>
             <div class="card-title">${this.esc(c.title)}</div>
@@ -3413,11 +3451,12 @@ export class UIController {
     const itemsHtml = items
       .map((item, idx) => {
         const disabled = isWaiting || item.sold || run.euros < item.cost;
+        const mKey = resolveShopItemModelKey(item);
         return `
           <div class="select-card" style="cursor:default">
             <div class="card-title-row">
               <div style="display:flex;align-items:center;gap:9px">
-                <img class="shop-icon-img" src="${item.icon}" alt="${this.esc(item.name)}" />
+                <img class="shop-icon-img" src="${item.icon}" ${mKey ? `data-model-key="${this.esc(mKey)}"` : ''} alt="${this.esc(item.name)}" />
                 <span class="card-title">${this.esc(item.name)}</span>
               </div>
               <span class="card-tag" style="color:#ffd94a">€${item.cost}</span>
@@ -3485,7 +3524,7 @@ export class UIController {
             const spec = def.levels[Math.min(lv - 1, def.levels.length - 1)];
             return `
               <div class="pause-skill-row">
-                <img class="shop-icon-img" src="${evo ? evo.icon : def.icon}" alt="${this.esc(def.name)}" />
+                <img class="shop-icon-img" src="${evo ? evo.icon : def.icon}" data-model-key="${evo ? evo.id : id}" alt="${this.esc(def.name)}" />
                 <div>
                   <div style="font-weight:800;font-size:13px;color:${evo ? '#ffd94a' : '#ffffff'}">${this.esc(evo ? `${evo.name} (Evolved)` : `${def.name} Lv.${lv}`)}</div>
                   <div style="font-size:11px;color:#34d6c4">DMG ${Math.round(spec.damage * run.getWeaponEffectiveMult(id))} • CD ${spec.cooldown.toFixed(2)}s • Shots ${spec.count}</div>
@@ -3504,7 +3543,7 @@ export class UIController {
             const rLv = run.getRelicLevel(r);
             return `
               <div class="pause-skill-row">
-                <img class="shop-icon-img" src="${rel.icon}" alt="${this.esc(rel.name)}" />
+                <img class="shop-icon-img" src="${rel.icon}" data-model-key="${r}" alt="${this.esc(rel.name)}" />
                 <div>
                   <div style="font-weight:800;font-size:13px;color:#f5c644">${this.esc(rel.name)} <span style="color:#34d6c4">Lv.${rLv}/${run.getMaxRelicLevel()}</span></div>
                   <div style="font-size:11px;color:#b6c7d9">${this.esc(rel.description)}</div>
@@ -3697,7 +3736,7 @@ export class UIController {
               const dps = (dmg / durationSec).toFixed(1);
               return `
                 <div class="dmg-bar-row">
-                  <img class="shop-icon-img" style="width:26px;height:26px" src="${info.icon}" alt="${this.esc(info.name)}" />
+                  <img class="shop-icon-img" style="width:26px;height:26px" src="${info.icon}" ${DETAILED_MODELS[wk] ? `data-model-key="${this.esc(wk)}"` : ''} alt="${this.esc(info.name)}" />
                   <div style="flex:1;min-width:0">
                     <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;gap:8px">
                       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${this.esc(info.name)}</span>

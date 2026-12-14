@@ -13,6 +13,7 @@ import { DIFFICULTIES, RARITY_TIERS, STUDENT_CLASSES } from '../data/config';
 import { GEAR_CATALOG } from '../data/items';
 import { MAP_CONFIGS } from '../data/maps';
 import { ACHIEVEMENTS, CURSED_DEALS, ENDLESS_ESCALATIONS, OZ_SOFRA_DEALS, RUN_MUTATORS } from '../data/roguelike';
+import { hydrateDetailedModelImages } from '../assets/DetailedModelManager';
 import type { GameEngine } from '../game/GameEngine';
 
 function esc(str: string): string {
@@ -75,7 +76,11 @@ export function renderMedalsTab(
         <div class="medal-footer-row">
           <div class="medal-reward-pill">
             <span>+${ach.stipendjuReward} 🎓</span>
-            ${gearDef ? `<span class="medal-gear-tag">👑 ${esc(gearDef.name)}</span>` : ''}
+            ${
+              gearDef
+                ? `<span class="medal-gear-tag" style="display:inline-flex;align-items:center;gap:5px"><img class="detailed-only-thumb" style="width:20px;height:20px;border-radius:4px" data-model-key="${esc(gearDef.id)}" alt="" />👑 ${esc(gearDef.name)}</span>`
+                : ''
+            }
           </div>
           ${
             isClaimed
@@ -107,6 +112,8 @@ export function renderMedalsTab(
       engine.claimAchievement(id);
     });
   });
+
+  hydrateDetailedModelImages(container);
 }
 
 export function renderOzSofraModal(
@@ -124,6 +131,7 @@ export function renderOzSofraModal(
       <div class="select-card oz-deal-card ${taken ? 'is-taken' : ''}" data-oz-deal="${deal.id}">
         <div class="card-title-row">
           <div style="display:flex;align-items:center;gap:8px">
+            <img class="shop-icon-img detailed-only-thumb" style="width:42px;height:42px" data-model-key="${deal.id}" alt="" />
             <span style="font-size:24px">${deal.icon}</span>
             <div>
               <div class="card-title">${esc(deal.name)}</div>
@@ -154,6 +162,7 @@ export function renderOzSofraModal(
     </div>
   `;
   uiRoot.appendChild(modal);
+  hydrateDetailedModelImages(modal);
 
   modal.querySelectorAll('[data-oz-pick]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -209,6 +218,7 @@ export function renderBossChestModal(
     </div>
   `;
   uiRoot.appendChild(modal);
+  hydrateDetailedModelImages(modal);
 
   modal.querySelector('#btn-boss-chest-collect')?.addEventListener('click', onClose);
 }
@@ -361,6 +371,7 @@ export function renderTmCheckpointModal(
       <div class="select-card oz-deal-card ${taken ? 'is-taken' : ''}" data-tm-deal="${deal.id}">
         <div class="card-title-row">
           <div style="display:flex;align-items:center;gap:8px">
+            <img class="shop-icon-img detailed-only-thumb" style="width:42px;height:42px" data-model-key="${deal.id}" alt="" />
             <span style="font-size:24px">${deal.icon}</span>
             <div>
               <div class="card-title">${esc(deal.name)}</div>
@@ -391,6 +402,7 @@ export function renderTmCheckpointModal(
     </div>
   `;
   uiRoot.appendChild(modal);
+  hydrateDetailedModelImages(modal);
 
   modal.querySelectorAll('[data-tm-pick]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -399,6 +411,7 @@ export function renderTmCheckpointModal(
     });
   });
   modal.querySelector('#btn-tm-skip')?.addEventListener('click', onSkip);
+  hydrateDetailedModelImages(modal);
 }
 
 export function renderEndlessEscalationModal(
@@ -444,6 +457,7 @@ export function renderEndlessEscalationModal(
     </div>
   `;
   uiRoot.appendChild(modal);
+  hydrateDetailedModelImages(modal);
 
   modal.querySelectorAll('[data-esc-pick]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -492,6 +506,7 @@ export function renderFlowerSellerModal(
     </div>
   `;
   uiRoot.appendChild(modal);
+  hydrateDetailedModelImages(modal);
 
   modal.querySelector('#btn-flower-buy')?.addEventListener('click', onBuy);
   modal.querySelector('#btn-flower-skip')?.addEventListener('click', onDecline);

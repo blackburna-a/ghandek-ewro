@@ -9,7 +9,8 @@ import type {
   FacialHairId,
   HairStyleId,
 } from '../types';
-import { PALETTE } from '../data/artDirection';
+import { PALETTE, disposeObject3D } from '../data/artDirection';
+import { DetailedModelManager } from '../assets/DetailedModelManager';
 import { STUDENT_CLASSES } from '../data/config';
 import { BEGGARS } from '../data/beggars';
 import { createDefaultClassCustomisation, GEAR_CATALOG } from '../data/items';
@@ -1003,29 +1004,29 @@ function attachGearOutfitAndJewelry(
   }
 }
 
-function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
+function attachProceduralWeapon(target: THREE.Group, classId: ClassId): void {
   if (classId === 'sports') {
     const bat = makeTaperedPrism(0.09, 0.09, 0.045, 0.045, 0.78, flatMat(0xd49448), 8);
     bat.rotation.x = Math.PI / 2 - 0.35;
     bat.position.set(0, 0, 0.30);
-    weaponSocket.add(bat);
+    target.add(bat);
   } else if (classId === 'engineering') {
     const fork = new THREE.Mesh(sharedGeo('wpSlFork', () => new THREE.CylinderGeometry(0.024, 0.024, 0.22, 6)), flatMat(0x52341c));
     fork.rotation.x = 0.2;
     fork.position.set(0, 0.06, 0.04);
-    weaponSocket.add(fork);
+    target.add(fork);
     const prongGeo = sharedGeo('wpSlProng', () => new THREE.CylinderGeometry(0.016, 0.016, 0.13, 6));
     const prongMat = flatMat(0xcfd8e3, { metalness: 0.6 });
     for (const sx of [-1, 1]) {
       const prong = new THREE.Mesh(prongGeo, prongMat);
       prong.position.set(sx * 0.045, 0.17, 0.06);
       prong.rotation.z = sx * -0.35;
-      weaponSocket.add(prong);
+      target.add(prong);
     }
   } else if (classId === 'science') {
     const flask = makeTaperedPrism(0.06, 0.06, 0.16, 0.16, 0.22, flatMat(0x3ef29b, { emissive: 0x0e6e40 }), 8);
     flask.position.set(0, -0.02, 0.08);
-    weaponSocket.add(flask);
+    target.add(flask);
   } else if (classId === 'maritime') {
     const pole = new THREE.Mesh(sharedGeo('wpPole', () => new THREE.CylinderGeometry(0.024, 0.024, 0.9, 6)), flatMat(0x8c6239));
     pole.rotation.x = Math.PI / 2 - 0.2;
@@ -1036,19 +1037,19 @@ function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
     );
     hook.rotation.y = Math.PI / 2;
     hook.position.set(0, 0.12, 0.75);
-    weaponSocket.add(pole, hook);
+    target.add(pole, hook);
   } else if (classId === 'ict') {
     const phone = new THREE.Mesh(sharedGeo('wpPhone', () => new THREE.BoxGeometry(0.09, 0.025, 0.16)), flatMat(0x45d8ff, { emissive: 0x0e5b78 }));
     phone.position.set(0, 0, 0.08);
-    weaponSocket.add(phone);
+    target.add(phone);
   } else if (classId === 'art') {
     const bottle = makeTaperedPrism(0.055, 0.055, 0.08, 0.08, 0.22, flatMat(0xf27d24), 8);
     bottle.position.set(0, 0, 0.05);
-    weaponSocket.add(bottle);
+    target.add(bottle);
   } else if (classId === 'business') {
     const bag = new THREE.Mesh(sharedGeo('wpBriefcase', () => new THREE.BoxGeometry(0.08, 0.22, 0.30)), flatMat(0x4a311e));
     bag.position.set(0.04, -0.10, 0.04);
-    weaponSocket.add(bag);
+    target.add(bag);
   } else if (classId === 'agriculture') {
     const shaft = new THREE.Mesh(sharedGeo('wpHoeShaft', () => new THREE.CylinderGeometry(0.026, 0.028, 0.96, 6)), flatMat(0x9a6230));
     shaft.rotation.x = Math.PI / 2 - 0.25;
@@ -1056,13 +1057,13 @@ function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
     const blade = new THREE.Mesh(sharedGeo('wpHoeBlade', () => new THREE.BoxGeometry(0.24, 0.036, 0.14)), flatMat(0xc8d2dc, { metalness: 0.7 }));
     blade.rotation.x = 0.5;
     blade.position.set(0, 0.14, 0.80);
-    weaponSocket.add(shaft, blade);
+    target.add(shaft, blade);
   } else if (classId === 'health') {
     const kit = new THREE.Mesh(sharedGeo('wpMedkit', () => new THREE.BoxGeometry(0.10, 0.20, 0.24)), flatMat(0xf5f5f5));
     kit.position.set(0.04, -0.09, 0.04);
     const cross = new THREE.Mesh(sharedGeo('wpMedCross', () => new THREE.BoxGeometry(0.11, 0.09, 0.09)), flatMat(0xd93644));
     cross.position.set(0.04, -0.09, 0.04);
-    weaponSocket.add(kit, cross);
+    target.add(kit, cross);
   } else if (classId === 'angler') {
     const rod = new THREE.Mesh(
       sharedGeo('wpRodShaft', () => new THREE.CylinderGeometry(0.012, 0.026, 1.05, 6)),
@@ -1073,7 +1074,7 @@ function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
     const reel = new THREE.Mesh(sharedGeo('wpRodReel', () => new THREE.CylinderGeometry(0.04, 0.04, 0.05, 8)), flatMat(0x262b35));
     reel.rotation.z = Math.PI / 2;
     reel.position.set(0, -0.04, 0.14);
-    weaponSocket.add(rod, reel);
+    target.add(rod, reel);
   } else if (classId === 'construction') {
     const body = makeTaperedPrism(0.10, 0.10, 0.08, 0.08, 0.42, flatMat(0xe68a1e), 6);
     body.rotation.x = Math.PI / 2 - 0.35;
@@ -1083,8 +1084,49 @@ function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
     bit.position.set(0, -0.10, 0.56);
     const handle = new THREE.Mesh(sharedGeo('wpJackHandle', () => new THREE.BoxGeometry(0.24, 0.04, 0.04)), flatMat(0xf5d033));
     handle.position.set(0, 0.10, 0.06);
-    weaponSocket.add(body, bit, handle);
+    target.add(body, bit, handle);
   }
+}
+
+function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
+  const dmm = DetailedModelManager.getInstance();
+  const wId = STUDENT_CLASSES[classId].startingWeapon;
+  if (!dmm.isEnabled() || !dmm.hasModel(wId)) {
+    attachProceduralWeapon(weaponSocket, classId);
+    return;
+  }
+
+  const isLong = ['baseball_bat', 'hoe', 'maritime_hook', 'fishing_rod', 'jackhammer'].includes(wId);
+  const targetSize = isLong ? 0.92 : 0.34;
+  const mountDetailed = (clone: THREE.Group) => {
+    const holder = new THREE.Group();
+    if (isLong) {
+      clone.rotation.x = Math.PI / 2 - 0.35;
+      clone.position.set(0, -0.04, 0.14);
+    } else {
+      clone.position.set(0, -0.06, 0.08);
+    }
+    holder.add(clone);
+    weaponSocket.add(holder);
+  };
+
+  const immediate = dmm.cloneNormalizedSync(wId, targetSize);
+  if (immediate) {
+    mountDetailed(immediate);
+    return;
+  }
+
+  const fallbackGroup = new THREE.Group();
+  attachProceduralWeapon(fallbackGroup, classId);
+  weaponSocket.add(fallbackGroup);
+  dmm.whenLoaded(wId, () => {
+    if (weaponSocket.userData.disposed || !dmm.isEnabled()) return;
+    const swap = dmm.cloneNormalizedSync(wId, targetSize);
+    if (!swap) return;
+    weaponSocket.remove(fallbackGroup);
+    disposeObject3D(fallbackGroup, false);
+    mountDetailed(swap);
+  });
 }
 
 // ============================================================================

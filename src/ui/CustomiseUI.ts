@@ -22,6 +22,7 @@ import {
   updateClassAppearance,
 } from '../game/EconomySystem';
 import { GameEngine } from '../game/GameEngine';
+import { hydrateDetailedModelImages } from '../assets/DetailedModelManager';
 import { createStudentMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 
 export interface CustomiseViewerCleanup {
@@ -1076,7 +1077,7 @@ export function renderCustomiseTab(
         return `
           <div class="cust-gear-card ${isEquipped ? 'equipped' : ''} ${owned ? '' : 'locked'}">
             <div style="display:flex;align-items:center;gap:9px">
-              <img class="shop-icon-img" style="width:36px;height:36px;flex-shrink:0" src="${gear.icon}" alt="${esc(gear.name)}" />
+              <img class="shop-icon-img" style="width:36px;height:36px;flex-shrink:0" src="${gear.icon}" data-model-key="${esc(gear.id)}" alt="${esc(gear.name)}" />
               <div style="min-width:0;flex:1">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                   <span class="card-title" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(gear.name)}</span>
@@ -1126,6 +1127,7 @@ export function renderCustomiseTab(
 
     bindSlotFilterHandlers();
     bindPreviewHandlers();
+    hydrateDetailedModelImages(rightPanel);
 
     rightPanel.querySelectorAll('[data-unequip-stat]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1224,7 +1226,7 @@ export function renderCustomiseTab(
         return `
           <div class="cust-gear-card ${isActive ? 'equipped' : ''} ${owned ? '' : 'locked'}">
             <div style="display:flex;align-items:center;gap:9px">
-              <img class="shop-icon-img" style="width:36px;height:36px;flex-shrink:0" src="${gear.icon}" alt="${esc(gear.name)}" />
+              <img class="shop-icon-img" style="width:36px;height:36px;flex-shrink:0" src="${gear.icon}" data-model-key="${esc(gear.id)}" alt="${esc(gear.name)}" />
               <div style="min-width:0;flex:1">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                   <span class="card-title" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(gear.name)}</span>
@@ -1272,6 +1274,7 @@ export function renderCustomiseTab(
 
     bindSlotFilterHandlers();
     bindPreviewHandlers();
+    hydrateDetailedModelImages(rightPanel);
 
     rightPanel.querySelectorAll('[data-clear-cosmetic]').forEach((btn) => {
       btn.addEventListener('click', () => {

@@ -43,6 +43,7 @@ import { ENDLESS_ESCALATIONS, TAL_LINJA_MODS, getDailyChallengeSpec } from '../d
 import { buildKioskShopItems, buildVendorShopItems, RELICS, ROUTE_CHOICES, WEAPONS } from '../data/upgrades';
 import { disposeObject3D } from '../data/artDirection';
 import { AssetRegistry } from '../assets/AssetRegistry';
+import { DetailedModelManager } from '../assets/DetailedModelManager';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
 import type { GameArena } from '../scene/ArenaTypes';
 import { VallettaArena } from '../scene/VallettaArena';
@@ -258,6 +259,7 @@ export class GameEngine {
   ) {
     this.saveData = loadSave();
     evaluateAchievements(this.saveData);
+    this.syncDetailedModelsSetting();
     this.selectedMap = this.saveData.selectedMap ?? 'valletta';
     this.nightMode = Boolean(this.saveData.nightMode);
     this.selectedMutators = [...(this.saveData.activeMutators ?? [])];
@@ -2052,6 +2054,26 @@ export class GameEngine {
     return this.saveData.runInBackground;
   }
 
+  private syncDetailedModelsSetting(): void {
+    const enabled = this.saveData.useNewModels !== false;
+    DetailedModelManager.getInstance().setEnabled(enabled);
+    if (typeof document !== 'undefined') {
+      document.body.classList.toggle('use-new-models', enabled);
+    }
+    if (enabled) {
+      void DetailedModelManager.getInstance().preloadPickups();
+    }
+  }
+
+  toggleUseNewModels(): boolean {
+    this.saveData.useNewModels = !this.saveData.useNewModels;
+    saveProgress(this.saveData);
+    this.syncDetailedModelsSetting();
+    this.sound.playMenuClick();
+    this.callbacks.onSaveChanged();
+    return this.saveData.useNewModels;
+  }
+
   unlockClass(id: ClassId): boolean {
     if (this.saveData.unlockedClasses.includes(id)) return true;
     const cfg = STUDENT_CLASSES[id];
@@ -2119,6 +2141,7 @@ export class GameEngine {
 
   activateKonamiUnlock(): void {
     Object.assign(this.saveData, unlockEverythingSave(this.saveData));
+    this.syncDetailedModelsSetting();
     this.run?.recalculateStats(false);
     this.sound.playLevelUp();
     this.callbacks.onAnnouncement('KONAMI CODE ACTIVATED!', 'All MCAST classes, Codex entries & items unlocked!');
@@ -2146,6 +2169,7 @@ export class GameEngine {
     this.applyDioramaAtmosphere(false);
     this.effects.setEffectOpacity(this.saveData.effectOpacity);
     this.sound.setMuted(this.saveData.muted);
+    this.syncDetailedModelsSetting();
     this.net.updateLocalProfile(
       this.playerName,
       this.selectedClass,

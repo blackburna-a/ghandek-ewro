@@ -148,6 +148,7 @@ export function createDefaultSave(): SaveData {
     gameSpeed: 1,
     effectOpacity: 1,
     nightMode: false,
+    useNewModels: true,
     selectedMap: 'valletta',
     unlockedMaps: ['valletta'],
     swapTouchControls: false,
@@ -669,6 +670,7 @@ export function loadSave(): SaveData {
       gameSpeed,
       effectOpacity,
       nightMode: typeof parsed.nightMode === 'boolean' ? parsed.nightMode : false,
+      useNewModels: typeof parsed.useNewModels === 'boolean' ? parsed.useNewModels : defaults.useNewModels,
       selectedMap,
       autoPickUpgrades: typeof parsed.autoPickUpgrades === 'boolean' ? parsed.autoPickUpgrades : defaults.autoPickUpgrades,
       unlockedMaps: (() => {

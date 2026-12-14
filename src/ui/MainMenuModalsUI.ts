@@ -2,6 +2,7 @@ import { CHANGELOG_ENTRIES, LATEST_VERSION } from '../data/changelog';
 import { BEGGARS } from '../data/beggars';
 import { STUDENT_CLASSES } from '../data/config';
 import { GEAR_CATALOG } from '../data/items';
+import { hydrateDetailedModelImages } from '../assets/DetailedModelManager';
 import type { GameEngine } from '../game/GameEngine';
 import type { ItemRarity } from '../types';
 
@@ -332,7 +333,7 @@ export function renderTrophyRoomModal(
       return `
         <div class="trophy-card ${unlocked ? 'is-unlocked' : 'is-locked'}" style="border-color:${unlocked ? rar.color : 'rgba(130,150,175,0.22)'}">
           <div class="trophy-icon-wrap">
-            ${unlocked ? `<img class="shop-icon-img" style="width:44px;height:44px" src="${g.icon}" alt="${esc(g.name)}" />` : `<span style="font-size:26px;opacity:0.45">🔒</span>`}
+            ${unlocked ? `<img class="shop-icon-img" style="width:44px;height:44px" src="${g.icon}" data-model-key="${esc(g.id)}" alt="${esc(g.name)}" />` : `<span style="font-size:26px;opacity:0.45">🔒</span>`}
           </div>
           <div class="trophy-body">
             <div class="trophy-title" style="color:${unlocked ? rar.color : '#8da6bf'}">${unlocked ? esc(g.name) : '???'}</div>
@@ -368,6 +369,7 @@ export function renderTrophyRoomModal(
   });
   modal.querySelector('#btn-trophy-close')?.addEventListener('click', onClose);
   modal.querySelector('#btn-trophy-back')?.addEventListener('click', onClose);
+  hydrateDetailedModelImages(modal);
 }
 
 function esc(str: string): string {
@@ -421,6 +423,10 @@ export function renderSettingsModal(
           <div class="settings-row">
             <span>Default Night Mode</span>
             <button type="button" class="btn-secondary" id="btn-settings-night">${engine.nightMode ? '🌙 ON' : '☀️ OFF'}</button>
+          </div>
+          <div class="settings-row">
+            <span>Use New Detailed Models</span>
+            <button type="button" class="btn-secondary" id="btn-settings-new-models">${save.useNewModels ? '✨ ON' : 'OFF'}</button>
           </div>
           <div class="opacity-slider-box" style="margin-top:4px">
             <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;color:#b6c7d9;margin-bottom:4px">
@@ -504,6 +510,10 @@ export function renderSettingsModal(
   modal.querySelector('#btn-settings-night')?.addEventListener('click', () => {
     engine.sound.playMenuClick();
     engine.setNightMode(!engine.nightMode);
+  });
+  modal.querySelector('#btn-settings-new-models')?.addEventListener('click', () => {
+    engine.toggleUseNewModels();
+    callbacks.onRefresh();
   });
   const opSlider = modal.querySelector('#range-settings-opacity') as HTMLInputElement | null;
   const opLabel = modal.querySelector('#lbl-settings-opacity');

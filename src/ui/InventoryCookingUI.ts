@@ -17,6 +17,8 @@ import {
   type IngredientItemDef,
 } from '../data/items';
 import { ITEM_RARITY_META } from '../data/artDirection';
+import { getDetailedModelKey } from '../data/detailedModels';
+import { hydrateDetailedModelImages } from '../assets/DetailedModelManager';
 import { getInventoryQty } from '../game/EconomySystem';
 import {
   canCookDish,
@@ -242,7 +244,7 @@ export function renderInventoryTab(
           <div class="select-card" style="cursor:default;border-color:${rMeta.borderColor};background:linear-gradient(160deg, ${rMeta.bgTint}, rgba(15,31,49,0.92))">
             <div class="card-title-row">
               <div style="display:flex;align-items:center;gap:9px;min-width:0">
-                <img src="${esc(def.icon)}" alt="${esc(def.name)}" style="width:40px;height:40px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
+                <img src="${esc(def.icon)}" data-model-key="${esc(def.id)}" alt="${esc(def.name)}" style="width:40px;height:40px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
                 <div style="min-width:0">
                   <div class="card-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(def.name)}</div>
                   <div class="card-sub">${esc(def.subtitle)}</div>
@@ -274,7 +276,7 @@ export function renderInventoryTab(
           <div class="select-card" style="cursor:default;border-color:${rMeta.borderColor};background:linear-gradient(160deg, ${rMeta.bgTint}, rgba(15,31,49,0.92))">
             <div class="card-title-row">
               <div style="display:flex;align-items:center;gap:9px;min-width:0">
-                <img src="${esc(def.icon)}" alt="${esc(def.name)}" style="width:42px;height:42px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
+                <img src="${esc(def.icon)}" data-model-key="${esc(getDetailedModelKey(def.id, quality) ?? def.id)}" alt="${esc(def.name)}" style="width:42px;height:42px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
                 <div style="min-width:0">
                   <div class="card-title">${esc(def.name)}</div>
                   <div class="card-sub">${esc(def.malteseName)}</div>
@@ -307,7 +309,7 @@ export function renderInventoryTab(
           <div class="select-card" style="cursor:default;border-color:${rMeta.borderColor};background:linear-gradient(160deg, ${rMeta.bgTint}, rgba(15,31,49,0.92))">
             <div class="card-title-row">
               <div style="display:flex;align-items:center;gap:9px;min-width:0">
-                <img src="${esc(def.icon)}" alt="${esc(def.name)}" style="width:40px;height:40px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
+                <img src="${esc(def.icon)}" data-model-key="${esc(getDetailedModelKey(def.id, quality) ?? def.id)}" alt="${esc(def.name)}" style="width:40px;height:40px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
                 <div style="min-width:0">
                   <div class="card-title">${esc(def.name)}</div>
                   <div class="card-sub">${esc(def.malteseName)}</div>
@@ -346,7 +348,7 @@ export function renderInventoryTab(
           <div class="select-card" style="cursor:default;border-color:${rMeta.borderColor};background:linear-gradient(160deg, ${rMeta.bgTint}, rgba(15,31,49,0.92))">
             <div class="card-title-row">
               <div style="display:flex;align-items:center;gap:9px;min-width:0">
-                <img src="${esc(gear.icon)}" alt="${esc(gear.name)}" style="width:40px;height:40px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
+                <img src="${esc(gear.icon)}" data-model-key="${esc(gear.id)}" alt="${esc(gear.name)}" style="width:40px;height:40px;border-radius:9px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
                 <div style="min-width:0">
                   <div class="card-title">${esc(gear.name)}</div>
                   <div class="card-sub">${esc(gear.malteseName)}</div>
@@ -452,6 +454,8 @@ export function renderInventoryTab(
       onGoToCustomise();
     });
   });
+
+  hydrateDetailedModelImages(container);
 }
 
 function renderEmptyInventoryState(filter: InventoryFilter): string {
@@ -541,7 +545,7 @@ export function renderCookingTab(
               <span style="display:flex;align-items:center;gap:6px;color:${hasEnough ? '#e8fcfa' : '#ffb8b8'};font-weight:600">
                 ${
                   ingDef
-                    ? `<img src="${esc(ingDef.icon)}" alt="${esc(ingName)}" style="width:18px;height:18px;border-radius:4px;object-fit:cover" />`
+                    ? `<img src="${esc(ingDef.icon)}" data-model-key="${esc(getDetailedModelKey(ingDef.id, activeCookingQuality) ?? ingDef.id)}" alt="${esc(ingName)}" style="width:18px;height:18px;border-radius:4px;object-fit:cover" />`
                     : ''
                 }
                 ${esc(ingName)}
@@ -558,7 +562,7 @@ export function renderCookingTab(
         <div class="select-card" style="cursor:default;border-color:${rMeta.borderColor};background:linear-gradient(160deg, ${rMeta.bgTint}, rgba(15,31,49,0.92))">
           <div class="card-title-row">
             <div style="display:flex;align-items:center;gap:10px;min-width:0">
-              <img src="${esc(recipe.icon)}" alt="${esc(recipe.name)}" style="width:46px;height:46px;border-radius:10px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
+              <img src="${esc(recipe.icon)}" data-model-key="${esc(getDetailedModelKey(recipe.id, activeCookingQuality) ?? recipe.id)}" alt="${esc(recipe.name)}" style="width:46px;height:46px;border-radius:10px;object-fit:cover;border:1.5px solid ${rMeta.borderColor};flex-shrink:0" />
               <div style="min-width:0">
                 <div class="card-title">${esc(recipe.malteseName)}</div>
                 <div class="card-sub">${esc(recipe.name)}</div>
@@ -635,4 +639,6 @@ export function renderCookingTab(
       }
     });
   });
+
+  hydrateDetailedModelImages(container);
 }

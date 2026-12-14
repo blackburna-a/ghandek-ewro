@@ -17,6 +17,8 @@ import {
   type GearItemDef,
 } from '../data/items';
 import { disposeObject3D, ITEM_RARITY_META, PALETTE } from '../data/artDirection';
+import { getDetailedModelKey } from '../data/detailedModels';
+import { DetailedModelManager, hydrateDetailedModelImages } from '../assets/DetailedModelManager';
 import {
   EQUIP_SLOTS,
   buyMaypoleIngredient,
@@ -226,7 +228,7 @@ function renderLotteryCardsGridHtml(engine: GameEngine, mode: 'shop' | 'gamble')
         <div class="select-card lottery-tier-card" style="border-color:${esc(rarityStyle.borderColor)};background:linear-gradient(180deg, ${esc(rarityStyle.bgTint)}, rgba(15, 31, 49, 0.94));padding:0;overflow:hidden;cursor:default;">
           <div class="lottery-tier-banner" style="background:linear-gradient(135deg, ${esc(tier.themeColor)}, rgba(14,29,46,0.92));border-bottom:2px solid ${esc(tier.accentColor)};padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
             <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-              <img class="shop-icon-img" src="${esc(tier.icon)}" alt="${esc(tier.name)}" style="border-color:${esc(tier.accentColor)}" />
+              <img class="shop-icon-img" src="${esc(tier.icon)}" data-model-key="${esc(tier.id)}" alt="${esc(tier.name)}" style="border-color:${esc(tier.accentColor)}" />
               <div style="min-width:0;">
                 <div class="card-title" style="color:#fff">${esc(tier.name)}</div>
                 <div class="card-sub" style="color:${esc(tier.accentColor)}">${esc(tier.subtitle)}</div>
@@ -329,7 +331,7 @@ export function renderShopTab(
           <div class="select-card maypole-card" style="border-color:${esc(rarityStyle.borderColor)};background:linear-gradient(180deg, ${esc(rarityStyle.bgTint)}, rgba(15, 31, 49, 0.94));cursor:default;justify-content:space-between;">
             <div>
               <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
-                <img class="shop-icon-img" src="${esc(ing.icon)}" alt="${esc(ing.name)}" />
+                <img class="shop-icon-img" src="${esc(ing.icon)}" data-model-key="${esc(getDetailedModelKey(ing.id, selectedMaypoleQuality) ?? ing.id)}" alt="${esc(ing.name)}" />
                 <div style="flex:1;min-width:0;">
                   <div class="card-title-row">
                     <span class="card-title">${esc(ing.name)}</span>
@@ -402,7 +404,7 @@ export function renderShopTab(
           <div class="select-card terranova-card" data-inspect-gear="${esc(gear.id)}" style="border:1.5px solid ${esc(rarityStyle.borderColor)};background:linear-gradient(180deg, ${esc(rarityStyle.bgTint)}, rgba(15, 31, 49, 0.94));cursor:pointer;justify-content:space-between;">
             <div>
               <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-                <img class="shop-icon-img" src="${esc(gear.icon)}" alt="${esc(gear.name)}" style="border-color:${esc(rarityStyle.borderColor)}" />
+                <img class="shop-icon-img" src="${esc(gear.icon)}" data-model-key="${esc(gear.id)}" alt="${esc(gear.name)}" style="border-color:${esc(rarityStyle.borderColor)}" />
                 <div style="flex:1;min-width:0;">
                   <div class="card-title-row">
                     <span class="card-title">${esc(gear.name)}</span>
@@ -580,6 +582,8 @@ export function renderShopTab(
       openTerranovaItemModal(gearId, engine, onRerender);
     });
   });
+
+  hydrateDetailedModelImages(container);
 }
 
 export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBought?: () => void): void {
@@ -617,7 +621,10 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
       </div>
 
       <div id="terranova-3d-host" style="position:relative;width:100%;height:260px;border-radius:14px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.16);background:radial-gradient(circle at 50% 35%, rgba(49,124,156,0.34), rgba(10,21,36,0.96));touch-action:none;cursor:grab;"></div>
-      <div style="font-size:11px;color:#b6c7d9;text-align:center;margin-top:6px;">Drag to rotate 3D preview • Equipped on your student</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap;">
+        <span style="font-size:11px;color:#b6c7d9;">Drag to rotate 3D preview</span>
+        <button type="button" class="btn-secondary" id="btn-terranova-stage-mode" style="padding:3px 9px;font-size:11px;display:${engine.saveData.useNewModels ? 'inline-flex' : 'none'};">👤 Preview on Student</button>
+      </div>
 
       <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(12,26,44,0.85);border:1px solid rgba(255,255,255,0.12);">
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
@@ -643,8 +650,10 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
   `;
 
   document.body.appendChild(overlay);
+  hydrateDetailedModelImages(overlay);
 
   const host = overlay.querySelector<HTMLDivElement>('#terranova-3d-host')!;
+  const stageToggleBtn = overlay.querySelector<HTMLButtonElement>('#btn-terranova-stage-mode');
   let disposePreview: (() => void) | null = null;
   let cleaned = false;
 
@@ -655,131 +664,155 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
     cosmeticEquipment: { [gear.slot]: gear.id },
   };
 
-  try {
-    const w = Math.max(240, host.clientWidth || 460);
-    const h = Math.max(200, host.clientHeight || 260);
-    const scene = new THREE.Scene();
+  const mountStudentStage = (): (() => void) => {
+    try {
+      const w = Math.max(240, host.clientWidth || 460);
+      const h = Math.max(200, host.clientHeight || 260);
+      const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 30);
-    const framingBySlot: Record<EquipSlot, { pos: [number, number, number]; look: [number, number, number]; startYaw: number }> = {
-      hat: { pos: [0, 1.56, 2.3], look: [0, 1.48, 0], startYaw: 0.35 },
-      glasses: { pos: [0, 1.48, 2.1], look: [0, 1.42, 0], startYaw: 0.2 },
-      jewelry: { pos: [0, 1.24, 2.2], look: [0, 1.15, 0], startYaw: 0.25 },
-      outfit: { pos: [0, 1.05, 3.05], look: [0, 0.92, 0], startYaw: 0.4 },
-      backpack: { pos: [0, 1.16, 2.65], look: [0, 1.02, 0], startYaw: Math.PI * 0.85 },
-      footwear: { pos: [0, 0.46, 2.3], look: [0, 0.25, 0], startYaw: 0.45 },
-    };
-    const framing = framingBySlot[gear.slot];
-    camera.position.set(...framing.pos);
-    camera.lookAt(...framing.look);
+      const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 30);
+      const framingBySlot: Record<EquipSlot, { pos: [number, number, number]; look: [number, number, number]; startYaw: number }> = {
+        hat: { pos: [0, 1.56, 2.3], look: [0, 1.48, 0], startYaw: 0.35 },
+        glasses: { pos: [0, 1.48, 2.1], look: [0, 1.42, 0], startYaw: 0.2 },
+        jewelry: { pos: [0, 1.24, 2.2], look: [0, 1.15, 0], startYaw: 0.25 },
+        outfit: { pos: [0, 1.05, 3.05], look: [0, 0.92, 0], startYaw: 0.4 },
+        backpack: { pos: [0, 1.16, 2.65], look: [0, 1.02, 0], startYaw: Math.PI * 0.85 },
+        footwear: { pos: [0, 0.46, 2.3], look: [0, 0.25, 0], startYaw: 0.45 },
+      };
+      const framing = framingBySlot[gear.slot];
+      camera.position.set(...framing.pos);
+      camera.lookAt(...framing.look);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(w, h);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    host.appendChild(renderer.domElement);
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(w, h);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      host.appendChild(renderer.domElement);
+      renderer.domElement.style.display = 'block';
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
 
-    const hemi = new THREE.HemisphereLight(0xfff4df, 0x294462, 1.3);
-    const key = new THREE.DirectionalLight(0xfff0cc, 1.55);
-    key.position.set(2.4, 3.8, 3.2);
-    const rim = new THREE.DirectionalLight(0x6ad6ff, 0.72);
-    rim.position.set(-2.8, 2.4, -2.5);
-    scene.add(hemi, key, rim);
+      const hemi = new THREE.HemisphereLight(0xfff4df, 0x294462, 1.3);
+      const key = new THREE.DirectionalLight(0xfff0cc, 1.55);
+      key.position.set(2.4, 3.8, 3.2);
+      const rim = new THREE.DirectionalLight(0x6ad6ff, 0.72);
+      rim.position.set(-2.8, 2.4, -2.5);
+      scene.add(hemi, key, rim);
 
-    const pedestalGroup = new THREE.Group();
-    const baseDisc = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.95, 1.08, 0.16, 28),
-      new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.75 })
-    );
-    baseDisc.position.y = -0.09;
-    const trimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.96, 0.035, 8, 32),
-      new THREE.MeshStandardMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.35, metalness: 0.65 })
-    );
-    trimRing.rotation.x = Math.PI / 2;
-    pedestalGroup.add(baseDisc, trimRing);
-    scene.add(pedestalGroup);
+      const pedestalGroup = new THREE.Group();
+      const baseDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95, 1.08, 0.16, 28),
+        new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.75 })
+      );
+      baseDisc.position.y = -0.09;
+      const trimRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.96, 0.035, 8, 32),
+        new THREE.MeshStandardMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.35, metalness: 0.65 })
+      );
+      trimRing.rotation.x = Math.PI / 2;
+      pedestalGroup.add(baseDisc, trimRing);
+      scene.add(pedestalGroup);
 
-    const studentVisual = createStudentMesh(engine.selectedClass, previewCustom);
-    if (studentVisual.aimIndicator) studentVisual.aimIndicator.visible = false;
-    let yaw = framing.startYaw;
-    studentVisual.bodyGroup.rotation.y = yaw;
-    scene.add(studentVisual.root);
-
-    let dragging = false;
-    let lastX = 0;
-    let idleTime = 0;
-    let rafId = 0;
-    let lastTs = performance.now();
-
-    const onPtrDown = (e: PointerEvent): void => {
-      dragging = true;
-      idleTime = 0;
-      lastX = e.clientX;
-      host.style.cursor = 'grabbing';
-      try {
-        host.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-    };
-    const onPtrMove = (e: PointerEvent): void => {
-      if (!dragging) return;
-      const dx = e.clientX - lastX;
-      lastX = e.clientX;
-      yaw += dx * 0.015;
-    };
-    const onPtrUp = (): void => {
-      dragging = false;
-      host.style.cursor = 'grab';
-    };
-
-    host.addEventListener('pointerdown', onPtrDown);
-    host.addEventListener('pointermove', onPtrMove);
-    host.addEventListener('pointerup', onPtrUp);
-    host.addEventListener('pointercancel', onPtrUp);
-
-    const animate = (now: number): void => {
-      if (cleaned) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-      if (!dragging) {
-        idleTime += dt;
-        if (idleTime > 0.4) {
-          yaw += dt * 0.85;
-        }
-      }
+      const studentVisual = createStudentMesh(engine.selectedClass, previewCustom);
+      if (studentVisual.aimIndicator) studentVisual.aimIndicator.visible = false;
+      let yaw = framing.startYaw;
       studentVisual.bodyGroup.rotation.y = yaw;
-      pedestalGroup.rotation.y += dt * 0.38;
-      renderer.render(scene, camera);
-      rafId = requestAnimationFrame(animate);
-    };
-    rafId = requestAnimationFrame(animate);
+      scene.add(studentVisual.root);
 
-    disposePreview = () => {
-      cancelAnimationFrame(rafId);
-      host.removeEventListener('pointerdown', onPtrDown);
-      host.removeEventListener('pointermove', onPtrMove);
-      host.removeEventListener('pointerup', onPtrUp);
-      host.removeEventListener('pointercancel', onPtrUp);
-      scene.remove(studentVisual.root);
-      disposeCharacterVisual(studentVisual);
-      disposeObject3D(pedestalGroup, true);
-      renderer.dispose();
-      try {
-        renderer.forceContextLoss();
-      } catch {
-        // ignore
-      }
-      renderer.domElement.remove();
-    };
-  } catch {
-    host.innerHTML = `<div style="height:100%;display:flex;align-items:center;justify-content:center;"><img src="${esc(gear.icon)}" alt="${esc(gear.name)}" style="width:96px;height:96px;border-radius:16px;border:2px solid ${esc(rarityStyle.borderColor)};object-fit:cover;" /></div>`;
-  }
+      let dragging = false;
+      let lastX = 0;
+      let idleTime = 0;
+      let rafId = 0;
+      let lastTs = performance.now();
+
+      const onPtrDown = (e: PointerEvent): void => {
+        dragging = true;
+        idleTime = 0;
+        lastX = e.clientX;
+        host.style.cursor = 'grabbing';
+        try {
+          host.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      };
+      const onPtrMove = (e: PointerEvent): void => {
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        lastX = e.clientX;
+        yaw += dx * 0.015;
+      };
+      const onPtrUp = (): void => {
+        dragging = false;
+        host.style.cursor = 'grab';
+      };
+
+      host.addEventListener('pointerdown', onPtrDown);
+      host.addEventListener('pointermove', onPtrMove);
+      host.addEventListener('pointerup', onPtrUp);
+      host.addEventListener('pointercancel', onPtrUp);
+
+      const animate = (now: number): void => {
+        if (cleaned) return;
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+        lastTs = now;
+        if (!dragging) {
+          idleTime += dt;
+          if (idleTime > 0.4) {
+            yaw += dt * 0.85;
+          }
+        }
+        studentVisual.bodyGroup.rotation.y = yaw;
+        pedestalGroup.rotation.y += dt * 0.38;
+        renderer.render(scene, camera);
+        rafId = requestAnimationFrame(animate);
+      };
+      rafId = requestAnimationFrame(animate);
+
+      return () => {
+        cancelAnimationFrame(rafId);
+        host.removeEventListener('pointerdown', onPtrDown);
+        host.removeEventListener('pointermove', onPtrMove);
+        host.removeEventListener('pointerup', onPtrUp);
+        host.removeEventListener('pointercancel', onPtrUp);
+        scene.remove(studentVisual.root);
+        disposeCharacterVisual(studentVisual);
+        disposeObject3D(pedestalGroup, true);
+        renderer.dispose();
+        try {
+          renderer.forceContextLoss();
+        } catch {
+          // ignore
+        }
+        renderer.domElement.remove();
+      };
+    } catch {
+      host.innerHTML = `<div style="height:100%;display:flex;align-items:center;justify-content:center;"><img src="${esc(gear.icon)}" alt="${esc(gear.name)}" style="width:96px;height:96px;border-radius:16px;border:2px solid ${esc(rarityStyle.borderColor)};object-fit:cover;" /></div>`;
+      return () => undefined;
+    }
+  };
+
+  let showDetailedStage = Boolean(engine.saveData.useNewModels && DetailedModelManager.getInstance().hasModel(gear.id));
+  const mountActiveStage = (): void => {
+    disposePreview?.();
+    disposePreview = null;
+    host.replaceChildren();
+    if (showDetailedStage) {
+      disposePreview = DetailedModelManager.getInstance().mountDetailedModelStage(host, gear.id);
+    } else {
+      disposePreview = mountStudentStage();
+    }
+    if (stageToggleBtn) {
+      stageToggleBtn.textContent = showDetailedStage ? '👤 Preview on Student' : '✨ Detailed 3D Item';
+    }
+  };
+  mountActiveStage();
+  stageToggleBtn?.addEventListener('click', () => {
+    engine.sound.playMenuClick();
+    showDetailedStage = !showDetailedStage;
+    mountActiveStage();
+  });
 
   let dirty = false;
 
@@ -980,7 +1013,7 @@ export function renderGambleTab(
                     style="text-align:left;padding:0;overflow:hidden;border:1.5px solid ${esc(accentColor)};background:linear-gradient(155deg, ${esc(themeColor)}, rgba(14,29,46,0.95));"
                   >
                     <div style="padding:10px 12px;display:flex;align-items:center;gap:10px;border-bottom:1px solid rgba(255,255,255,0.14);">
-                      <img class="shop-icon-img" src="${esc(def?.icon ?? './icons/scratch_card.png')}" alt="${esc(label)}" style="border-color:${esc(accentColor)};" />
+                      <img class="shop-icon-img" src="${esc(def?.icon ?? './icons/scratch_card.png')}" data-model-key="${esc(card.ticketId)}" alt="${esc(label)}" style="border-color:${esc(accentColor)};" />
                       <div style="flex:1;min-width:0;">
                         <div class="card-title">${esc(label)}</div>
                         <div class="card-sub" style="color:${esc(accentColor)};">${esc(sub)}</div>
@@ -1056,10 +1089,13 @@ export function renderGambleTab(
         <button
           class="speed-pill-btn super5-tier-btn ${active ? 'active' : ''}"
           data-super5-tier="${tier.cost}"
-          style="padding:8px 14px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;"
+          style="padding:8px 14px;display:flex;align-items:center;gap:10px;text-align:left;"
         >
-          <span style="font-size:12.5px;font-weight:800;">${esc(tier.label)} — ${tier.cost} 🎓</span>
-          <span style="font-size:10.5px;opacity:0.88;">${tier.rewardScale}× Payout Scale</span>
+          <img class="detailed-only-thumb" style="width:30px;height:30px;border-radius:6px;flex-shrink:0" data-model-key="${esc(tier.id)}" alt="" />
+          <div style="display:flex;flex-direction:column;align-items:flex-start;gap:2px;">
+            <span style="font-size:12.5px;font-weight:800;">${esc(tier.label)} — ${tier.cost} 🎓</span>
+            <span style="font-size:10.5px;opacity:0.88;">${tier.rewardScale}× Payout Scale</span>
+          </div>
         </button>
       `;
     }).join('');
@@ -1519,6 +1555,8 @@ export function renderGambleTab(
       }, 550);
     });
   });
+
+  hydrateDetailedModelImages(container);
 }
 
 function paintScratchFoil(
@@ -1667,7 +1705,7 @@ export function openScratchCardModal(
     <div class="modal-box scratch-modal-box" style="max-width:620px;border-color:${esc(def.accentColor)};">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
         <div style="display:flex;align-items:center;gap:10px;">
-          <img class="shop-icon-img" src="${esc(def.icon)}" alt="${esc(def.name)}" style="border-color:${esc(def.accentColor)};" />
+          <img class="shop-icon-img" src="${esc(def.icon)}" data-model-key="${esc(def.id)}" alt="${esc(def.name)}" style="border-color:${esc(def.accentColor)};" />
           <div>
             <div class="modal-title" style="font-size:21px;line-height:1.15;">${esc(def.name)}</div>
             <div class="modal-sub" style="font-size:12.5px;margin-top:2px;">${esc(def.subtitle)} • <span style="color:${esc(rarityStyle.color)};">${esc(rarityStyle.label)}</span></div>
@@ -1754,6 +1792,7 @@ export function openScratchCardModal(
   `;
 
   document.body.appendChild(overlay);
+  hydrateDetailedModelImages(overlay);
 
   const flipInner = overlay.querySelector<HTMLDivElement>('#scratch-flip-inner')!;
   const frontFace = overlay.querySelector<HTMLDivElement>('.scratch-face-front')!;
