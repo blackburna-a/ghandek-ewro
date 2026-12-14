@@ -105,6 +105,7 @@ export class WaveDirector {
     pendingExtractionBus: boolean;
     activeBosses: Array<{ type: BeggarType; hp: number; maxHp: number; x: number; z: number }>;
     activeBossOpensZone: boolean;
+    zoneTransitionPending: boolean;
   } {
     const activeBosses = this.combat.beggars
       .filter((b) => b.def.isBoss && b.hp > 0)
@@ -125,6 +126,7 @@ export class WaveDirector {
       pendingExtractionBus: this.extractionUnlocked && !this.arena.isBusReadyForBoarding(),
       activeBosses,
       activeBossOpensZone: this.activeBossOpensZone,
+      zoneTransitionPending: this.zoneTransitionPending,
     };
   }
 
@@ -165,6 +167,19 @@ export class WaveDirector {
     this.zoneTransitionPending = false;
     this.spawnTimer = 0.6;
     this.surgeTimer = run.gameMode === 'late_5m' ? 28 : 42;
+
+    if (!isEndless && run.mapId === 'valletta' && run.zoneIndex < 2) {
+      if (cp.zoneTransitionPending) {
+        run.zoneIndex = Math.min(2, run.zoneIndex + 1);
+      } else if ((!cp.activeBosses || cp.activeBosses.length === 0) && !this.activeBossOpensZone) {
+        const pastEntries = schedule.slice(0, this.nextBossScheduleIdx);
+        const completedZoneOpens =
+          run.gameMode === 'late_5m'
+            ? Math.min(2, this.nextBossScheduleIdx)
+            : Math.min(2, pastEntries.filter((e) => e.opensNextZone).length);
+        run.zoneIndex = Math.max(run.zoneIndex, completedZoneOpens);
+      }
+    }
 
     if (isEndless) {
       this.arena.prepareForEndless();

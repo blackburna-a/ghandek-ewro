@@ -46,6 +46,7 @@ export interface StreetLampHandle {
   group: THREE.Group;
   bulbMat: THREE.MeshStandardMaterial;
   lightPool: THREE.Mesh;
+  setNightMode: (enabled: boolean) => void;
 }
 
 export interface FoodTruckHandle {
@@ -271,7 +272,7 @@ const SHARED_GEOS = {
   carHazardBulb: markShared(new THREE.SphereGeometry(0.11, 8, 6)),
   carHeadlightBeam: (() => {
     const g = new THREE.PlaneGeometry(2.1, 4.6);
-    g.rotateX(-Math.PI / 2);
+    g.rotateX(Math.PI / 2);
     return markShared(g);
   })(),
   lampPoolDisc: (() => {
@@ -331,7 +332,7 @@ export function createPoliceBarrier(length = 3.2): THREE.Group {
 
 export function createTallinjaBusMesh(isHero = false, routeText?: string): THREE.Group {
   const bus = new THREE.Group();
-  const sideMat = createStylizedMaterial({ color: 0xffffff, map: getTallinjaSideTexture(), roughness: 0.45, shared: true });
+  const sideMat = createStylizedMaterial({ color: 0xffffff, map: getTallinjaSideTexture(), roughness: 0.45 });
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.65, 9.2), sideMat);
   body.position.y = 1.82;
@@ -893,7 +894,6 @@ export function createStreetSignProp(kind: 'no_parking' | 'stop', scale = 1.0): 
     const plateMat = createStylizedMaterial({
       color: PALETTE.DANGER_RED,
       roughness: 0.55,
-      shared: true,
     });
     const plate = new THREE.Mesh(
       kind === 'stop'
@@ -966,15 +966,14 @@ export function createKioskWithCashier(
   bannerTitle: string,
   shirtColor = 0xe8f0f5
 ): { group: THREE.Group; npcs: AnimatedNpc[] } {
-  const wallMat = createStylizedMaterial({ color: PALETTE.WARM_CREAM, roughness: 0.8, shared: true });
-  const trimMat = createStylizedMaterial({ color: PALETTE.DARK_INK, roughness: 0.72, shared: true });
-  const counterMat = createStylizedMaterial({ color: PALETTE.LIMESTONE_SHADOW, roughness: 0.65, shared: true });
+  const wallMat = createStylizedMaterial({ color: PALETTE.WARM_CREAM, roughness: 0.8 });
+  const trimMat = createStylizedMaterial({ color: PALETTE.DARK_INK, roughness: 0.72 });
+  const counterMat = createStylizedMaterial({ color: PALETTE.LIMESTONE_SHADOW, roughness: 0.65 });
   const insideGlowMat = createStylizedMaterial({
     color: 0xffdf94,
     emissive: 0xd98e26,
     emissiveIntensity: 0.45,
     roughness: 0.5,
-    shared: true,
   });
   const awningMat = createStylizedMaterial({ color: 0xffffff, map: getAwningTexture(stripeA, stripeB), roughness: 0.78 });
   const signMat = new THREE.MeshBasicMaterial({ map: getKioskBannerTexture(bannerTitle, stripeA) });
@@ -1027,6 +1026,7 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
     emissiveIntensity: nightMode ? 2.6 : 0.15,
     roughness: 0.3,
   });
+  let activeBulbMats: THREE.MeshStandardMaterial[] = [bulbMat];
 
   let fallbackLampGroup: THREE.Group | null = null;
   let glbLampMounted = false;
@@ -1050,7 +1050,7 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
       fallbackLampGroup = null;
     }
 
-    let foundLightMat: THREE.MeshStandardMaterial | null = null;
+    const foundLightMats: THREE.MeshStandardMaterial[] = [];
     glbLamp.traverse((obj) => {
       const m = obj as THREE.Mesh;
       if (m.isMesh) {
@@ -1064,15 +1064,24 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
             cloned.emissiveIntensity = currentNight ? 2.6 : 0.15;
             if (Array.isArray(m.material)) m.material[idx] = cloned;
             else m.material = cloned;
-            foundLightMat = cloned;
+            foundLightMats.push(cloned);
           }
         }
       }
     });
-    if (foundLightMat) {
-      bulbMat = foundLightMat;
+    if (foundLightMats.length > 0) {
+      activeBulbMats = foundLightMats;
+      bulbMat = foundLightMats[0];
       g.userData.bulbMat = bulbMat;
     } else {
+      bulbMat = createStylizedMaterial({
+        color: 0xfff0b8,
+        emissive: PALETTE.NIGHT_LAMP,
+        emissiveIntensity: currentNight ? 2.6 : 0.15,
+        roughness: 0.3,
+      });
+      activeBulbMats = [bulbMat];
+      g.userData.bulbMat = bulbMat;
       const bulb = new THREE.Mesh(SHARED_GEOS.lampBulb, bulbMat);
       bulb.position.y = 4.55;
       g.add(bulb);
@@ -1098,15 +1107,19 @@ export function createStreetLampMesh(nightMode = false): StreetLampHandle {
     });
   }
 
-  g.userData.lightPool = lightPool;
-  g.userData.bulbMat = bulbMat;
-  g.userData.setNightMode = (enabled: boolean) => {
+  const setNightMode = (enabled: boolean): void => {
     currentNight = enabled;
-    bulbMat.emissiveIntensity = enabled ? 2.6 : 0.15;
+    for (const m of activeBulbMats) {
+      m.emissiveIntensity = enabled ? 2.6 : 0.15;
+    }
     lightPool.visible = enabled;
   };
 
-  return { group: g, bulbMat, lightPool };
+  g.userData.lightPool = lightPool;
+  g.userData.bulbMat = bulbMat;
+  g.userData.setNightMode = setNightMode;
+
+  return { group: g, bulbMat, lightPool, setNightMode };
 }
 
 /**
@@ -1124,9 +1137,8 @@ export function createPastryStallMesh(kind: 'pastizzi' | 'imqaret'): { group: TH
   const baseMat = createStylizedMaterial({
     color: isPastizzi ? PALETTE.WARM_CREAM : PALETTE.LIMESTONE,
     roughness: 0.78,
-    shared: true,
   });
-  const woodMat = createStylizedMaterial({ color: PALETTE.LIMESTONE_SHADOW, roughness: 0.66, shared: true });
+  const woodMat = createStylizedMaterial({ color: PALETTE.LIMESTONE_SHADOW, roughness: 0.66 });
   const awningMat = createStylizedMaterial({ color: 0xffffff, map: getAwningTexture(stripeA, stripeB), roughness: 0.78 });
   const signMat = new THREE.MeshBasicMaterial({ map: getKioskBannerTexture(title, stripeA) });
   const trayMat = createStylizedMaterial({
@@ -1134,7 +1146,6 @@ export function createPastryStallMesh(kind: 'pastizzi' | 'imqaret'): { group: TH
     emissive: 0xd98b24,
     emissiveIntensity: 0.36,
     roughness: 0.45,
-    shared: true,
   });
   const glassMat = createStylizedMaterial({
     color: 0xdcf4ff,
@@ -1142,12 +1153,10 @@ export function createPastryStallMesh(kind: 'pastizzi' | 'imqaret'): { group: TH
     metalness: 0.1,
     transparent: true,
     opacity: 0.36,
-    shared: true,
   });
   const pastryMat = createStylizedMaterial({
     color: isPastizzi ? PALETTE.EURO_GOLD : PALETTE.TERRACOTTA,
     roughness: 0.55,
-    shared: true,
   });
 
   const counterBody = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.96, 1.15), baseMat);
@@ -1303,7 +1312,7 @@ export function createIlMahmugaFoodTruck(nightMode = false): FoodTruckHandle {
     emissiveIntensity: nightMode ? 2.4 : 0.4,
     roughness: 0.25,
   });
-  const bulbGeo = markShared(new THREE.SphereGeometry(0.075, 8, 6));
+  const bulbGeo = new THREE.SphereGeometry(0.075, 8, 6);
   for (let i = 0; i < 6; i++) {
     const bz = -1.65 + i * 0.48;
     const bulb = new THREE.Mesh(bulbGeo, bulbMat);
@@ -1313,11 +1322,11 @@ export function createIlMahmugaFoodTruck(nightMode = false): FoodTruckHandle {
   }
 
   // Countertop hamburger, fries cup & cigarette pack props
-  const bunMat = createStylizedMaterial({ color: 0xd99b43, roughness: 0.65, shared: true });
-  const pattyMat = createStylizedMaterial({ color: 0x5c2e1c, roughness: 0.8, shared: true });
-  const friesMat = createStylizedMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.55, shared: true });
-  const cigPackMat = createStylizedMaterial({ color: 0xf4f4f0, roughness: 0.5, shared: true });
-  const cigRedMat = createStylizedMaterial({ color: PALETTE.DANGER_RED, roughness: 0.5, shared: true });
+  const bunMat = createStylizedMaterial({ color: 0xd99b43, roughness: 0.65 });
+  const pattyMat = createStylizedMaterial({ color: 0x5c2e1c, roughness: 0.8 });
+  const friesMat = createStylizedMaterial({ color: PALETTE.EURO_GOLD, roughness: 0.55 });
+  const cigPackMat = createStylizedMaterial({ color: 0xf4f4f0, roughness: 0.5 });
+  const cigRedMat = createStylizedMaterial({ color: PALETTE.DANGER_RED, roughness: 0.5 });
 
   for (const bz of [-1.2, -0.65]) {
     const bunBot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.05, 10), bunMat);

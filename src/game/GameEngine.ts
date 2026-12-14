@@ -135,6 +135,15 @@ export class GameEngine {
   nightMode = false;
   selectedMutators: MutatorId[] = [];
   isDailyRun = false;
+  private preDailySelection: {
+    classId: ClassId;
+    mapId: MapId;
+    difficulty: DifficultyId;
+    gameMode: GameModeId;
+    nightMode: boolean;
+    mutators: MutatorId[];
+    seed: string;
+  } | null = null;
   hoveredMap: MapId | null = null;
   seedInput = randomSeedCode();
   playerName = `Student-${Math.floor(10 + Math.random() * 89)}`;
@@ -571,6 +580,7 @@ export class GameEngine {
     this.run.endlessWave = cp.endlessWave ?? (this.run.endlessMode ? 1 : 0);
     this.run.zoneIndex = cp.zoneIndex ?? (cp.mapId === 'valletta' && this.run.endlessMode ? 2 : 0);
     this.run.waveNumber = cp.waveNumber ?? 1;
+    this.run.pendingLevelUps = cp.pendingLevelUps ?? 0;
     this.run.ozSofraDeals = [...(cp.ozSofraDeals ?? [])];
     this.run.cursedDeals = [...(cp.cursedDeals ?? [])];
     this.run.endlessEscalations = [...(cp.endlessEscalations ?? [])];
@@ -618,7 +628,11 @@ export class GameEngine {
     this.applyArenaAtmosphere(this.nightMode);
     this.checkpointAccum = 0;
     this.setState('PLAYING');
-    this.callbacks.onAnnouncement('🔄 Run Recovered!', `Resumed at Lv.${cp.level}`);
+    if (this.run.pendingLevelUps > 0) {
+      this.openLevelUpModal();
+    } else {
+      this.callbacks.onAnnouncement('🔄 Run Recovered!', `Resumed at Lv.${cp.level}`);
+    }
     return true;
   }
 
@@ -728,6 +742,17 @@ export class GameEngine {
       this.callbacks.onAnnouncement('📅 Daily Challenge Complete', '');
       return;
     }
+    if (!this.preDailySelection) {
+      this.preDailySelection = {
+        classId: this.selectedClass,
+        mapId: this.selectedMap,
+        difficulty: this.selectedDifficulty,
+        gameMode: this.selectedGameMode,
+        nightMode: this.nightMode,
+        mutators: [...this.selectedMutators],
+        seed: this.seedInput,
+      };
+    }
     this.selectedClass = spec.classId;
     this.selectedDifficulty = spec.difficulty;
     this.selectedMap = spec.mapId;
@@ -735,7 +760,60 @@ export class GameEngine {
     this.nightMode = spec.nightMode;
     this.selectedMutators = [...spec.mutators];
     this.seedInput = spec.seed;
+    if (this.net.role === 'host') {
+      this.net.updateHostSettings(
+        spec.difficulty,
+        spec.seed,
+        spec.mapId,
+        spec.nightMode,
+        true,
+        spec.mutators,
+        spec.gameMode
+      );
+    }
     this.startNewRun(spec.seed, spec.mapId, spec.nightMode, true, spec.gameMode, spec.dateKey);
+  }
+
+  private restorePreDailySelection(): void {
+    if (!this.preDailySelection) return;
+    const prev = this.preDailySelection;
+    this.preDailySelection = null;
+    this.selectedClass = this.saveData.unlockedClasses.includes(prev.classId)
+      ? prev.classId
+      : (this.saveData.unlockedClasses[0] ?? 'sports');
+    this.selectedMap = this.isMapUnlocked(prev.mapId) ? prev.mapId : 'valletta';
+    this.selectedDifficulty = prev.difficulty;
+    this.selectedGameMode = prev.gameMode;
+    this.nightMode = prev.nightMode;
+    this.selectedMutators = [...prev.mutators];
+    this.seedInput = prev.seed;
+    if (this.net.role === 'host') {
+      this.net.updateHostSettings(
+        this.selectedDifficulty,
+        this.seedInput,
+        this.selectedMap,
+        this.nightMode,
+        true,
+        this.selectedMutators,
+        this.selectedGameMode
+      );
+    }
+  }
+
+  retryLastRun(): void {
+    if (this.net.role === 'client') return;
+    if (this.isDailyRun) {
+      const spec = getDailyChallengeSpec();
+      if (this.saveData.dailyBest?.dateKey === spec.dateKey && this.saveData.dailyBest?.completed) {
+        this.abandonRunToMenu();
+        this.callbacks.onAnnouncement('📅 Daily Challenge Complete', '');
+        return;
+      }
+      this.startDailyChallenge();
+      return;
+    }
+    this.restorePreDailySelection();
+    this.startNewRun(randomSeedCode());
   }
 
   claimAchievement(achievementId: string): { ok: boolean; stipendju: number; gearName?: string } {
@@ -1040,7 +1118,7 @@ export class GameEngine {
   }
 
   triggerMobileDash(): void {
-    if (this.state !== 'PLAYING' || !this.run) return;
+    if (this.state !== 'PLAYING' || !this.run || this.fullMapPaused) return;
     this.sound.unlock();
     if (this.net.role === 'client') {
       this.pendingTouchDash = true;
@@ -1056,7 +1134,7 @@ export class GameEngine {
   }
 
   triggerMobileSkill(): void {
-    if (this.state !== 'PLAYING' || !this.run) return;
+    if (this.state !== 'PLAYING' || !this.run || this.fullMapPaused) return;
     this.sound.unlock();
     if (this.net.role === 'client') {
       this.pendingTouchSkill = true;
@@ -1318,6 +1396,12 @@ export class GameEngine {
     if (this.net.role === 'client') return;
     const chosenMap = mapIdOverride ?? this.selectedMap;
     if (!isDaily && !this.isMapUnlocked(chosenMap)) return;
+    if (!isDaily) {
+      this.preDailySelection = null;
+      if (!this.saveData.unlockedClasses.includes(this.selectedClass)) {
+        this.selectedClass = this.saveData.unlockedClasses[0] ?? 'sports';
+      }
+    }
     this.sound.playZoomStart();
     const chosenSeed = (seed ?? this.seedInput).trim() || randomSeedCode();
     this.seedInput = chosenSeed;
@@ -1331,7 +1415,7 @@ export class GameEngine {
     this.bankedSummary = null;
 
     const isHost = this.net.role === 'host';
-    const activeMutators = isHost ? this.net.hostMutators : this.selectedMutators;
+    const activeMutators = isDaily ? [...this.selectedMutators] : isHost ? this.net.hostMutators : this.selectedMutators;
     if (isHost) {
       this.net.updateHostSettings(this.selectedDifficulty, chosenSeed, chosenMap, chosenNight, false, activeMutators, chosenMode);
       this.net.broadcast({
@@ -1385,6 +1469,10 @@ export class GameEngine {
     this.clientMirror.clear();
     this.combat.recordNetEvents = isHost;
     this.combat.initRun(this.run, this.net.members, this.net.localPeerId);
+    this.pendingDishSelection = null;
+    if (isHost) {
+      this.net.clearAllMemberDishes();
+    }
     this.run.setCoopPlayerCount(1 + this.combat.coopPeers.size);
     this.waveDirector.resetForNewRun(this.run);
     this.checkpointAccum = 0;
@@ -1434,6 +1522,8 @@ export class GameEngine {
     this.pausedByName = '';
     this.activateArena(mapId);
     const mealBuff = consumePreRunDishForRun(this.saveData);
+    this.pendingDishSelection = null;
+    this.net.updateLocalDish(null);
     const masteryEntry = getClassMasteryEntry(this.saveData, this.selectedClass);
     const coopUniqueClasses = new Set<ClassId>([
       this.selectedClass,
@@ -1590,6 +1680,7 @@ export class GameEngine {
       if (msg.type === 'client_input') {
         this.combat.setPeerInput(fromPeerId, msg.input);
       } else if (msg.type === 'level_up_pick') {
+        if (this.state !== 'LEVEL_UP' || !this.pendingLevelUpPeers.has(fromPeerId)) return;
         const offered = this.pendingLevelUpPeers.get(fromPeerId);
         if (offered && offered[msg.optionIndex]) {
           this.combat.applyPeerUpgrade(fromPeerId, offered[msg.optionIndex]);
@@ -1609,7 +1700,9 @@ export class GameEngine {
           this.setState('PLAYING');
         }
       } else if (msg.type === 'shop_buy') {
-        const peerItems = this.peerShopItems.get(fromPeerId) ?? this.currentShopItems;
+        if (this.state !== 'SHOP' || !this.pendingShopPeers.has(fromPeerId)) return;
+        const peerItems = this.peerShopItems.get(fromPeerId);
+        if (!peerItems) return;
         const item = peerItems[msg.itemIndex];
         if (item && this.applyShopItemToRun(item, fromPeerId)) {
           const newWallet = this.run?.euros ?? 0;
@@ -2008,6 +2101,7 @@ export class GameEngine {
     this.selectedGameMode = 'standard_10m';
     this.selectedMutators = [];
     this.pendingDishSelection = null;
+    this.preDailySelection = null;
     this.nightMode = false;
     document.body.classList.remove('night-mode');
     this.maltaDiorama.setNightMode(false);
@@ -2024,8 +2118,9 @@ export class GameEngine {
     this.callbacks.onSaveChanged();
   }
 
-  private openLevelUpModal(): void {
+  private openLevelUpModal(fromLevelUpChain = false): void {
     if (!this.run) return;
+    if (this.state !== 'PLAYING' && !(fromLevelUpChain && this.state === 'LEVEL_UP')) return;
     if (this.run.pendingLevelUps > 0) {
       this.run.pendingLevelUps -= 1;
     }
@@ -2132,7 +2227,8 @@ export class GameEngine {
   }
 
   selectUpgradeChoice(index: number): void {
-    if (!this.run || this.state !== 'LEVEL_UP') return;
+    if (!this.run || this.state !== 'LEVEL_UP' || this.waitingForTeammates) return;
+    if (this.net.role === 'host' && this.hostLevelUpPicked) return;
     const opt = this.currentUpgradeChoices[index];
     if (!opt) return;
 
@@ -2158,17 +2254,18 @@ export class GameEngine {
     }
 
     if (this.run.pendingLevelUps > 0) {
-      this.openLevelUpModal();
+      this.openLevelUpModal(true);
     } else {
       this.setState('PLAYING');
     }
   }
 
   private checkTeamLevelUpComplete(): void {
-    if (this.net.role !== 'host' || !this.hostLevelUpPicked || this.pendingLevelUpPeers.size > 0) return;
+    if (this.state !== 'LEVEL_UP' || this.net.role !== 'host' || !this.hostLevelUpPicked || this.pendingLevelUpPeers.size > 0) return;
+    this.hostLevelUpPicked = false;
     this.waitingForTeammates = false;
     if (this.run && this.run.pendingLevelUps > 0) {
-      this.openLevelUpModal();
+      this.openLevelUpModal(true);
     } else {
       this.net.broadcast({ type: 'resume_play' });
       this.setState('PLAYING');
@@ -2176,7 +2273,7 @@ export class GameEngine {
   }
 
   rerollUpgradeChoices(): void {
-    if (!this.run || this.state !== 'LEVEL_UP' || this.run.rerollsLeft <= 0 || this.net.role === 'client') return;
+    if (!this.run || this.state !== 'LEVEL_UP' || this.waitingForTeammates || this.hostLevelUpPicked || this.run.rerollsLeft <= 0 || this.net.role === 'client') return;
     this.sound.playMenuClick();
     this.run.rerollsLeft -= 1;
     const dur = this.getLevelUpDuration();
@@ -2188,7 +2285,7 @@ export class GameEngine {
   }
 
   banishUpgradeChoice(index: number): void {
-    if (!this.run || this.state !== 'LEVEL_UP' || this.run.banishesLeft <= 0 || this.net.role === 'client') return;
+    if (!this.run || this.state !== 'LEVEL_UP' || this.waitingForTeammates || this.hostLevelUpPicked || this.run.banishesLeft <= 0 || this.net.role === 'client') return;
     const opt = this.currentUpgradeChoices[index];
     if (!opt || opt.kind === 'stat' || opt.kind === 'evolution') return;
     this.sound.playMenuClick();
@@ -2321,7 +2418,8 @@ export class GameEngine {
   }
 
   buyShopItem(index: number): boolean {
-    if (!this.run || this.state !== 'SHOP') return false;
+    if (!this.run || this.state !== 'SHOP' || this.waitingForTeammates) return false;
+    if (this.net.role === 'host' && this.hostShopDone) return false;
     const item = this.currentShopItems[index];
     if (!item || item.sold || this.run.euros < item.cost) return false;
 
@@ -2341,7 +2439,8 @@ export class GameEngine {
   }
 
   leaveShopToNextZone(): void {
-    if (!this.run || this.state !== 'SHOP') return;
+    if (!this.run || this.state !== 'SHOP' || this.waitingForTeammates) return;
+    if (this.net.role === 'host' && this.hostShopDone) return;
     this.sound.playMenuClick();
 
     if (this.net.role === 'client') {
@@ -2371,7 +2470,8 @@ export class GameEngine {
   }
 
   private checkTeamShopComplete(): void {
-    if (!this.run || this.net.role !== 'host' || !this.hostShopDone || this.pendingShopPeers.size > 0) return;
+    if (this.state !== 'SHOP' || !this.run || this.net.role !== 'host' || !this.hostShopDone || this.pendingShopPeers.size > 0) return;
+    this.hostShopDone = false;
     this.peerShopItems.clear();
     this.waitingForTeammates = false;
     if (this.currentShopReason === 'zone') {
@@ -2438,6 +2538,7 @@ export class GameEngine {
     this.waitingForTeammates = false;
     this.hostModalLabel = '';
     this.pausedByName = '';
+    this.restorePreDailySelection();
     this.showMaltaDiorama();
     this.setState('MENU');
   }
@@ -2807,6 +2908,10 @@ export class GameEngine {
 
     if (this.state === 'PLAYING' && this.run) {
       if (this.fullMapPaused && this.net.role === 'solo') {
+        return;
+      }
+      if (this.net.role !== 'client' && this.run.pendingLevelUps > 0) {
+        this.openLevelUpModal();
         return;
       }
       const gp = this.pollGamepad();
@@ -3211,21 +3316,24 @@ export class GameEngine {
 
       if (this.zoomTimer >= duration && this.run) {
         this.fadeEl.style.opacity = '0';
+        const runRef = this.run;
         if (this.net.role !== 'client') {
           this.combat.playerVisual.leftLeg.rotation.x = 0;
           this.combat.playerVisual.rightLeg.rotation.x = 0;
-          this.waveDirector.announceZoneStart(this.run);
+        }
+        this.setState('PLAYING');
+        if (this.net.role !== 'client') {
+          this.waveDirector.announceZoneStart(runRef);
           this.effects.spawnSpeechBubble(
             this.combat.playerX,
             2.35,
             this.combat.playerZ,
-            MAP_CONFIGS[this.run.mapId].spawnHighlight,
+            MAP_CONFIGS[runRef.mapId].spawnHighlight,
             true,
             2.6
           );
         }
-        this.setState('PLAYING');
-        if (this.net.role === 'solo' && this.run) {
+        if (this.net.role === 'solo') {
           this.writeSoloCheckpoint();
         }
       }
@@ -3253,6 +3361,7 @@ export class GameEngine {
       cursedDeals: [...this.run.cursedDeals],
       endlessEscalations: [...this.run.endlessEscalations],
       ...waveState,
+      pendingLevelUps: this.run.pendingLevelUps + (this.state === 'LEVEL_UP' ? 1 : 0),
       roseBlessings: this.run.roseBlessings,
       bankedSummary: this.bankedSummary ? { ...this.bankedSummary } : undefined,
       difficulty: this.run.difficultyId,
@@ -3525,7 +3634,7 @@ export class GameEngine {
       if (this.state === 'VICTORY' || this.state === 'GAME_OVER') {
         if ((e.code === 'Enter' || e.code === 'KeyR') && this.net.role !== 'client') {
           e.preventDefault();
-          this.startNewRun(randomSeedCode());
+          this.retryLastRun();
         } else if (e.code === 'KeyE' && this.state === 'VICTORY' && this.net.role !== 'client') {
           this.continueEndlessFromVictory();
         } else if (e.code === 'Escape') {
@@ -3542,7 +3651,7 @@ export class GameEngine {
         return;
       }
 
-      if (this.state === 'PLAYING' && this.run) {
+      if (this.state === 'PLAYING' && this.run && !this.fullMapPaused) {
         if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
           e.preventDefault();
           if (this.net.role === 'client') {

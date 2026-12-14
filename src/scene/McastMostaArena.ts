@@ -4,6 +4,7 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  type StreetLampHandle,
   createBushMesh,
   createMalteseBuilding,
   createParkedCarMesh,
@@ -37,8 +38,7 @@ export class McastMostaArena implements GameArena {
 
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
-  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
-  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly streetLamps: StreetLampHandle[] = [];
   private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
   private readonly nightVehicleGroups: THREE.Group[] = [];
   private readonly hazardMeshes: THREE.Mesh[] = [];
@@ -74,16 +74,14 @@ export class McastMostaArena implements GameArena {
     outer.receiveShadow = true;
     this.root.add(outer);
 
-    const parkTex = getParkingAsphaltTexture();
-    parkTex.repeat.set(5, 4);
+    const parkTex = getParkingAsphaltTexture(5, 4);
     const asphaltMat = new THREE.MeshStandardMaterial({ map: parkTex, roughness: 0.88 });
     const carPark = new THREE.Mesh(new THREE.BoxGeometry(74, 0.4, 62), asphaltMat);
     carPark.position.set(0, -0.2, 4);
     carPark.receiveShadow = true;
     this.root.add(carPark);
 
-    const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(6, 2);
+    const plazaTex = getLimestonePlazaTexture(6, 2);
     const frontWalk = new THREE.Mesh(new THREE.BoxGeometry(74, 0.46, 12), new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.85 }));
     frontWalk.position.set(0, -0.15, -24);
     frontWalk.receiveShadow = true;
@@ -322,8 +320,7 @@ export class McastMostaArena implements GameArena {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
-      this.lampPools.push(lamp.lightPool);
+      this.streetLamps.push(lamp);
       this.staticObstacles.push({
         kind: 'circle',
         x: lx,
@@ -497,11 +494,8 @@ export class McastMostaArena implements GameArena {
     this.nightMode = enabled;
     this.nightMoonFill.intensity = enabled ? 0.48 : 0;
 
-    for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
-    }
-    for (const pool of this.lampPools) {
-      pool.visible = enabled;
+    for (const lamp of this.streetLamps) {
+      lamp.setNightMode(enabled);
     }
     for (const winMat of this.nightWindowMats) {
       winMat.emissive.setHex(enabled ? PALETTE.NIGHT_LAMP : 0x000000);

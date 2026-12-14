@@ -93,23 +93,26 @@ export function rollBossChestRewards(run: RunState, save: SaveData): BossChestRe
         : 1;
 
   const rewards: BossChestReward[] = [];
-  const upgradeChoices = run.buildLevelUpChoices(3);
-  const usableUpgrades = upgradeChoices.filter(
-    (c) => c.kind === 'weapon' || c.kind === 'relic' || c.kind === 'evolution'
-  );
+  let upgradePicks = 0;
 
   for (let i = 0; i < count; i++) {
-    const upg = usableUpgrades[i];
-    if (upg) {
-      run.applyUpgradeOption(upg);
-      rewards.push({
-        kind: upg.kind === 'relic' ? 'relic' : 'weapon',
-        title: upg.title,
-        subtitle: `${upg.subtitle} (${upg.rarityLabel ?? upg.rarity})`,
-        icon: upg.icon,
-        rarity: upg.rarity,
-      });
-      continue;
+    if (upgradePicks < 3) {
+      const usableUpgrades = run
+        .buildLevelUpChoices(3)
+        .filter((c) => c.kind === 'weapon' || c.kind === 'relic' || c.kind === 'evolution');
+      const upg = usableUpgrades[0];
+      if (upg) {
+        upgradePicks += 1;
+        run.applyUpgradeOption(upg);
+        rewards.push({
+          kind: upg.kind === 'relic' ? 'relic' : 'weapon',
+          title: upg.title,
+          subtitle: `${upg.subtitle} (${upg.rarityLabel ?? upg.rarity})`,
+          icon: upg.icon,
+          rarity: upg.rarity,
+        });
+        continue;
+      }
     }
 
     const roll = run.rng.next();

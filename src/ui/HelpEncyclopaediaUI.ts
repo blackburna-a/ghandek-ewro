@@ -695,9 +695,28 @@ export function openHelpEncyclopaediaModal(): void {
       closeModal();
       return;
     }
+    if (['Enter', 'NumpadEnter', 'Space'].includes(e.code)) {
+      const ae = document.activeElement as HTMLElement | null;
+      const inInteractiveChild =
+        ae !== null &&
+        overlay.contains(ae) &&
+        (ae instanceof HTMLButtonElement ||
+          ae instanceof HTMLAnchorElement ||
+          ae instanceof HTMLInputElement ||
+          ae instanceof HTMLTextAreaElement ||
+          ae instanceof HTMLSelectElement);
+      if (inInteractiveChild) {
+        e.stopPropagation();
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      return;
+    }
     if (
       document.activeElement !== searchInput &&
-      ['Enter', 'NumpadEnter', 'Space', 'KeyP', 'KeyM', 'KeyS', 'KeyA', 'KeyF', 'KeyQ', 'KeyU'].includes(e.code)
+      ['KeyP', 'KeyM', 'KeyS', 'KeyA', 'KeyF', 'KeyQ', 'KeyU'].includes(e.code)
     ) {
       e.preventDefault();
       e.stopImmediatePropagation();

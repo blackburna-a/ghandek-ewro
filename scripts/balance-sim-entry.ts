@@ -6,6 +6,7 @@ import { DIFFICULTIES } from '../src/data/config';
 import { WaveDirector } from '../src/game/WaveDirector';
 import { SUPER5_ENTRY_TIERS } from '../src/data/items';
 import { buyScratchCard, claimScratchCard, buySuper5Entry, resolveSuper5Entry } from '../src/game/GambleSystem';
+import { rollBossChestRewards } from '../src/game/ProgressionSystem';
 
 // Polyfill minimal window.localStorage for storage helpers in Node
 if (typeof globalThis.window === 'undefined') {
@@ -512,9 +513,68 @@ console.log('Regression checks passed:', {
   if (resetIdx < 0 || setZoneIdx < 0 || resetIdx > setZoneIdx) {
     throw new Error(`WaveDirector arena restore ordering check failed: ${JSON.stringify(restoreArena.events)}`);
   }
+  // 4) Valletta zoneTransitionPending checkpoint advance + legacy fallback
+  const valArena = makeStubArena();
+  valArena.mapId = 'valletta' as never;
+  const valRun = new RunState('VALCP', 'rush_hour', 'sports', shopSave, 'valletta', false, null, { gameMode: 'late_5m' });
+  const wdVal = new WaveDirector(valArena as never, makeStubCombat() as never, {
+    onAnnouncement: () => {},
+    onZoneCleared: () => {},
+    onBusArrived: () => {},
+    onVictoryBoarded: () => {},
+  }, false);
+  wdVal.restoreFromCheckpoint(valRun, {
+    ...reloadedCpSave.activeCheckpoint!,
+    mapId: 'valletta',
+    gameMode: 'late_5m',
+    endlessMode: false,
+    zoneIndex: 0,
+    nextBossScheduleIdx: 1,
+    activeBossOpensZone: false,
+    zoneTransitionPending: true,
+    activeBosses: undefined,
+  });
+  if (valRun.zoneIndex !== 1 || !valArena.events.includes('setZone:1:true')) {
+    throw new Error(`Valletta zoneTransitionPending restore failed: zoneIndex=${valRun.zoneIndex}, events=${JSON.stringify(valArena.events)}`);
+  }
+
+  // 5) rollBossChestRewards at weapons.size === maxWeaponSlots - 1 & relics.length === maxAccessorySlots - 1 must never drop/waste rewards
+  const chestSave = createDefaultSave();
+  for (let trial = 0; trial < 20; trial++) {
+    const chestRun = new RunState(`CHEST${trial}`, 'rush_hour', 'sports', chestSave, 'valletta', false);
+    chestRun.stats.luck = 2.0; // boost multi-reward chest frequency
+    const extraWpns = (Object.keys(WEAPONS) as Array<keyof typeof WEAPONS>).filter((w) => !chestRun.weapons.has(w));
+    for (const w of extraWpns.slice(0, Math.max(0, chestRun.maxWeaponSlots - 1 - chestRun.weapons.size))) {
+      chestRun.weapons.set(w, 1);
+    }
+    while (chestRun.relics.length < chestRun.maxAccessorySlots - 1) {
+      const nextRel = (['tallinja_card', 'pastizz_box', 'kinnie_can', 'ftira_shield', 'sunscreen_spf50'] as const).find(
+        (r) => !chestRun.hasRelic(r)
+      );
+      if (!nextRel) break;
+      chestRun.relics.push(nextRel);
+      chestRun.relicLevels.set(nextRel, 1);
+    }
+    const rewards = rollBossChestRewards(chestRun, chestSave);
+    if (chestRun.weapons.size > chestRun.maxWeaponSlots || chestRun.relics.length > chestRun.maxAccessorySlots) {
+      throw new Error('rollBossChestRewards exceeded slot capacity!');
+    }
+    const wpnRewards = rewards.filter((r) => r.kind === 'weapon');
+    const relRewards = rewards.filter((r) => r.kind === 'relic');
+    for (const r of wpnRewards) {
+      const matched = Array.from(chestRun.weapons.keys()).some((w) => WEAPONS[w].name === r.title || r.title.includes(WEAPONS[w].name));
+      if (!matched) throw new Error(`Dropped unapplied weapon reward: ${r.title}`);
+    }
+    if (relRewards.length > chestRun.maxAccessorySlots) {
+      throw new Error(`Too many relic rewards emitted: ${relRewards.length}`);
+    }
+  }
+
   console.log('Additional Fix-All regression checks passed:', {
     shopCostMultStable: shopRun.shopCostMult === firstMult,
     preRunDishClearedWithStock: shopSave.selectedPreRunDish === null,
     restoreArenaOrdering: restoreArena.events.slice(0, 2),
+    vallettaZonePendingRestored: valRun.zoneIndex,
+    bossChestCapacitySafe: true,
   });
 }

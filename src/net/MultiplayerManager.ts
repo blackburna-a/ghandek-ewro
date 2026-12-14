@@ -344,6 +344,16 @@ export class MultiplayerManager {
     }
   }
 
+  clearAllMemberDishes(): void {
+    this.localSelectedDish = null;
+    for (const m of this.members) {
+      m.selectedDish = null;
+    }
+    if (this.role === 'host') {
+      this.broadcastLobbyState();
+    }
+  }
+
   updateLocalProfile(
     name: string,
     classId: ClassId,

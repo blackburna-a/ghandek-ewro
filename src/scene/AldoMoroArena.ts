@@ -4,6 +4,7 @@ import type { ArenaObstacle, MapId } from '../types';
 import { getLimestonePlazaTexture, getMalteseBuildingTexture, getParkingAsphaltTexture, getTarmacTexture } from '../utils/textures';
 import {
   type AnimatedNpc,
+  type StreetLampHandle,
   createBushMesh,
   createKioskWithCashier,
   createParkedCarMesh,
@@ -95,7 +96,7 @@ export class AldoMoroArena implements GameArena {
 
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
-  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
+  private readonly streetLamps: StreetLampHandle[] = [];
   private readonly lampPools: THREE.MeshBasicMaterial[] = [];
   private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
   private readonly vehicles: ParkedVehicleVisual[] = [];
@@ -143,8 +144,7 @@ export class AldoMoroArena implements GameArena {
     this.root.add(outerGround);
 
     // 4+ lane arterial tarmac running N-S far past the playable bounds
-    const tarmacTex = getTarmacTexture();
-    tarmacTex.repeat.set(2, 16);
+    const tarmacTex = getTarmacTexture(2, 16);
     const tarmacMat = createStylizedMaterial({ map: tarmacTex, color: 0xffffff, roughness: 0.9 });
     const highway = new THREE.Mesh(new THREE.BoxGeometry(32, 0.38, 320), tarmacMat);
     highway.position.set(0, -0.2, 0);
@@ -181,12 +181,10 @@ export class AldoMoroArena implements GameArena {
     }
 
     // Sidewalks & Park & Ride apron (West) + Industrial Workshop Yard (East)
-    const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(4, 10);
+    const plazaTex = getLimestonePlazaTexture(4, 10);
     const stoneMat = createStylizedMaterial({ map: plazaTex, color: 0xffffff, roughness: 0.85 });
 
-    const parkAsphalt = getParkingAsphaltTexture();
-    parkAsphalt.repeat.set(3, 6);
+    const parkAsphalt = getParkingAsphaltTexture(3, 6);
     const parkMat = createStylizedMaterial({ map: parkAsphalt, color: 0xffffff, roughness: 0.88 });
 
     const westWalk = new THREE.Mesh(new THREE.BoxGeometry(5, 0.44, 110), stoneMat);
@@ -405,7 +403,7 @@ export class AldoMoroArena implements GameArena {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
+      this.streetLamps.push(lamp);
 
       const poolMat = new THREE.MeshBasicMaterial({
         color: PALETTE.NIGHT_LAMP,
@@ -1008,8 +1006,8 @@ export class AldoMoroArena implements GameArena {
 
   setNightMode(enabled: boolean): void {
     this.nightEnabled = enabled;
-    for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
+    for (const lamp of this.streetLamps) {
+      lamp.setNightMode(enabled);
     }
     for (const pool of this.lampPools) {
       pool.opacity = enabled ? 0.2 : 0;

@@ -4,6 +4,7 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  type StreetLampHandle,
   createBushMesh,
   createMalteseBuilding,
   createParkedCarMesh,
@@ -86,14 +87,20 @@ export class RabatSerkinArena implements GameArena {
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly carSpots: CarSpot[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
-  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
-  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly streetLamps: StreetLampHandle[] = [];
   private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
   private readonly nightVehicleGroups: THREE.Group[] = [];
   private readonly hazardMeshes: THREE.Mesh[] = [];
   private readonly nightMoonFill = new THREE.AmbientLight(0x5274a8, 0);
   private nightMode = false;
   private serkinCounterMat: THREE.MeshStandardMaterial | null = null;
+  private readonly heroBus: THREE.Group;
+  private readonly extractionPad: THREE.Group;
+  private readonly extractionRing: THREE.Mesh;
+  private busActive = false;
+  private busReady = false;
+  private busDeparting = false;
+  private busProgress = 0;
   private elapsed = 0;
 
   constructor() {
@@ -102,6 +109,29 @@ export class RabatSerkinArena implements GameArena {
     this.buildSerkinStorefront();
     this.buildParkingBaysAndCars();
     this.buildPerimeterBarriersAndSurroundings();
+
+    // Route 51 extraction bus pulling past Is-Serkin along Triq San Pawl
+    this.heroBus = createTallinjaBusMesh(true, 'ROUTE 51 • RABAT');
+    this.heroBus.position.set(-12, 0, -42);
+    this.heroBus.rotation.y = Math.atan2(14, -26);
+    this.heroBus.visible = false;
+    this.root.add(this.heroBus);
+
+    this.extractionPad = new THREE.Group();
+    this.extractionPad.position.copy(this.extractionPos);
+    this.extractionPad.visible = false;
+    const padDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.35, 2.35, 0.08, 32),
+      new THREE.MeshBasicMaterial({ color: 0x2be092, transparent: true, opacity: 0.38 })
+    );
+    this.extractionRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.05, 2.48, 32),
+      new THREE.MeshBasicMaterial({ color: 0x73ffbf, side: THREE.DoubleSide })
+    );
+    this.extractionRing.rotation.x = -Math.PI / 2;
+    this.extractionRing.position.y = 0.06;
+    this.extractionPad.add(padDisc, this.extractionRing);
+    this.root.add(this.extractionPad);
   }
 
   private buildTerrainAndStreets(): void {
@@ -120,8 +150,7 @@ export class RabatSerkinArena implements GameArena {
     }
     shape.closePath();
 
-    const parkTex = getParkingAsphaltTexture();
-    parkTex.repeat.set(0.08, 0.08);
+    const parkTex = getParkingAsphaltTexture(0.08, 0.08);
     const lotGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.32, bevelEnabled: false });
     lotGeo.rotateX(-Math.PI / 2);
     const asphaltMat = new THREE.MeshStandardMaterial({ map: parkTex, roughness: 0.88 });
@@ -150,8 +179,7 @@ export class RabatSerkinArena implements GameArena {
     addRoad(-55, 1, 76, 46, 10.0); // South side Triq il-Karrijiet
 
     // Raised limestone pedestrian triangle + Is-Serkin apron along Triq San Pawl
-    const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(4, 2);
+    const plazaTex = getLimestonePlazaTexture(4, 2);
     const stoneMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.84 });
 
     const serkinDeck = new THREE.Mesh(new THREE.BoxGeometry(28, 0.36, 7.5), stoneMat);
@@ -440,8 +468,7 @@ export class RabatSerkinArena implements GameArena {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
-      this.lampPools.push(lamp.lightPool);
+      this.streetLamps.push(lamp);
       this.staticObstacles.push({
         kind: 'circle',
         x: lx,
@@ -656,23 +683,45 @@ export class RabatSerkinArena implements GameArena {
   }
 
   setZone(_zoneIndex: number): void {}
-  resetBusState(): void {}
-  prepareForEndless(): void {}
-  triggerExtractionBus(): void {}
-  startBusDeparture(): void {}
+
+  resetBusState(): void {
+    this.busActive = false;
+    this.busReady = false;
+    this.busDeparting = false;
+    this.busProgress = 0;
+    this.heroBus.visible = false;
+    this.heroBus.position.set(-12, 0, -42);
+    this.extractionPad.visible = false;
+  }
+
+  prepareForEndless(): void {
+    this.resetBusState();
+  }
+
+  triggerExtractionBus(): void {
+    this.busActive = true;
+    this.busReady = false;
+    this.busDeparting = false;
+    this.busProgress = 0;
+    this.heroBus.visible = true;
+    this.heroBus.position.set(-12, 0, -42);
+  }
+
+  startBusDeparture(): void {
+    this.busDeparting = true;
+    this.extractionPad.visible = false;
+  }
+
   isBusReadyForBoarding(): boolean {
-    return false;
+    return this.busReady && !this.busDeparting;
   }
 
   setNightMode(enabled: boolean): void {
     this.nightMode = enabled;
     this.nightMoonFill.intensity = enabled ? 0.48 : 0;
 
-    for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
-    }
-    for (const pool of this.lampPools) {
-      pool.visible = enabled;
+    for (const lamp of this.streetLamps) {
+      lamp.setNightMode(enabled);
     }
     if (this.serkinCounterMat) {
       this.serkinCounterMat.emissiveIntensity = enabled ? 1.25 : 0.5;
@@ -744,6 +793,11 @@ export class RabatSerkinArena implements GameArena {
       ctx.fillRect(-1.4, -2.5, 2.8, 5);
       ctx.restore();
     }
+
+    if (this.busActive || this.busReady) {
+      ctx.fillStyle = this.isBusReadyForBoarding() ? '#3ef29b' : '#f5c644';
+      ctx.fillRect(toMx(this.extractionPos.x) - 4, toMz(this.extractionPos.z) - 2.5, 8, 5);
+    }
   }
 
   update(dt: number): void {
@@ -752,6 +806,25 @@ export class RabatSerkinArena implements GameArena {
     for (const npc of this.animatedNpcs) {
       npc.rightArm.rotation.x = Math.sin(this.elapsed * 2.4 + npc.phase) * 0.2 - 0.15;
       npc.head.rotation.y = Math.sin(this.elapsed * 1.3 + npc.phase) * 0.24;
+    }
+
+    if (this.busActive && !this.busReady) {
+      this.busProgress = Math.min(1, this.busProgress + dt * 0.45);
+      const ease = 1 - Math.pow(1 - this.busProgress, 3);
+      this.heroBus.position.set(-12 - 14 * ease, 0, -42 + 26 * ease);
+      if (this.busProgress >= 1) {
+        this.busReady = true;
+        this.extractionPad.visible = true;
+      }
+    } else if (this.busDeparting) {
+      const len = Math.hypot(-14, 26);
+      this.heroBus.position.x += (-14 / len) * dt * 12;
+      this.heroBus.position.z += (26 / len) * dt * 12;
+    }
+
+    if (this.extractionPad.visible) {
+      const pulse = 1 + Math.sin(this.elapsed * 5.0) * 0.08;
+      this.extractionRing.scale.set(pulse, pulse, 1);
     }
   }
 }

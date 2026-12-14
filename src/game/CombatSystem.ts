@@ -3853,6 +3853,7 @@ export class CombatSystem {
   }
 
   private updatePickups(dt: number, run: RunState): void {
+    if (this.playerDowned && this.coopPeers.size === 0) return;
     const pickups = this.effects.pickups;
     for (let i = pickups.length - 1; i >= 0; i--) {
       const pk = pickups[i];

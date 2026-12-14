@@ -374,7 +374,18 @@ export class UIController {
       { passive: true }
     );
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'Space' || e.key === ' ') {
+      const ae = document.activeElement as HTMLElement | null;
+      const isTextInput =
+        ae instanceof HTMLInputElement ||
+        ae instanceof HTMLTextAreaElement ||
+        ae instanceof HTMLSelectElement ||
+        Boolean(ae?.isContentEditable);
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        this.clearGlobalToast();
+      } else if ((e.code === 'Space' || e.key === ' ') && !isTextInput) {
         e.preventDefault();
         e.stopImmediatePropagation();
         e.stopPropagation();
@@ -443,6 +454,15 @@ export class UIController {
     }
     if (state !== 'MENU') {
       this.renderedMenuTab = null;
+    }
+    if (
+      state === 'PLAYING' ||
+      state === 'ZOOMING' ||
+      state === 'LEVEL_UP' ||
+      state === 'SHOP' ||
+      state === 'ROUTE_CHOICE'
+    ) {
+      this.clearGlobalToast();
     }
     if (state !== 'TITLE') {
       this.titleModal = 'none';
@@ -740,6 +760,7 @@ export class UIController {
             closeModal();
           }
         } else if (e.code === 'Tab' && this.titleModal === 'phone') {
+          if (document.getElementById('help-encyclopaedia-modal')) return;
           e.preventDefault();
           closeModal();
         }
@@ -3633,7 +3654,7 @@ export class UIController {
       this.engine.continueEndlessFromVictory();
     });
     modal.querySelector('#btn-play-again')?.addEventListener('click', () => {
-      this.engine.startNewRun(randomSeedCode());
+      this.engine.retryLastRun();
     });
     modal.querySelector('#btn-to-menu')?.addEventListener('click', () => {
       this.engine.abandonRunToMenu();

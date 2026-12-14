@@ -463,6 +463,11 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
           }))
       : undefined,
     activeBossOpensZone: Boolean(raw.activeBossOpensZone),
+    zoneTransitionPending: Boolean(raw.zoneTransitionPending),
+    pendingLevelUps:
+      typeof raw.pendingLevelUps === 'number' && Number.isFinite(raw.pendingLevelUps)
+        ? Math.max(0, Math.floor(raw.pendingLevelUps))
+        : 0,
     roseBlessings:
       typeof raw.roseBlessings === 'number' && Number.isFinite(raw.roseBlessings)
         ? Math.max(0, Math.floor(raw.roseBlessings))

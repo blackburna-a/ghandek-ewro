@@ -4,6 +4,7 @@ import type { ArenaObstacle, MapId } from '../types';
 import { getAwningTexture, getLimestonePlazaTexture, getMalteseBuildingTexture, getTarmacTexture } from '../utils/textures';
 import {
   type AnimatedNpc,
+  type StreetLampHandle,
   createBushMesh,
   createKioskWithCashier,
   createPastryStallMesh,
@@ -77,7 +78,7 @@ export class RahalGdidArena implements GameArena {
 
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
-  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
+  private readonly streetLamps: StreetLampHandle[] = [];
   private readonly lampPools: THREE.MeshBasicMaterial[] = [];
   private readonly basilicaGlowMats: THREE.MeshStandardMaterial[] = [];
   private readonly windowGlowMats: THREE.MeshStandardMaterial[] = [];
@@ -116,8 +117,7 @@ export class RahalGdidArena implements GameArena {
     this.root.add(outerGround);
 
     // Pjazza Raħal Ġdid warm limestone paving
-    const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(12, 12);
+    const plazaTex = getLimestonePlazaTexture(12, 12);
     const plazaMat = createStylizedMaterial({ map: plazaTex, color: 0xffffff, roughness: 0.85 });
     const mainSquare = new THREE.Mesh(new THREE.BoxGeometry(84, 0.42, 62), plazaMat);
     mainSquare.position.set(-4, -0.2, -6);
@@ -125,8 +125,7 @@ export class RahalGdidArena implements GameArena {
     this.root.add(mainSquare);
 
     // Triq il-Perit Dom Mintoff arterial road running West -> East/SE toward MCAST Paola
-    const tarmacTex = getTarmacTexture();
-    tarmacTex.repeat.set(1, 10);
+    const tarmacTex = getTarmacTexture(1, 10);
     const tarmacMat = createStylizedMaterial({ map: tarmacTex, color: 0xffffff, roughness: 0.9 });
 
     const southRoad = new THREE.Mesh(new THREE.BoxGeometry(260, 0.34, 15), tarmacMat);
@@ -486,7 +485,7 @@ export class RahalGdidArena implements GameArena {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
+      this.streetLamps.push(lamp);
       this.staticObstacles.push({
         kind: 'circle',
         x: lx,
@@ -843,8 +842,8 @@ export class RahalGdidArena implements GameArena {
   }
 
   setNightMode(enabled: boolean): void {
-    for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.5 : 0.15;
+    for (const lamp of this.streetLamps) {
+      lamp.setNightMode(enabled);
     }
     for (const pool of this.lampPools) {
       pool.opacity = enabled ? 0.2 : 0;

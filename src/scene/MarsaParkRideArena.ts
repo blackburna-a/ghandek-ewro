@@ -4,6 +4,7 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  type StreetLampHandle,
   createBushMesh,
   createKioskWithCashier,
   createMalteseBuilding,
@@ -31,8 +32,7 @@ export class MarsaParkRideArena implements GameArena {
 
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
-  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
-  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly streetLamps: StreetLampHandle[] = [];
   private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
   private readonly nightMoonFill = new THREE.AmbientLight(0x5274a8, 0);
 
@@ -67,8 +67,7 @@ export class MarsaParkRideArena implements GameArena {
     outer.receiveShadow = true;
     this.root.add(outer);
 
-    const parkTex = getParkingAsphaltTexture();
-    parkTex.repeat.set(6, 5);
+    const parkTex = getParkingAsphaltTexture(6, 5);
     const tarmac = new THREE.Mesh(
       new THREE.BoxGeometry(78, 0.4, 66),
       new THREE.MeshStandardMaterial({ map: parkTex, roughness: 0.88 })
@@ -78,8 +77,7 @@ export class MarsaParkRideArena implements GameArena {
     this.root.add(tarmac);
 
     // Central raised boarding island spine & perimeter sidewalks
-    const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(8, 2);
+    const plazaTex = getLimestonePlazaTexture(8, 2);
     const sidewalkMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.85 });
     const northConcourse = new THREE.Mesh(new THREE.BoxGeometry(78, 0.44, 10), sidewalkMat);
     northConcourse.position.set(0, -0.16, -26);
@@ -234,8 +232,7 @@ export class MarsaParkRideArena implements GameArena {
       const lamp = createStreetLampMesh(this.nightMode);
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
-      this.lampPools.push(lamp.lightPool);
+      this.streetLamps.push(lamp);
     }
   }
 
@@ -368,11 +365,8 @@ export class MarsaParkRideArena implements GameArena {
     this.nightMode = enabled;
     this.nightMoonFill.intensity = enabled ? 0.52 : 0;
 
-    for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
-    }
-    for (const pool of this.lampPools) {
-      pool.visible = enabled;
+    for (const lamp of this.streetLamps) {
+      lamp.setNightMode(enabled);
     }
     for (const winMat of this.nightWindowMats) {
       winMat.emissive.setHex(enabled ? PALETTE.NIGHT_LAMP : 0x000000);

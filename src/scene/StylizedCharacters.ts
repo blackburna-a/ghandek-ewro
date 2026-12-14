@@ -5,6 +5,7 @@ import type {
   ClassId,
   CosmeticVisualSpec,
   EquipSlot,
+  FaceStyleId,
   FacialHairId,
   HairStyleId,
 } from '../types';
@@ -183,6 +184,7 @@ function buildFacetedHead(
   faceOpts: {
     browAngle?: number;
     eyeColor?: number;
+    faceStyle?: FaceStyleId;
     facialHair?: FacialHairId;
     hairColor?: number;
   } = {}
@@ -211,21 +213,52 @@ function buildFacetedHead(
     head.add(ear);
   }
 
+  const fs = faceOpts.faceStyle;
   const eyeMat = flatMat(faceOpts.eyeColor ?? 0x161920, { roughness: 0.35 });
-  const eyeGeo = sharedGeo('eye', () => new THREE.BoxGeometry(0.026, 0.042, 0.02));
+  const eyeKey = fs === 'cool' ? 'eyeCool' : fs === 'happy' ? 'eyeHappy' : 'eye';
+  const eyeGeo = sharedGeo(eyeKey, () =>
+    fs === 'cool'
+      ? new THREE.BoxGeometry(0.032, 0.026, 0.02)
+      : fs === 'happy'
+        ? new THREE.BoxGeometry(0.028, 0.048, 0.02)
+        : new THREE.BoxGeometry(0.026, 0.042, 0.02)
+  );
   const browMat = flatMat(faceOpts.hairColor ?? 0x2a1f18, { roughness: 0.85 });
   const browGeo = sharedGeo('brow', () => new THREE.BoxGeometry(0.052, 0.018, 0.022));
-  const browTilt = faceOpts.browAngle ?? -0.14;
+
+  const defaultBrow =
+    fs === 'happy' ? 0.14 : fs === 'cool' ? -0.04 : fs === 'cheeky' ? -0.1 : -0.18;
+  const baseBrow = faceOpts.browAngle ?? defaultBrow;
 
   for (const sx of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeo, eyeMat);
-    eye.position.set(sx * 0.054, 0.175, 0.126);
+    eye.position.set(sx * 0.054, fs === 'cool' ? 0.172 : 0.175, 0.126);
     head.add(eye);
 
     const brow = new THREE.Mesh(browGeo, browMat);
-    brow.position.set(sx * 0.056, 0.218, 0.128);
-    brow.rotation.z = sx * browTilt;
+    const browY = fs === 'happy' ? 0.226 : fs === 'cheeky' && sx > 0 ? 0.23 : fs === 'cool' ? 0.208 : 0.218;
+    const tilt = fs === 'cheeky' && faceOpts.browAngle === undefined ? (sx > 0 ? 0.22 : -0.18) : sx * baseBrow;
+    brow.position.set(sx * 0.056, browY, 0.128);
+    brow.rotation.z = tilt;
     head.add(brow);
+  }
+
+  if (fs === 'happy' || fs === 'cheeky' || fs === 'cool') {
+    const mouthMat = flatMat(0x522828, { roughness: 0.7 });
+    if (fs === 'happy') {
+      const smile = new THREE.Mesh(sharedGeo('mouthHappy', () => new THREE.BoxGeometry(0.072, 0.02, 0.016)), mouthMat);
+      smile.position.set(0, 0.072, 0.128);
+      head.add(smile);
+    } else if (fs === 'cheeky') {
+      const smirk = new THREE.Mesh(sharedGeo('mouthCheeky', () => new THREE.BoxGeometry(0.058, 0.016, 0.016)), mouthMat);
+      smirk.position.set(0.014, 0.074, 0.128);
+      smirk.rotation.z = 0.24;
+      head.add(smirk);
+    } else {
+      const coolLine = new THREE.Mesh(sharedGeo('mouthCool', () => new THREE.BoxGeometry(0.052, 0.012, 0.015)), mouthMat);
+      coolLine.position.set(0, 0.07, 0.128);
+      head.add(coolLine);
+    }
   }
 
   const fh = faceOpts.facialHair ?? 'none';
@@ -342,6 +375,7 @@ interface RigColors {
   sleeve?: number;
   belt?: number;
   browAngle?: number;
+  faceStyle?: FaceStyleId;
   facialHair?: FacialHairId;
   hairColor?: number;
 }
@@ -418,6 +452,7 @@ function buildRigSkeleton(silhouette: BodySilhouette, colors: RigColors): Styliz
   neck.add(head);
   buildFacetedHead(head, skinMat, silhouette, {
     browAngle: colors.browAngle,
+    faceStyle: colors.faceStyle,
     facialHair: colors.facialHair,
     hairColor: colors.hairColor,
   });
@@ -1054,6 +1089,7 @@ export function createStylizedStudent(
     shoe: footwearSpec?.primaryColor ?? 0x242932,
     sole: footwearSpec?.accentColor ?? 0xf4e9d4,
     facialHair: cust.facialHair,
+    faceStyle: cust.faceStyle,
     hairColor: cust.hairColor,
   });
 

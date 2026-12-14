@@ -653,6 +653,8 @@ export interface RunCheckpoint {
   pendingExtractionBus?: boolean;
   activeBosses?: Array<{ type: BeggarType; hp: number; maxHp?: number; x?: number; z?: number }>;
   activeBossOpensZone?: boolean;
+  zoneTransitionPending?: boolean;
+  pendingLevelUps?: number;
   roseBlessings?: number;
   bankedSummary?: {
     kills: number;

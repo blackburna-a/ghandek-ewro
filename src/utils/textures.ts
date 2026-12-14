@@ -35,9 +35,29 @@ function makeSmoothTexture(
   return tex;
 }
 
+function getRepeatedTexture(
+  baseTex: THREE.CanvasTexture,
+  baseKey: string,
+  repeatX: number,
+  repeatY: number
+): THREE.CanvasTexture {
+  if (baseTex.repeat.x === repeatX && baseTex.repeat.y === repeatY) {
+    return baseTex;
+  }
+  const repKey = `${baseKey}@${repeatX}x${repeatY}`;
+  const cached = textureCache.get(repKey);
+  if (cached) return cached;
+
+  const clone = baseTex.clone();
+  clone.repeat.set(repeatX, repeatY);
+  clone.needsUpdate = true;
+  textureCache.set(repKey, clone);
+  return clone;
+}
+
 /** Smooth warm Maltese travertine rectangular paving slabs matching Valletta Plaza & walkways. */
-export function getLimestonePlazaTexture(): THREE.CanvasTexture {
-  return makeSmoothTexture(
+export function getLimestonePlazaTexture(repeatX = 10, repeatY = 12): THREE.CanvasTexture {
+  const base = makeSmoothTexture(
     'limestone_plaza_v2',
     512,
     512,
@@ -87,6 +107,7 @@ export function getLimestonePlazaTexture(): THREE.CanvasTexture {
     10,
     12
   );
+  return getRepeatedTexture(base, 'limestone_plaza_v2', repeatX, repeatY);
 }
 
 /** Weathered honey-limestone Valletta bastion masonry matching the massive right-hand wall. */
@@ -135,8 +156,8 @@ export function getBastionStoneTexture(): THREE.CanvasTexture {
 }
 
 /** Smooth dark charcoal asphalt with crisp white bus lane markings. */
-export function getTarmacTexture(): THREE.CanvasTexture {
-  return makeSmoothTexture(
+export function getTarmacTexture(repeatX = 1, repeatY = 3): THREE.CanvasTexture {
+  const base = makeSmoothTexture(
     'terminal_tarmac_v2',
     512,
     512,
@@ -165,6 +186,7 @@ export function getTarmacTexture(): THREE.CanvasTexture {
     1,
     3
   );
+  return getRepeatedTexture(base, 'terminal_tarmac_v2', repeatX, repeatY);
 }
 
 /** Concentric terracotta/rose-red circular brick medallion inside the Valletta turnaround loop. */
@@ -984,8 +1006,8 @@ export function getMcastMostaSignTexture(): THREE.CanvasTexture {
 }
 
 /** Sun-baked Maltese parking tarmac with crisp white bay lines. */
-export function getParkingAsphaltTexture(): THREE.CanvasTexture {
-  return makeSmoothTexture(
+export function getParkingAsphaltTexture(repeatX = 4, repeatY = 4): THREE.CanvasTexture {
+  const base = makeSmoothTexture(
     'parking_asphalt_v1',
     512,
     512,
@@ -1011,6 +1033,7 @@ export function getParkingAsphaltTexture(): THREE.CanvasTexture {
     4,
     4
   );
+  return getRepeatedTexture(base, 'parking_asphalt_v1', repeatX, repeatY);
 }
 
 /** Colorful Valletta kiosk fascia sign texture. */

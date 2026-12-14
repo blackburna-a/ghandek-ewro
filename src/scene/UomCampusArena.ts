@@ -4,6 +4,7 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  type StreetLampHandle,
   createBushMesh,
   createMalteseBuilding,
   createParkedCarMesh,
@@ -37,8 +38,7 @@ export class UomCampusArena implements GameArena {
 
   private readonly staticObstacles: ArenaObstacle[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
-  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
-  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly streetLamps: StreetLampHandle[] = [];
   private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
   private readonly nightVehicleGroups: THREE.Group[] = [];
   private readonly hazardMeshes: THREE.Mesh[] = [];
@@ -72,8 +72,7 @@ export class UomCampusArena implements GameArena {
     outerLawn.receiveShadow = true;
     this.root.add(outerLawn);
 
-    const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(14, 14);
+    const plazaTex = getLimestonePlazaTexture(14, 14);
     const plazaMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.85 });
 
     // Wide University of Malta Quadrangle & Main Walkway
@@ -240,8 +239,7 @@ export class UomCampusArena implements GameArena {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
-      this.lampPools.push(lamp.lightPool);
+      this.streetLamps.push(lamp);
       this.staticObstacles.push({
         kind: 'circle',
         x: lx,
@@ -484,11 +482,8 @@ export class UomCampusArena implements GameArena {
     this.nightMode = enabled;
     this.nightMoonFill.intensity = enabled ? 0.48 : 0;
 
-    for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
-    }
-    for (const pool of this.lampPools) {
-      pool.visible = enabled;
+    for (const lamp of this.streetLamps) {
+      lamp.setNightMode(enabled);
     }
     for (const winMat of this.nightWindowMats) {
       winMat.emissive.setHex(enabled ? PALETTE.NIGHT_LAMP : 0x000000);

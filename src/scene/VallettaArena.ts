@@ -4,6 +4,7 @@ import { PALETTE } from '../data/artDirection';
 import type { GameArena } from './ArenaTypes';
 import {
   type AnimatedNpc,
+  type StreetLampHandle,
   createBushMesh,
   createKioskWithCashier,
   createMalteseBuilding,
@@ -69,8 +70,7 @@ export class VallettaArena implements GameArena {
   private readonly waterDrops: WaterDrop[] = [];
   private readonly waterRipples: WaterRipple[] = [];
   private readonly animatedNpcs: AnimatedNpc[] = [];
-  private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
-  private readonly lampPools: THREE.Mesh[] = [];
+  private readonly streetLamps: StreetLampHandle[] = [];
   private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [];
   private readonly nightVehicleGroups: THREE.Group[] = [];
   private readonly hazardMeshes: THREE.Mesh[] = [];
@@ -144,8 +144,7 @@ export class VallettaArena implements GameArena {
   }
 
   private buildCircularTritonPlaza(): void {
-    const plazaTex = getLimestonePlazaTexture();
-    plazaTex.repeat.set(16, 16);
+    const plazaTex = getLimestonePlazaTexture(16, 16);
     const plazaMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.85 });
 
     // Giant circular Triton Square slab (radius 44.2 around (0, -14))
@@ -223,8 +222,7 @@ export class VallettaArena implements GameArena {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
-      this.lampPools.push(lamp.lightPool);
+      this.streetLamps.push(lamp);
       this.staticObstacles.push({
         kind: 'circle',
         x: lx,
@@ -897,8 +895,7 @@ export class VallettaArena implements GameArena {
       const lamp = createStreetLampMesh();
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
-      this.lampPools.push(lamp.lightPool);
+      this.streetLamps.push(lamp);
       this.staticObstacles.push({
         kind: 'circle',
         x: lx,
@@ -1019,8 +1016,7 @@ export class VallettaArena implements GameArena {
       const lz = ks.z - 4.2;
       lamp.group.position.set(lx, 0, lz);
       this.root.add(lamp.group);
-      this.lampBulbs.push(lamp.bulbMat);
-      this.lampPools.push(lamp.lightPool);
+      this.streetLamps.push(lamp);
       this.staticObstacles.push({
         kind: 'circle',
         x: lx,
@@ -1758,11 +1754,8 @@ export class VallettaArena implements GameArena {
     this.nightMode = enabled;
     this.nightMoonFill.intensity = enabled ? 0.48 : 0;
 
-    for (const bulb of this.lampBulbs) {
-      bulb.emissiveIntensity = enabled ? 2.6 : 0.15;
-    }
-    for (const pool of this.lampPools) {
-      pool.visible = enabled;
+    for (const lamp of this.streetLamps) {
+      lamp.setNightMode(enabled);
     }
     if (this.ditchLampMat) {
       this.ditchLampMat.emissiveIntensity = enabled ? 2.2 : 0.25;
