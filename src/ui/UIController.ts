@@ -1057,12 +1057,22 @@ export class UIController {
       .join('');
 
     const cp = this.engine.saveData.activeCheckpoint;
+    const cpModeTag = cp
+      ? cp.isDailyChallenge
+        ? ' • 📅 Daily'
+        : cp.endlessMode || cp.gameMode === 'endless'
+          ? ' • ∞ Endless'
+          : cp.gameMode
+            ? ` • ${GAME_MODES[cp.gameMode]?.label ?? ''}`
+            : ''
+      : '';
+    const cpMealTag = cp?.activeDishId && DISH_RECIPES[cp.activeDishId] ? ` • 🍽️ ${DISH_RECIPES[cp.activeDishId].name}` : '';
     const checkpointBanner =
       cp && !cp.consumed && !isClient && this.engine.net.role === 'solo'
         ? `
           <div class="select-card mm-checkpoint-banner" style="margin-bottom:12px;border-color:#DFAF39;background:rgba(164,71,53,0.22);flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;cursor:default">
             <div>
-              <div class="card-title">🔄 Interrupted Commute Found (Lv.${cp.level} • ${this.esc(MAP_CONFIGS[cp.mapId].name)})</div>
+              <div class="card-title">🔄 Interrupted Commute Found (Lv.${cp.level} • ${this.esc(MAP_CONFIGS[cp.mapId].name)}${this.esc(cpModeTag)}${this.esc(cpMealTag)})</div>
               <div class="card-desc">Recover your interrupted solo run safely without re-rolling rewards.</div>
             </div>
             <div style="display:flex;gap:8px">

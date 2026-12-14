@@ -38,6 +38,7 @@ import {
 import { MAP_CONFIGS, MAP_ORDER } from '../data/maps';
 import { ENDLESS_ESCALATIONS, TAL_LINJA_MODS, getDailyChallengeSpec } from '../data/roguelike';
 import { buildKioskShopItems, buildVendorShopItems, RELICS, ROUTE_CHOICES, WEAPONS } from '../data/upgrades';
+import { disposeObject3D } from '../data/artDirection';
 import { AssetRegistry } from '../assets/AssetRegistry';
 import { MaltaDiorama } from '../scene/MaltaDiorama';
 import type { GameArena } from '../scene/ArenaTypes';
@@ -108,8 +109,7 @@ export class GameEngine {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly maltaDiorama: MaltaDiorama;
-  readonly vallettaArena: VallettaArena;
-  readonly arenas: Record<MapId, GameArena>;
+  private arenas: Partial<Record<MapId, GameArena>> = {};
   activeArena: GameArena;
   readonly effects: EffectsManager;
   readonly sound: SoundEngine;
@@ -255,7 +255,7 @@ export class GameEngine {
     this.sound = new SoundEngine(this.saveData.muted);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: !this.isMobile, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = this.isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -265,6 +265,10 @@ export class GameEngine {
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.webglContextLost = true;
+      if (this.net.role === 'solo' && this.run && this.state === 'PLAYING') {
+        this.clearHeldMovementInput();
+        this.writeSoloCheckpoint();
+      }
       this.callbacks.onWebglContextChange?.(true);
     });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
@@ -292,7 +296,7 @@ export class GameEngine {
     this.sunLight = new THREE.DirectionalLight(0xfff1cc, 1.55);
     this.sunLight.position.set(28, 44, 22);
     this.sunLight.castShadow = true;
-    const shadowRes = this.isMobile ? 1024 : 2048;
+    const shadowRes = this.isMobile ? 512 : 2048;
     this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 220;
@@ -316,22 +320,8 @@ export class GameEngine {
     document.body.classList.toggle('night-mode', this.nightMode);
     this.scene.add(this.maltaDiorama.root);
 
-    this.vallettaArena = new VallettaArena();
-    this.arenas = {
-      valletta: this.vallettaArena,
-      rabat: new RabatSerkinArena(),
-      uom: new UomCampusArena(),
-      mcast_mosta: new McastMostaArena(),
-      aldo_moro: new AldoMoroArena(),
-      rahal_gdid: new RahalGdidArena(),
-      marsa_park_ride: new MarsaParkRideArena(),
-    };
+    this.activeArena = this.getOrCreateArena('valletta');
     void AssetRegistry.getInstance().preloadAll();
-    for (const arena of Object.values(this.arenas)) {
-      arena.root.visible = false;
-      this.scene.add(arena.root);
-    }
-    this.activeArena = this.vallettaArena;
 
     this.effects = new EffectsManager(overlayLayer);
     this.effects.setEffectOpacity(this.saveData.effectOpacity ?? 1);
@@ -421,6 +411,12 @@ export class GameEngine {
     this.lastTime = performance.now();
     this.lastStepTimestamp = this.lastTime;
     const tick = (now: number) => {
+      if (this.webglContextLost && this.net.role === 'solo') {
+        this.lastTime = now;
+        this.lastStepTimestamp = now;
+        this.rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
       this.lastTime = now;
       this.lastStepTimestamp = now;
@@ -438,6 +434,11 @@ export class GameEngine {
 
     // Fallback background ticker when "Run Unfocused" is enabled OR in multiplayer (locked ON)
     this.bgTimerId = window.setInterval(() => {
+      if (this.webglContextLost && this.net.role === 'solo') {
+        this.lastTime = performance.now();
+        this.lastStepTimestamp = this.lastTime;
+        return;
+      }
       const mustRunInBg = this.saveData.runInBackground || this.net.role !== 'solo';
       if (!mustRunInBg) return;
       if (!document.hidden && this.windowFocused) return;
@@ -506,15 +507,39 @@ export class GameEngine {
     const cp = this.saveData.activeCheckpoint;
     if (!cp || cp.consumed || this.net.role !== 'solo') return false;
     this.sound.playZoomStart();
+    const restoredMode: GameModeId = cp.gameMode ?? (cp.endlessMode ? 'endless' : 'standard_10m');
+    const restoredMutators = [...(cp.mutators ?? this.selectedMutators)];
     this.selectedMap = cp.mapId;
     this.selectedDifficulty = cp.difficulty;
     this.selectedClass = cp.classId;
+    this.selectedGameMode = restoredMode;
     this.nightMode = cp.nightMode;
-    this.saveData = clearCheckpoint(this.saveData, true);
+    this.isDailyRun = Boolean(cp.isDailyChallenge);
+    this.selectedMutators = restoredMutators;
+    if (cp.seed) {
+      this.seedInput = cp.seed;
+    }
 
     this.activateArena(cp.mapId);
     const mealBuff = restoreActiveMealBuff(cp.activeDishId, cp.activeDishQuality);
-    this.run = new RunState(randomSeedCode(), cp.difficulty, cp.classId, this.saveData, cp.mapId, cp.nightMode, mealBuff);
+    const masteryEntry = getClassMasteryEntry(this.saveData, cp.classId);
+    this.run = new RunState(
+      cp.seed || randomSeedCode(),
+      cp.difficulty,
+      cp.classId,
+      this.saveData,
+      cp.mapId,
+      cp.nightMode,
+      mealBuff,
+      {
+        mutators: restoredMutators,
+        isDailyChallenge: Boolean(cp.isDailyChallenge),
+        useAltSpecial: masteryEntry.useAltSpecial,
+        classMasteryLevel: masteryEntry.level,
+        coopUniqueClasses: 1,
+        gameMode: restoredMode,
+      }
+    );
     this.run.elapsedSec = cp.elapsedSec;
     this.run.level = cp.level;
     this.run.xp = cp.xp;
@@ -522,6 +547,14 @@ export class GameEngine {
     this.run.euros = cp.euros;
     this.run.kills = cp.kills;
     this.run.score = cp.score;
+    this.run.bossKills = cp.bossKills ?? 0;
+    this.run.endlessMode = Boolean(cp.endlessMode || restoredMode === 'endless');
+    this.run.endlessWave = cp.endlessWave ?? (this.run.endlessMode ? 1 : 0);
+    this.run.zoneIndex = cp.zoneIndex ?? (cp.mapId === 'valletta' && this.run.endlessMode ? 2 : 0);
+    this.run.waveNumber = cp.waveNumber ?? 1;
+    this.run.ozSofraDeals = [...(cp.ozSofraDeals ?? [])];
+    this.run.cursedDeals = [...(cp.cursedDeals ?? [])];
+    this.run.endlessEscalations = [...(cp.endlessEscalations ?? [])];
     this.run.weapons.clear();
     this.run.weaponRarityMult.clear();
     for (const w of cp.weapons) {
@@ -545,7 +578,7 @@ export class GameEngine {
     this.clientMirror.clear();
     this.combat.recordNetEvents = false;
     this.combat.initRun(this.run, this.net.members, this.net.localPeerId);
-    this.waveDirector.resetForNewRun(this.run);
+    this.waveDirector.restoreFromCheckpoint(this.run, cp);
 
     this.maltaDiorama.root.visible = false;
     this.activeArena.root.visible = true;
@@ -1121,6 +1154,7 @@ export class GameEngine {
     this.maltaDiorama.root.visible = true;
     this.maltaDiorama.setNightMode(isNight);
     for (const arena of Object.values(this.arenas)) {
+      if (!arena) continue;
       arena.root.visible = false;
       arena.setNightMode(false);
     }
@@ -1156,11 +1190,56 @@ export class GameEngine {
     }
   }
 
-  private activateArena(mapId: MapId): void {
-    for (const [id, arena] of Object.entries(this.arenas) as [MapId, GameArena][]) {
-      arena.root.visible = id === mapId;
+  private getOrCreateArena(mapId: MapId): GameArena {
+    const existing = this.arenas[mapId];
+    if (existing) return existing;
+    let created: GameArena;
+    switch (mapId) {
+      case 'rabat':
+        created = new RabatSerkinArena();
+        break;
+      case 'uom':
+        created = new UomCampusArena();
+        break;
+      case 'mcast_mosta':
+        created = new McastMostaArena();
+        break;
+      case 'aldo_moro':
+        created = new AldoMoroArena();
+        break;
+      case 'rahal_gdid':
+        created = new RahalGdidArena();
+        break;
+      case 'marsa_park_ride':
+        created = new MarsaParkRideArena();
+        break;
+      case 'valletta':
+      default:
+        created = new VallettaArena();
+        break;
     }
-    this.activeArena = this.arenas[mapId];
+    created.root.visible = false;
+    this.scene.add(created.root);
+    this.arenas[mapId] = created;
+    return created;
+  }
+
+  private activateArena(mapId: MapId): void {
+    const targetArena = this.getOrCreateArena(mapId);
+    for (const [id, arena] of Object.entries(this.arenas) as [MapId, GameArena | undefined][]) {
+      if (!arena) continue;
+      if (id === mapId) {
+        arena.root.visible = true;
+      } else {
+        arena.root.visible = false;
+        if (this.isMobile) {
+          this.scene.remove(arena.root);
+          disposeObject3D(arena.root, false);
+          delete this.arenas[id];
+        }
+      }
+    }
+    this.activeArena = targetArena;
     this.combat.setArena(this.activeArena);
     this.waveDirector.setArena(this.activeArena);
   }
@@ -1248,7 +1327,7 @@ export class GameEngine {
     this.lastRunCombatStats = [];
 
     this.maltaDiorama.root.visible = true;
-    for (const arena of Object.values(this.arenas)) arena.root.visible = false;
+    for (const arena of Object.values(this.arenas)) if (arena) arena.root.visible = false;
     this.effects.root.visible = false;
     this.combat.actorGroup.visible = false;
     this.clientMirror.root.visible = false;
@@ -1301,7 +1380,7 @@ export class GameEngine {
     this.lastRunCombatStats = [];
 
     this.maltaDiorama.root.visible = true;
-    for (const arena of Object.values(this.arenas)) arena.root.visible = false;
+    for (const arena of Object.values(this.arenas)) if (arena) arena.root.visible = false;
     this.effects.root.visible = false;
     this.combat.actorGroup.visible = false;
     this.clientMirror.root.visible = false;
@@ -2436,6 +2515,7 @@ export class GameEngine {
   }
 
   private update(dt: number): void {
+    if (this.webglContextLost && this.net.role === 'solo') return;
     this.sound.update(dt);
     AssetRegistry.getInstance().updateMixers(dt);
 
@@ -2590,36 +2670,7 @@ export class GameEngine {
         this.checkpointAccum += dt;
         if (this.checkpointAccum >= 45) {
           this.checkpointAccum = 0;
-          const cp: RunCheckpoint = {
-            checkpointId: `cp_${Date.now()}`,
-            createdAt: Date.now(),
-            mapId: this.run.mapId,
-            difficulty: this.run.difficultyId,
-            classId: this.run.classId,
-            nightMode: this.run.nightMode,
-            elapsedSec: this.run.elapsedSec,
-            level: this.run.level,
-            xp: this.run.xp,
-            euros: this.run.euros,
-            kills: this.run.kills,
-            score: this.run.score,
-            hp: this.run.stats.hp,
-            weapons: Array.from(this.run.weapons.entries()).map(([id, level]) => ({
-              id,
-              level,
-              rarityMult: this.run!.weaponRarityMult.get(id) ?? 1,
-            })),
-            relics: this.run.relics.map((id) => ({
-              id,
-              level: this.run!.getRelicLevel(id),
-              rarityMult: this.run!.relicRarityMult.get(id) ?? 1,
-            })),
-            evolutions: [...this.run.evolutions],
-            activeDishId: this.run.activeMealBuff?.dishId,
-            activeDishQuality: this.run.activeMealBuff?.quality,
-            consumed: false,
-          };
-          this.saveData = saveCheckpoint(this.saveData, cp);
+          this.writeSoloCheckpoint();
         }
       }
 
@@ -2967,8 +3018,60 @@ export class GameEngine {
           );
         }
         this.setState('PLAYING');
+        if (this.net.role === 'solo' && this.run) {
+          this.writeSoloCheckpoint();
+        }
       }
     }
+  }
+
+  private writeSoloCheckpoint(): void {
+    if (this.net.role !== 'solo' || !this.run) return;
+    const waveState = this.waveDirector.getCheckpointState();
+    const cp: RunCheckpoint = {
+      checkpointId: `cp_${Date.now()}`,
+      createdAt: Date.now(),
+      seed: this.run.seed,
+      mapId: this.run.mapId,
+      gameMode: this.run.gameMode,
+      endlessMode: this.run.endlessMode,
+      endlessWave: this.run.endlessWave,
+      isDailyChallenge: this.run.isDailyChallenge,
+      dailyDateKey: this.run.isDailyChallenge ? getDailyChallengeSpec().dateKey : undefined,
+      mutators: [...this.run.mutators],
+      zoneIndex: this.run.zoneIndex,
+      waveNumber: this.run.waveNumber,
+      bossKills: this.run.bossKills,
+      ozSofraDeals: [...this.run.ozSofraDeals],
+      cursedDeals: [...this.run.cursedDeals],
+      endlessEscalations: [...this.run.endlessEscalations],
+      ...waveState,
+      difficulty: this.run.difficultyId,
+      classId: this.run.classId,
+      nightMode: this.run.nightMode,
+      elapsedSec: this.run.elapsedSec,
+      level: this.run.level,
+      xp: this.run.xp,
+      euros: this.run.euros,
+      kills: this.run.kills,
+      score: this.run.score,
+      hp: this.run.stats.hp,
+      weapons: Array.from(this.run.weapons.entries()).map(([id, level]) => ({
+        id,
+        level,
+        rarityMult: this.run!.weaponRarityMult.get(id) ?? 1,
+      })),
+      relics: this.run.relics.map((id) => ({
+        id,
+        level: this.run!.getRelicLevel(id),
+        rarityMult: this.run!.relicRarityMult.get(id) ?? 1,
+      })),
+      evolutions: [...this.run.evolutions],
+      activeDishId: this.run.activeMealBuff?.dishId,
+      activeDishQuality: this.run.activeMealBuff?.quality,
+      consumed: false,
+    };
+    this.saveData = saveCheckpoint(this.saveData, cp);
   }
 
   private updateMapBeaconHover(clientX: number, clientY: number): MapId | null {
@@ -3014,6 +3117,16 @@ export class GameEngine {
     window.addEventListener('focus', () => {
       this.windowFocused = true;
     });
+
+    const flushCheckpoint = () => {
+      if (this.net.role === 'solo' && this.run && this.state === 'PLAYING') {
+        this.writeSoloCheckpoint();
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flushCheckpoint();
+    });
+    window.addEventListener('pagehide', flushCheckpoint);
 
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);

@@ -3,13 +3,17 @@ import type {
   ClassCustomisation,
   ClassId,
   ClassMasteryEntry,
+  CursedDealId,
   DailyChallengeRecord,
+  EndlessEscalationId,
   EvolutionId,
+  GameModeId,
   IngredientQuality,
   LifetimeStats,
   MapId,
   MetaUpgradeId,
   MutatorId,
+  OzSofraDealId,
   QuestPeriodBucket,
   QuestsSaveState,
   RelicId,
@@ -22,12 +26,19 @@ import type {
   TalLinjaModId,
   WeaponId,
 } from '../types';
-import { DIFFICULTIES, META_UPGRADES } from '../data/config';
+import { DIFFICULTIES, GAME_MODES, META_UPGRADES } from '../data/config';
 import { MAP_ORDER } from '../data/maps';
 import { BEGGARS } from '../data/beggars';
 import { EVOLUTIONS, RELICS, WEAPONS } from '../data/upgrades';
 import { createDefaultQuestsState, getPeriodKeys } from '../game/QuestSystem';
-import { getMasteryLevel, RUN_MUTATORS, TAL_LINJA_MODS } from '../data/roguelike';
+import {
+  CURSED_DEALS,
+  ENDLESS_ESCALATIONS,
+  getMasteryLevel,
+  OZ_SOFRA_DEALS,
+  RUN_MUTATORS,
+  TAL_LINJA_MODS,
+} from '../data/roguelike';
 import {
   GEAR_CATALOG,
   INGREDIENTS,
@@ -381,10 +392,61 @@ function sanitizeCheckpoint(raw: unknown): RunCheckpoint | null {
       level: typeof r.level === 'number' && Number.isFinite(r.level) ? Math.max(1, Math.floor(r.level)) : 1,
       rarityMult: typeof r.rarityMult === 'number' && Number.isFinite(r.rarityMult) ? Math.max(0.5, r.rarityMult) : 1,
     }));
+  const gameMode: GameModeId | undefined =
+    typeof raw.gameMode === 'string' && raw.gameMode in GAME_MODES
+      ? (raw.gameMode as GameModeId)
+      : raw.endlessMode
+        ? 'endless'
+        : undefined;
+  const ozIds = new Set(OZ_SOFRA_DEALS.map((d) => d.id));
+  const cursedIds = new Set(CURSED_DEALS.map((d) => d.id));
+  const escIds = new Set(ENDLESS_ESCALATIONS.map((e) => e.id));
   return {
     checkpointId: raw.checkpointId,
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
+    seed: typeof raw.seed === 'string' && raw.seed.trim().length > 0 ? raw.seed.trim() : undefined,
     mapId: raw.mapId as MapId,
+    gameMode,
+    endlessMode: Boolean(raw.endlessMode || gameMode === 'endless'),
+    endlessWave: typeof raw.endlessWave === 'number' && Number.isFinite(raw.endlessWave) ? Math.max(0, Math.floor(raw.endlessWave)) : 0,
+    isDailyChallenge: Boolean(raw.isDailyChallenge),
+    dailyDateKey: typeof raw.dailyDateKey === 'string' ? raw.dailyDateKey : undefined,
+    mutators: Array.isArray(raw.mutators)
+      ? (raw.mutators.filter((m): m is MutatorId => typeof m === 'string' && m in RUN_MUTATORS) as MutatorId[])
+      : undefined,
+    zoneIndex: typeof raw.zoneIndex === 'number' && Number.isFinite(raw.zoneIndex) ? Math.max(0, Math.min(2, Math.floor(raw.zoneIndex))) : 0,
+    waveNumber: typeof raw.waveNumber === 'number' && Number.isFinite(raw.waveNumber) ? Math.max(1, Math.floor(raw.waveNumber)) : 1,
+    bossKills: typeof raw.bossKills === 'number' && Number.isFinite(raw.bossKills) ? Math.max(0, Math.floor(raw.bossKills)) : 0,
+    ozSofraDeals: Array.isArray(raw.ozSofraDeals)
+      ? (raw.ozSofraDeals.filter((d): d is OzSofraDealId => typeof d === 'string' && ozIds.has(d as OzSofraDealId)) as OzSofraDealId[])
+      : undefined,
+    cursedDeals: Array.isArray(raw.cursedDeals)
+      ? (raw.cursedDeals.filter((d): d is CursedDealId => typeof d === 'string' && cursedIds.has(d as CursedDealId)) as CursedDealId[])
+      : undefined,
+    endlessEscalations: Array.isArray(raw.endlessEscalations)
+      ? (raw.endlessEscalations.filter((e): e is EndlessEscalationId => typeof e === 'string' && escIds.has(e as EndlessEscalationId)) as EndlessEscalationId[])
+      : undefined,
+    nextBossScheduleIdx:
+      typeof raw.nextBossScheduleIdx === 'number' && Number.isFinite(raw.nextBossScheduleIdx)
+        ? Math.max(0, Math.floor(raw.nextBossScheduleIdx))
+        : undefined,
+    bossTimeShiftSec:
+      typeof raw.bossTimeShiftSec === 'number' && Number.isFinite(raw.bossTimeShiftSec)
+        ? Math.max(0, raw.bossTimeShiftSec)
+        : undefined,
+    nextEndlessBossAt:
+      typeof raw.nextEndlessBossAt === 'number' && Number.isFinite(raw.nextEndlessBossAt)
+        ? Math.max(0, raw.nextEndlessBossAt)
+        : undefined,
+    nextEscalationAt:
+      typeof raw.nextEscalationAt === 'number' && Number.isFinite(raw.nextEscalationAt)
+        ? Math.max(0, raw.nextEscalationAt)
+        : undefined,
+    lastEndlessAnnouncementMin:
+      typeof raw.lastEndlessAnnouncementMin === 'number' && Number.isFinite(raw.lastEndlessAnnouncementMin)
+        ? Math.max(0, Math.floor(raw.lastEndlessAnnouncementMin))
+        : undefined,
+    extractionUnlocked: Boolean(raw.extractionUnlocked),
     difficulty: raw.difficulty as RunCheckpoint['difficulty'],
     classId: raw.classId as ClassId,
     nightMode: Boolean(raw.nightMode),
@@ -655,11 +717,13 @@ export function loadSave(): SaveData {
   }
 }
 
-export function saveProgress(data: SaveData): void {
+export function saveProgress(data: SaveData): boolean {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    return true;
   } catch {
     // Ignore storage quota or private-mode errors gracefully.
+    return false;
   }
 }
 
@@ -676,13 +740,20 @@ export function resetAllSaveData(): SaveData {
 }
 
 export function saveCheckpoint(save: SaveData, cp: RunCheckpoint): SaveData {
+  const prev = save.activeCheckpoint;
   save.activeCheckpoint = {
     ...cp,
     weapons: cp.weapons.map((w) => ({ ...w })),
     relics: cp.relics.map((r) => ({ ...r })),
     evolutions: [...cp.evolutions],
+    mutators: cp.mutators ? [...cp.mutators] : undefined,
+    ozSofraDeals: cp.ozSofraDeals ? [...cp.ozSofraDeals] : undefined,
+    cursedDeals: cp.cursedDeals ? [...cp.cursedDeals] : undefined,
+    endlessEscalations: cp.endlessEscalations ? [...cp.endlessEscalations] : undefined,
   };
-  saveProgress(save);
+  if (!saveProgress(save)) {
+    save.activeCheckpoint = prev;
+  }
   return save;
 }
 

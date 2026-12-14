@@ -72,6 +72,7 @@ export interface CoopPeerState {
   speed: number;
   damageMult: number;
   cooldownMult: number;
+  incomingDamageMult: number;
   downed: boolean;
   reviveProgress: number;
   hitInvuln: number;
@@ -459,6 +460,7 @@ export class CombatSystem {
         speed: peerSpeed,
         damageMult: peerDmgMult,
         cooldownMult: peerCdMult,
+        incomingDamageMult: 1,
         downed: false,
         reviveProgress: 0,
         hitInvuln: 0,
@@ -601,6 +603,7 @@ export class CombatSystem {
       p.damageMult *= 1.4;
       p.cooldownMult = Math.max(0.35, p.cooldownMult * 0.8);
       p.speed *= 1.2;
+      p.incomingDamageMult *= 1.15;
       this.emitShockDome(p.x, p.z, 0xe63956, 7.0, 0.48);
       this.emitBurst(p.x, 1.2, p.z, 0xffd94a, 20, 7.0);
       this.emitFloatText(p.x, 2.7, p.z, '🌹 ROSE BLESSING!', 'heal');
@@ -3821,7 +3824,7 @@ export class CombatSystem {
     if (peer.downed) return;
     if (!ignoreInvuln && peer.hitInvuln > 0) return;
     const coopDmgMult = this.coopPeers.size > 0 ? 0.88 : 1.0;
-    const finalDmg = Math.max(1, Math.round(rawDmg * (nightMode ? 2.0 : 1.0) * coopDmgMult));
+    const finalDmg = Math.max(1, Math.round(rawDmg * (nightMode ? 2.0 : 1.0) * coopDmgMult * peer.incomingDamageMult));
     peer.damageTaken += finalDmg;
     peer.hp = Math.max(0, peer.hp - finalDmg);
     if (!ignoreInvuln) peer.hitInvuln = 0.55;

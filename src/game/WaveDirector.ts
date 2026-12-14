@@ -1,4 +1,4 @@
-import type { BeggarType } from '../types';
+import type { BeggarType, RunCheckpoint } from '../types';
 import { BEGGARS } from '../data/beggars';
 import { BOSS_INTERVAL_SEC, DIFFICULTIES, GAME_MODES, ZONES } from '../data/config';
 import { MAP_CONFIGS } from '../data/maps';
@@ -92,6 +92,74 @@ export class WaveDirector {
     } else {
       this.arena.setZone(run.zoneIndex);
       this.arena.resetBusState();
+    }
+  }
+
+  getCheckpointState(): {
+    nextBossScheduleIdx: number;
+    bossTimeShiftSec: number;
+    nextEndlessBossAt: number;
+    nextEscalationAt: number;
+    lastEndlessAnnouncementMin: number;
+    extractionUnlocked: boolean;
+  } {
+    return {
+      nextBossScheduleIdx: this.nextBossScheduleIdx,
+      bossTimeShiftSec: this.bossTimeShiftSec,
+      nextEndlessBossAt: this.nextEndlessBossAt,
+      nextEscalationAt: this.nextEscalationAt,
+      lastEndlessAnnouncementMin: this.lastEndlessAnnouncementMin,
+      extractionUnlocked: this.extractionUnlocked,
+    };
+  }
+
+  restoreFromCheckpoint(run: RunState, cp: RunCheckpoint): void {
+    const isEndless = Boolean(cp.endlessMode || run.gameMode === 'endless' || run.targetDurationSec <= 0);
+    run.endlessMode = isEndless;
+    run.endlessWave = isEndless ? Math.max(1, cp.endlessWave ?? 1) : 0;
+    run.zoneIndex = run.mapId === 'valletta' && isEndless ? 2 : Math.max(0, Math.min(2, cp.zoneIndex ?? 0));
+    run.waveNumber = Math.max(1, cp.waveNumber ?? 1);
+
+    this.bossTimeShiftSec = cp.bossTimeShiftSec ?? 0;
+    const schedule = buildDynamicBossSchedule(run);
+    if (typeof cp.nextBossScheduleIdx === 'number') {
+      this.nextBossScheduleIdx = Math.max(0, Math.min(schedule.length, cp.nextBossScheduleIdx));
+    } else {
+      const effectiveTime = run.elapsedSec + this.bossTimeShiftSec;
+      this.nextBossScheduleIdx = schedule.filter((entry) => entry.timeSec <= effectiveTime).length;
+    }
+
+    this.nextEndlessBossAt =
+      typeof cp.nextEndlessBossAt === 'number'
+        ? Math.max(run.elapsedSec + 15, cp.nextEndlessBossAt)
+        : isEndless
+          ? run.elapsedSec + 60
+          : run.targetDurationSec + BOSS_INTERVAL_SEC;
+    this.nextEscalationAt =
+      typeof cp.nextEscalationAt === 'number' && Number.isFinite(cp.nextEscalationAt)
+        ? Math.max(run.elapsedSec + 20, cp.nextEscalationAt)
+        : isEndless
+          ? run.elapsedSec + 120
+          : Number.POSITIVE_INFINITY;
+    this.lastEndlessAnnouncementMin =
+      typeof cp.lastEndlessAnnouncementMin === 'number'
+        ? cp.lastEndlessAnnouncementMin
+        : Math.floor(run.elapsedSec / 60);
+    this.extractionUnlocked = Boolean(cp.extractionUnlocked);
+    this.activeBossOpensZone = false;
+    this.zoneTransitionPending = false;
+    this.spawnTimer = 0.6;
+    this.surgeTimer = run.gameMode === 'late_5m' ? 28 : 42;
+
+    if (isEndless) {
+      this.arena.prepareForEndless();
+    } else {
+      this.arena.setZone(run.zoneIndex);
+      if (this.extractionUnlocked) {
+        this.arena.triggerExtractionBus();
+      } else {
+        this.arena.resetBusState();
+      }
     }
   }
 

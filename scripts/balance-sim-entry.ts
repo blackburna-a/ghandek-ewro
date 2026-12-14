@@ -3,6 +3,7 @@ import { RunState } from '../src/game/RunState';
 import { WEAPONS } from '../src/data/upgrades';
 import { BEGGARS } from '../src/data/beggars';
 import { DIFFICULTIES } from '../src/data/config';
+import { SUPER5_ENTRY_TIERS } from '../src/data/items';
 import { buyScratchCard, claimScratchCard, buySuper5Entry, resolveSuper5Entry } from '../src/game/GambleSystem';
 
 // Polyfill minimal window.localStorage for storage helpers in Node
@@ -181,14 +182,15 @@ for (let i = 0; i < 400; i++) {
 console.log('400 Lucky Ewro Scratch Cards distribution:', counts);
 
 // Verify Super 5 5th consecutive loss guarantees 80% return
+const s5Cost = SUPER5_ENTRY_TIERS[0].cost;
 const s5Save = createDefaultSave();
-s5Save.stipendju = 5000;
+s5Save.stipendju = s5Cost * 10;
 let streakWinTriggeredAt = -1;
 let lastPayout = 0;
 for (let attempt = 1; attempt <= 6; attempt++) {
   s5Save.totalRuns += 1;
   // Force bad-luck counter check via normal API when natural misses happen
-  const buy = buySuper5Entry(s5Save, [1, 2, 3, 4, 5], 45);
+  const buy = buySuper5Entry(s5Save, [1, 2, 3, 4, 5], s5Cost);
   if (buy.entry) {
     s5Save.totalRuns += 1;
     // Simulate natural loss streak for first 4 attempts if needed? Let's test real resolveSuper5Entry!
@@ -205,13 +207,16 @@ console.log('Super 5 check (first win in 6 attempts):', { streakWinTriggeredAt, 
 
 // Explicit deterministic bad-luck 5th attempt check
 const s5Det = createDefaultSave();
-s5Det.stipendju = 1000;
+s5Det.stipendju = s5Cost * 2;
 s5Det.super5.consecutiveLosses = 4;
-s5Det.super5.streakSpent = 180; // 4 * 45
-const buy5 = buySuper5Entry(s5Det, [10, 20, 30, 40, 50], 45);
-s5Det.totalRuns = buy5.entry!.eligibleAfterRunCount;
-const res5 = resolveSuper5Entry(s5Det, buy5.entry!.entryId);
-console.log('Super 5 5th consecutive loss guarantee (expected 80% of 225 = 180):', {
+s5Det.super5.streakSpent = s5Cost * 4;
+const buy5 = buySuper5Entry(s5Det, [10, 20, 30, 40, 50], s5Cost);
+if (!buy5.ok || !buy5.entry) {
+  throw new Error(`Super 5 buy failed in fixture: ${buy5.reason ?? 'unknown'}`);
+}
+s5Det.totalRuns = buy5.entry.eligibleAfterRunCount;
+const res5 = resolveSuper5Entry(s5Det, buy5.entry.entryId);
+console.log(`Super 5 5th consecutive loss guarantee (expected 80% of ${s5Cost * 5} = ${Math.round(s5Cost * 5 * 0.8)}):`, {
   won: res5.stipendju > 0,
   matches: res5.matches,
   payoutStipendju: res5.stipendju,
@@ -219,9 +224,9 @@ console.log('Super 5 5th consecutive loss guarantee (expected 80% of 225 = 180):
 });
 
 // Verify Backwards-Compatible Save Migration + Cooking + Dual Layer Customisation
-import { loadSave } from '../src/utils/storage';
+import { loadSave, saveCheckpoint } from '../src/utils/storage';
 import { buyMaypoleIngredient, buyTerranovaGear, equipStatGear, equipCosmeticGear, getEffectiveVisualGear } from '../src/game/EconomySystem';
-import { cookDish, selectPreRunDish, consumePreRunDishForRun } from '../src/game/CookingSystem';
+import { cookDish, selectPreRunDish, consumePreRunDishForRun, restoreActiveMealBuff } from '../src/game/CookingSystem';
 
 window.localStorage.setItem('ghandek_ewro_save_v1', JSON.stringify({
   stipendju: 777,
@@ -258,4 +263,63 @@ const visAfter = getEffectiveVisualGear(migrated, 'sports');
 console.log('Dual-layer visual override check:', {
   fallbackUsesStatGear: visBefore.hat?.id === 'gear_moto_helmet',
   cosmeticOverridesStatGear: visAfter.hat?.id === 'gear_bucket_hat',
+});
+
+// Regression assertions: Checkpoint endless/daily/meal fidelity + Rose Blessing penalty
+const cpSave = createDefaultSave();
+cpSave.inventory['dish_wudy_roll::artisan'] = 1;
+saveCheckpoint(cpSave, {
+  checkpointId: 'cp_test',
+  createdAt: Date.now(),
+  seed: 'DAILY1',
+  mapId: 'rabat',
+  gameMode: 'endless',
+  endlessMode: true,
+  endlessWave: 3,
+  isDailyChallenge: true,
+  dailyDateKey: '2026-12-14',
+  mutators: ['rush_hour'],
+  difficulty: 'rush_hour',
+  classId: 'sports',
+  nightMode: false,
+  elapsedSec: 320,
+  level: 10,
+  xp: 50,
+  euros: 40,
+  kills: 200,
+  score: 12000,
+  hp: 110,
+  weapons: [{ id: 'baseball_bat', level: 2, rarityMult: 1 }],
+  relics: [{ id: 'tallinja_card', level: 2, rarityMult: 1 }],
+  evolutions: [],
+  activeDishId: 'dish_wudy_roll',
+  activeDishQuality: 'artisan',
+  consumed: false,
+});
+const reloadedCpSave = loadSave();
+const restoredMeal = restoreActiveMealBuff(
+  reloadedCpSave.activeCheckpoint?.activeDishId,
+  reloadedCpSave.activeCheckpoint?.activeDishQuality
+);
+if (
+  !reloadedCpSave.activeCheckpoint ||
+  reloadedCpSave.activeCheckpoint.gameMode !== 'endless' ||
+  !reloadedCpSave.activeCheckpoint.endlessMode ||
+  !reloadedCpSave.activeCheckpoint.isDailyChallenge ||
+  !restoredMeal ||
+  reloadedCpSave.inventory['dish_wudy_roll::artisan'] !== 1
+) {
+  throw new Error('Checkpoint endless/daily/meal preservation assertion failed!');
+}
+const roseRun = new RunState('ROSE1', 'rush_hour', 'sports', cpSave, 'valletta', false);
+const beforeRoseDmg = roseRun.incomingDamageMult;
+roseRun.applyRoseBlessing();
+if (Math.abs(roseRun.incomingDamageMult - beforeRoseDmg * 1.15) > 0.001) {
+  throw new Error('Rose Blessing incomingDamageMult assertion failed!');
+}
+console.log('Regression checks passed:', {
+  checkpointEndlessPreserved: reloadedCpSave.activeCheckpoint.endlessMode,
+  checkpointDailyPreserved: reloadedCpSave.activeCheckpoint.isDailyChallenge,
+  mealRestoredWithoutConsuming: reloadedCpSave.inventory['dish_wudy_roll::artisan'] === 1,
+  roseIncomingMult: +roseRun.incomingDamageMult.toFixed(3),
 });

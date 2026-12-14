@@ -630,7 +630,26 @@ export interface QuestsSaveState {
 export interface RunCheckpoint {
   checkpointId: string;
   createdAt: number;
+  seed?: string;
   mapId: MapId;
+  gameMode?: GameModeId;
+  endlessMode?: boolean;
+  endlessWave?: number;
+  isDailyChallenge?: boolean;
+  dailyDateKey?: string;
+  mutators?: MutatorId[];
+  zoneIndex?: number;
+  waveNumber?: number;
+  bossKills?: number;
+  ozSofraDeals?: OzSofraDealId[];
+  cursedDeals?: CursedDealId[];
+  endlessEscalations?: EndlessEscalationId[];
+  nextBossScheduleIdx?: number;
+  bossTimeShiftSec?: number;
+  nextEndlessBossAt?: number;
+  nextEscalationAt?: number;
+  lastEndlessAnnouncementMin?: number;
+  extractionUnlocked?: boolean;
   difficulty: DifficultyId;
   classId: ClassId;
   nightMode: boolean;
