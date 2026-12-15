@@ -633,10 +633,6 @@ export class UIController {
               <small>Apps &amp; Gear</small>
             </span>
             ${totalNotifs > 0 ? `<span class="phone-pullup-badge">${totalNotifs}</span>` : ''}
-          </button>
-          <button type="button" class="model-toggle-btn ui-interactive ${save.useNewModels ? 'is-on' : ''}" id="btn-title-new-models" aria-pressed="${save.useNewModels ? 'true' : 'false'}" title="Toggle reworked 3D item & pickup models">
-            <span>✨ Use new models</span>
-            <span class="model-toggle-pill">${save.useNewModels ? 'ON' : 'OFF'}</span>
           </button>`
           }
           ${
@@ -657,10 +653,6 @@ export class UIController {
     wrap.querySelector('#btn-title-phone')?.addEventListener('click', () => {
       this.engine.sound.playMenuClick();
       this.titleModal = this.titleModal === 'phone' ? 'none' : 'phone';
-      this.renderState('TITLE');
-    });
-    wrap.querySelector('#btn-title-new-models')?.addEventListener('click', () => {
-      this.engine.toggleUseNewModels();
       this.renderState('TITLE');
     });
     wrap.querySelector('#btn-title-join-room')?.addEventListener('click', () => {
@@ -2137,7 +2129,7 @@ export class UIController {
       stats = 'Equips in Accessory slot • +22% scaling potency per level (Lv.1–5+, boosted by Livell Extra)';
     }
 
-    const useStage3d = Boolean(this.engine.saveData.useNewModels && DETAILED_MODELS[id]);
+    const useStage3d = Boolean(DETAILED_MODELS[id]);
     const modal = document.createElement('div');
     modal.className = 'modal-overlay ui-interactive';
     modal.style.zIndex = '50';

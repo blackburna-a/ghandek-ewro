@@ -1,3 +1,4 @@
+import { streetDetail } from './StreetDetail';
 import * as THREE from 'three';
 import type { ArenaObstacle, MapId } from '../types';
 import { PALETTE } from '../data/artDirection';
@@ -136,7 +137,9 @@ export class MarsaParkRideArena implements GameArena {
       const roof = new THREE.Mesh(new THREE.BoxGeometry(11, 0.35, 3.6), canopyMat);
       roof.position.set(cx, 3.15, -24.5);
       roof.castShadow = true;
-      this.root.add(roof);
+      const canopyDetail = streetDetail('shelter');
+      canopyDetail.position.set(cx, 0, roof.position.z);
+      this.root.add(roof, canopyDetail);
       for (const px of [cx - 4.6, cx + 4.6]) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 3.15, 8), postMat);
         post.position.set(px, 1.58, -24.5);

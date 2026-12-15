@@ -623,7 +623,7 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
       <div id="terranova-3d-host" style="position:relative;width:100%;height:260px;border-radius:14px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.16);background:radial-gradient(circle at 50% 35%, rgba(49,124,156,0.34), rgba(10,21,36,0.96));touch-action:none;cursor:grab;"></div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap;">
         <span style="font-size:11px;color:#b6c7d9;">Drag to rotate 3D preview</span>
-        <button type="button" class="btn-secondary" id="btn-terranova-stage-mode" style="padding:3px 9px;font-size:11px;display:${engine.saveData.useNewModels ? 'inline-flex' : 'none'};">👤 Preview on Student</button>
+        <button type="button" class="btn-secondary" id="btn-terranova-stage-mode" style="padding:3px 9px;font-size:11px;display:inline-flex;">👤 Preview on Student</button>
       </div>
 
       <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(12,26,44,0.85);border:1px solid rgba(255,255,255,0.12);">
@@ -793,7 +793,7 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
     }
   };
 
-  let showDetailedStage = Boolean(engine.saveData.useNewModels && DetailedModelManager.getInstance().hasModel(gear.id));
+  let showDetailedStage = DetailedModelManager.getInstance().hasModel(gear.id);
   const mountActiveStage = (): void => {
     disposePreview?.();
     disposePreview = null;

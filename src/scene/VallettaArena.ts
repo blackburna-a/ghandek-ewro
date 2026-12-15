@@ -1,3 +1,4 @@
+import { streetDetail } from './StreetDetail';
 import * as THREE from 'three';
 import type { ArenaObstacle, MapId } from '../types';
 import { PALETTE } from '../data/artDirection';
@@ -344,7 +345,7 @@ export class VallettaArena implements GameArena {
     basinWall.position.y = 0.32;
     basinWall.castShadow = true;
     basinWall.receiveShadow = true;
-    fountain.add(basinWall);
+    fountain.add(basinWall, streetDetail('triton'));
 
     const poolFloor = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 0.14, 40), poolFloorMat);
     poolFloor.position.y = 0.4;
@@ -1513,7 +1514,7 @@ export class VallettaArena implements GameArena {
     legL.position.set(-1.1, 0.22, 0);
     const legR = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.44, 12), mat);
     legR.position.set(1.1, 0.22, 0);
-    g.add(seat, legL, legR);
+    g.add(seat, legL, legR, streetDetail('stoneSeat'));
     this.root.add(g);
 
     const halfW = Math.abs(Math.cos(rotY)) * 1.6 + Math.abs(Math.sin(rotY)) * 0.48;

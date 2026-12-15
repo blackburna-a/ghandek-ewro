@@ -20,7 +20,6 @@ interface CachedModelEntry {
 export class DetailedModelManager {
   private static instance: DetailedModelManager | null = null;
 
-  private enabled = true;
   private loader: GLTFLoader | null = null;
   private cache = new Map<string, CachedModelEntry>();
   private inFlight = new Map<string, Promise<CachedModelEntry | null>>();
@@ -40,14 +39,6 @@ export class DetailedModelManager {
       DetailedModelManager.instance = new DetailedModelManager();
     }
     return DetailedModelManager.instance;
-  }
-
-  isEnabled(): boolean {
-    return this.enabled;
-  }
-
-  setEnabled(val: boolean): void {
-    this.enabled = Boolean(val);
   }
 
   hasModel(key: string): boolean {
@@ -300,8 +291,7 @@ export class DetailedModelManager {
   }
 
   /**
-   * Swaps all `img[data-model-key]` elements within `root` between detailed GLB
-   * 3D-rendered thumbnails (when enabled) and their classic `dataset.classicSrc` icons.
+   * Use detailed thumbnails when available and keep classic icons as a fallback.
    */
   hydrateDetailedModelImages(root: ParentNode): void {
     if (typeof document === 'undefined') return;
@@ -313,7 +303,7 @@ export class DetailedModelManager {
         img.dataset.classicSrc = img.getAttribute('src') ?? '';
       }
 
-      if (!this.enabled || !DETAILED_MODELS[key]) {
+      if (!DETAILED_MODELS[key]) {
         const classic = img.dataset.classicSrc;
         if (classic && img.getAttribute('src') !== classic) {
           img.setAttribute('src', classic);
@@ -332,7 +322,7 @@ export class DetailedModelManager {
       }
 
       void this.requestThumbnail(key).then((url) => {
-        if (!url || !img.isConnected || !this.enabled || img.dataset.modelKey !== key) return;
+        if (!url || !img.isConnected || img.dataset.modelKey !== key) return;
         img.src = url;
         img.classList.add('has-detailed-thumb');
       });

@@ -1,3 +1,5 @@
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import type {
   BeggarType,
@@ -193,17 +195,15 @@ function buildFacetedHead(
   const isFem = silhouette === 'female';
   const jawScale = isFem ? 0.86 : silhouette === 'stocky' ? 1.08 : 0.96;
 
-  const skull = makeTaperedPrism(0.28 * jawScale, 0.29, 0.21 * jawScale, 0.24, 0.29, skinMat, 8);
-  skull.position.y = 0.16;
-  const crownCap = makeTaperedPrism(0.18 * jawScale, 0.2, 0.28 * jawScale, 0.29, 0.075, skinMat, 8);
-  crownCap.position.y = 0.34;
-  const chin = makeTaperedPrism(0.21 * jawScale, 0.23, 0.12 * jawScale, 0.15, 0.065, skinMat, 6);
-  chin.position.y = 0.015;
-  head.add(skull, crownCap, chin);
+  const skull = new THREE.Mesh(sharedGeo('roundedHead:' + silhouette,
+    () => new RoundedBoxGeometry(.274 * jawScale, .30, .272, 2, .077)), skinMat);
+  skull.position.y = .142;
+  head.add(skull);
+  head.scale.set(1.76, 1.54, 1.68);
 
   const nose = makeTaperedPrism(0.03, 0.034, 0.048, 0.048, 0.072, skinMat, 4);
   nose.rotation.x = -0.2;
-  nose.position.set(0, 0.142, 0.132);
+  nose.position.set(0, 0.142, 0.144);
   head.add(nose);
 
   const earGeo = sharedGeo('ear', () => new THREE.CylinderGeometry(0.032, 0.026, 0.062, 5));
@@ -221,8 +221,8 @@ function buildFacetedHead(
     fs === 'cool'
       ? new THREE.BoxGeometry(0.032, 0.026, 0.02)
       : fs === 'happy'
-        ? new THREE.BoxGeometry(0.028, 0.048, 0.02)
-        : new THREE.BoxGeometry(0.026, 0.042, 0.02)
+        ? new THREE.SphereGeometry(1,10,7).scale(.018,.026,.014)
+        : new THREE.SphereGeometry(1,10,7).scale(.017,.023,.014)
   );
   const browMat = flatMat(faceOpts.hairColor ?? 0x2a1f18, { roughness: 0.85 });
   const browGeo = sharedGeo('brow', () => new THREE.BoxGeometry(0.052, 0.018, 0.022));
@@ -233,13 +233,16 @@ function buildFacetedHead(
 
   for (const sx of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeo, eyeMat);
-    eye.position.set(sx * 0.054, fs === 'cool' ? 0.172 : 0.175, 0.126);
+    eye.position.set(sx * 0.054, fs === 'cool' ? 0.172 : 0.175, 0.138);
     head.add(eye);
+    const glint = new THREE.Mesh(sharedGeo('eyeGlint', () => new THREE.SphereGeometry(.0055,6,4)), flatMat(0xfff8de));
+    glint.position.copy(eye.position).add(new THREE.Vector3(-.005,.006,.011));
+    head.add(glint);
 
     const brow = new THREE.Mesh(browGeo, browMat);
     const browY = fs === 'happy' ? 0.226 : fs === 'cheeky' && sx > 0 ? 0.23 : fs === 'cool' ? 0.208 : 0.218;
     const tilt = fs === 'cheeky' && faceOpts.browAngle === undefined ? (sx > 0 ? 0.22 : -0.18) : sx * baseBrow;
-    brow.position.set(sx * 0.056, browY, 0.128);
+    brow.position.set(sx * 0.056, browY, 0.137);
     brow.rotation.z = tilt;
     head.add(brow);
   }
@@ -247,17 +250,17 @@ function buildFacetedHead(
   if (fs === 'happy' || fs === 'cheeky' || fs === 'cool') {
     const mouthMat = flatMat(0x522828, { roughness: 0.7 });
     if (fs === 'happy') {
-      const smile = new THREE.Mesh(sharedGeo('mouthHappy', () => new THREE.BoxGeometry(0.072, 0.02, 0.016)), mouthMat);
-      smile.position.set(0, 0.072, 0.128);
+      const smile = new THREE.Mesh(sharedGeo('mouthHappy', () => new THREE.TorusGeometry(.04,.006,5,12,1.9).rotateZ(-Math.PI/2-.95)), mouthMat);
+      smile.position.set(0, 0.112, 0.139);
       head.add(smile);
     } else if (fs === 'cheeky') {
       const smirk = new THREE.Mesh(sharedGeo('mouthCheeky', () => new THREE.BoxGeometry(0.058, 0.016, 0.016)), mouthMat);
-      smirk.position.set(0.014, 0.074, 0.128);
+      smirk.position.set(0.014, 0.074, 0.138);
       smirk.rotation.z = 0.24;
       head.add(smirk);
     } else {
       const coolLine = new THREE.Mesh(sharedGeo('mouthCool', () => new THREE.BoxGeometry(0.052, 0.012, 0.015)), mouthMat);
-      coolLine.position.set(0, 0.07, 0.128);
+      coolLine.position.set(0, 0.07, 0.138);
       head.add(coolLine);
     }
   }
@@ -266,16 +269,18 @@ function buildFacetedHead(
   if (fh !== 'none') {
     const fhMat = flatMat(faceOpts.hairColor ?? 0x261d17, { roughness: 0.88 });
     if (fh === 'stubble') {
-      const stub = makeTaperedPrism(0.215 * jawScale, 0.235, 0.13 * jawScale, 0.16, 0.075, fhMat, 6);
-      stub.position.set(0, 0.025, 0.008);
+      const stub = new THREE.Mesh(sharedGeo('stubble:'+silhouette, () =>
+        new RoundedBoxGeometry(.251*jawScale,.056,.254,2,.027)), fhMat);
+      stub.position.set(0, .023, .017);
       head.add(stub);
     } else if (fh === 'moustache') {
       const stache = makeTaperedPrism(0.11, 0.036, 0.135, 0.04, 0.03, fhMat, 6);
       stache.position.set(0, 0.095, 0.13);
       head.add(stache);
     } else if (fh === 'full_beard') {
-      const beard = makeTaperedPrism(0.22 * jawScale, 0.24, 0.13 * jawScale, 0.17, 0.115, fhMat, 6);
-      beard.position.set(0, 0.035, 0.014);
+      const beard = new THREE.Mesh(sharedGeo('beard:'+silhouette, () =>
+        new RoundedBoxGeometry(.268*jawScale,.103,.277,2,.043)), fhMat);
+      beard.position.set(0, .008, .016);
       const stache = makeTaperedPrism(0.12, 0.04, 0.14, 0.045, 0.032, fhMat, 6);
       stache.position.set(0, 0.098, 0.132);
       head.add(beard, stache);
@@ -284,82 +289,65 @@ function buildFacetedHead(
 }
 
 function buildLowPolyHair(
-  hairSocket: THREE.Group,
-  style: HairStyleId,
-  color: number,
-  hasFullHat: boolean
+  hairSocket: THREE.Group, style: HairStyleId, color: number, covered: boolean
 ): void {
-  const mat = flatMat(color, { roughness: 0.85 });
-
-  if (hasFullHat) {
-    // Low profile nape & bangs under hats so hair never pokes through crowns or headphones
-    const nape = makeTaperedPrism(0.265, 0.265, 0.235, 0.235, 0.095, mat, 8);
-    nape.position.set(0, 0.22, -0.028);
-    hairSocket.add(nape);
-    if (style === 'ponytail' || style === 'wavy') {
-      const tail = makeTaperedPrism(0.08, 0.08, 0.04, 0.05, 0.22, mat, 5);
-      tail.rotation.x = 0.44;
-      tail.position.set(0, 0.15, -0.175);
-      hairSocket.add(tail);
+  // Cache the silhouette only. Never bake a player's colour into shared geometry.
+  const geometry = sharedGeo('hair:' + style + ':' + covered, () => {
+    const pieces: THREE.BufferGeometry[] = [];
+    function lock(x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0, sweep = 0) {
+      const part = new THREE.SphereGeometry(1, 10, 7);
+      part.scale(w,h,d).rotateZ(tilt).rotateX(sweep).translate(x,y,z);
+      pieces.push(part);
     }
-    return;
-  }
-
-  const topCap = makeTaperedPrism(0.23, 0.24, 0.295, 0.305, 0.11, mat, 8);
-  topCap.position.set(0, 0.312, -0.008);
-  const backHair = makeTaperedPrism(0.285, 0.235, 0.235, 0.175, 0.17, mat, 6);
-  backHair.position.set(0, 0.19, -0.045);
-  hairSocket.add(topCap, backHair);
-
-  if (style === 'short') {
-    const bang = makeTaperedPrism(0.22, 0.09, 0.25, 0.08, 0.06, mat, 6);
-    bang.rotation.x = -0.2;
-    bang.position.set(0.02, 0.325, 0.10);
-    hairSocket.add(bang);
-  } else if (style === 'curly') {
-    const puffGeo = sharedGeo('curlPuff', () => new THREE.IcosahedronGeometry(0.095, 0));
-    for (const [cx, cy, cz, s] of [
-      [0, 0.365, 0.03, 1.1],
-      [-0.105, 0.335, 0.01, 0.95],
-      [0.105, 0.335, 0.01, 0.95],
-      [-0.08, 0.345, -0.08, 0.95],
-      [0.08, 0.345, -0.08, 0.95],
-    ]) {
-      const puff = new THREE.Mesh(puffGeo, mat);
-      puff.scale.setScalar(s);
-      puff.position.set(cx, cy, cz);
-      hairSocket.add(puff);
+    const sides = [-1,1];
+    // The scalp replaces the old skin-coloured crown, including under headwear.
+    lock(0,.272,-.009,.162,covered ? .057 : style === 'buzz' ? .067 : .093,.165);
+    lock(0,.206,-.096,.143,.11,.075);
+    if (style !== 'buzz' && style !== 'mohawk') {
+      for (const k of sides) lock(k*.118,.265,.074,.042,.041,.061);
     }
-  } else if (style === 'ponytail') {
-    const bun = makeTaperedPrism(0.09, 0.09, 0.05, 0.06, 0.24, mat, 6);
-    bun.rotation.x = 0.45;
-    bun.position.set(0, 0.2, -0.18);
-    hairSocket.add(bun);
-  } else if (style === 'wavy') {
-    for (const sx of [-1, 1]) {
-      const drape = makeTaperedPrism(0.09, 0.135, 0.06, 0.105, 0.27, mat, 5);
-      drape.position.set(sx * 0.145, 0.155, -0.015);
-      drape.rotation.z = sx * -0.12;
-      hairSocket.add(drape);
+    if (style === 'short') {
+      for (let j=-2;j<=2;j++) lock(j*.047,covered ? .275:.321,-.01,.058,covered ? .035:.065,.159-j*j*.009,-.38);
+      for (const k of sides) lock(.132*k,.225,.025,.02,.057,.058);
+    } else if (style === 'curly') {
+      for (let j=0;j<12;j++) {
+        const a=j*Math.PI/6;
+        lock(.135*Math.sin(a), (covered ? .247:.303)+.009*Math.cos(3*a), .131*Math.cos(a)-.014,.051,covered ? .044:.067,.05);
+      }
+      if (!covered) for (let j=-1;j<=1;j++) lock(j*.082,.353,0,.076,.065,.114);
+    } else if (style === 'ponytail') {
+      for (const k of sides) {
+        lock(.104*k,covered ? .252:.288,-.039,.056,covered ? .042:.079,.147,k*.19,.24);
+        lock(.134*k,.211,.066,.016,.068,.025,k*.09);
+      }
+      const y=covered ? .207:.307;
+      lock(0,y,-.171,.054,.053,.054);
+      lock(0,y-.042,-.231,.068,.102,.069,0,.53);
+      lock(.012,y-.153,-.26,.051,.095,.045,.18,-.21);
+    } else if (style === 'wavy') {
+      for (let j=-2;j<=2;j++) {
+        const z=-.158+.031*j*j;
+        lock(.076*j,.185,z,.063,.133,.066,.074*j);
+        lock(.082*j,.071,z+.024,.06,.092,.065,-.13*j);
+      }
+      for (const k of sides) lock(.141*k,.16,.052,.044,.116,.058,k*.17);
+    } else if (style === 'mohawk') {
+      for (let j=-2;j<=2;j++) lock(0,covered ? .264:.355-j*j*.012,j*.067-.025,.041,covered ? .048:.105,.047,0,j*.22);
+      lock(0,.164,-.17,.039,.096,.039);
+    } else if (style === 'afro') {
+      lock(0,covered ? .204:.321,-.054,.211,covered ? .109:.197,.196);
+      for (let j=0;j<10;j++) {
+        const a=j*Math.PI/5;
+        lock(.165*Math.sin(a),covered ? .206:.308,.152*Math.cos(a)-.053,.066,covered ? .074:.102,.069);
+      }
     }
-    const backDrape = makeTaperedPrism(0.25, 0.1, 0.20, 0.08, 0.25, mat, 6);
-    backDrape.position.set(0, 0.13, -0.125);
-    hairSocket.add(backDrape);
-  } else if (style === 'mohawk') {
-    for (let i = 0; i < 4; i++) {
-      const spike = makeTaperedPrism(0.02, 0.04, 0.06, 0.09, 0.14 - i * 0.012, mat, 4);
-      spike.position.set(0, 0.39 - i * 0.02, 0.09 - i * 0.065);
-      spike.rotation.x = -0.3 + i * 0.2;
-      hairSocket.add(spike);
-    }
-  } else if (style === 'afro') {
-    const crown = new THREE.Mesh(sharedGeo('afro', () => new THREE.IcosahedronGeometry(0.23, 1)), mat);
-    crown.scale.set(1.06, 0.94, 1.04);
-    crown.position.set(0, 0.30, -0.02);
-    hairSocket.add(crown);
-  } else if (style === 'buzz') {
-    topCap.scale.set(0.95, 0.72, 0.95);
-  }
+    const merged = mergeGeometries(pieces);
+    for (const part of pieces) part.dispose();
+    return merged;
+  });
+  const hair = new THREE.Mesh(geometry, flatMat(color, {roughness:.85}));
+  hair.name = 'hair:' + style;
+  hairSocket.add(hair);
 }
 
 // ============================================================================
@@ -403,14 +391,15 @@ function buildRigSkeleton(silhouette: BodySilhouette, colors: RigColors): Styliz
   const chestD = silhouette === 'stocky' ? 0.30 : silhouette === 'female' ? 0.22 : 0.24;
   const shoulderX = silhouette === 'stocky' ? 0.285 : silhouette === 'female' ? 0.205 : 0.25;
   const hipX = silhouette === 'stocky' ? 0.125 : silhouette === 'female' ? 0.095 : 0.105;
-  const armThick = silhouette === 'stocky' ? 0.105 : silhouette === 'female' ? 0.075 : 0.088;
-  const legThick = silhouette === 'stocky' ? 0.145 : silhouette === 'female' ? 0.105 : 0.12;
+  const armThick = 1.74 * (silhouette === 'stocky' ? 0.105 : silhouette === 'female' ? 0.075 : 0.088);
+  const legThick = 1.54 * (silhouette === 'stocky' ? 0.145 : silhouette === 'female' ? 0.105 : 0.12);
   const legLen = silhouette === 'hunched' ? 0.36 : 0.41;
   const baseHipY = legLen * 2 + 0.10;
 
   const hips = new THREE.Group();
   hips.position.y = baseHipY;
   bodyGroup.add(hips);
+  hips.scale.set(1.33, 1, 1.32);
 
   const pelvis = new THREE.Group();
   const pelvisMesh = makeTaperedPrism(waistW, 0.22, hipW, 0.23, 0.16, pantsMat, 8);
@@ -478,7 +467,9 @@ function buildRigSkeleton(silhouette: BodySilhouette, colors: RigColors): Styliz
     const shCap = new THREE.Mesh(shCapGeo, sleeveMat);
     const upperMesh = makeTaperedPrism(armThick, armThick, armThick * 0.84, armThick * 0.84, 0.26, sleeveMat, 6);
     upperMesh.position.y = -0.13;
-    upperArm.add(shCap, upperMesh);
+    const cuff = makeTaperedPrism(armThick*.91,armThick*.91,armThick*.9,armThick*.9,.033,accentMat,8);
+    cuff.position.y = -.235;
+    upperArm.add(shCap, upperMesh, cuff);
     shoulder.add(upperArm);
 
     const elbow = new THREE.Group();
@@ -496,7 +487,10 @@ function buildRigSkeleton(silhouette: BodySilhouette, colors: RigColors): Styliz
     hand.position.y = -0.24;
     const palm = makeTaperedPrism(armThick * 0.72, armThick * 0.62, armThick * 0.64, armThick * 0.54, 0.095, skinMat, 6);
     palm.position.y = -0.045;
-    hand.add(palm);
+    palm.scale.set(1.23,1.1,1.34);
+    const thumb = new THREE.Mesh(sharedGeo('thumb',()=>new THREE.SphereGeometry(.027,7,5)), skinMat);
+    thumb.position.set(-sx*.042,-.031,.037);
+    hand.add(palm, thumb);
     forearm.add(hand);
 
     return { shoulder, upperArm, elbow, forearm, hand };
@@ -542,7 +536,10 @@ function buildRigSkeleton(silhouette: BodySilhouette, colors: RigColors): Styliz
     shoeUpper.position.set(0, -0.04, 0.045);
     const sole = makeTaperedPrism(legThick * 0.96, legThick * 1.68, legThick * 0.96, legThick * 1.68, 0.032, soleMat, 6);
     sole.position.set(0, -0.084, 0.045);
-    foot.add(shoeUpper, sole);
+    const toe = new THREE.Mesh(sharedGeo('toe:'+legThick, () =>
+      new RoundedBoxGeometry(legThick*.92,.082,legThick*.86,1,.028)), shoeMat);
+    toe.position.set(0,-.033,.045+legThick*.4);
+    foot.add(shoeUpper, sole, toe);
     shin.add(foot);
 
     return { hipJoint, thigh, knee, shin, foot };
@@ -1091,7 +1088,7 @@ function attachProceduralWeapon(target: THREE.Group, classId: ClassId): void {
 function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
   const dmm = DetailedModelManager.getInstance();
   const wId = STUDENT_CLASSES[classId].startingWeapon;
-  if (!dmm.isEnabled() || !dmm.hasModel(wId)) {
+  if (!dmm.hasModel(wId)) {
     attachProceduralWeapon(weaponSocket, classId);
     return;
   }
@@ -1120,7 +1117,7 @@ function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
   attachProceduralWeapon(fallbackGroup, classId);
   weaponSocket.add(fallbackGroup);
   dmm.whenLoaded(wId, () => {
-    if (weaponSocket.userData.disposed || !dmm.isEnabled()) return;
+    if (weaponSocket.userData.disposed) return;
     const swap = dmm.cloneNormalizedSync(wId, targetSize);
     if (!swap) return;
     weaponSocket.remove(fallbackGroup);
@@ -1201,15 +1198,9 @@ export function createStylizedStudent(
     backpackSpec?.accentColor ?? accentColor
   );
 
-  const hasFullHat = Boolean(
-    hatSpec ||
-      classId === 'art' ||
-      classId === 'maritime' ||
-      classId === 'agriculture' ||
-      classId === 'ict' ||
-      classId === 'angler' ||
-      classId === 'construction'
-  );
+  const hasFullHat = hatSpec
+    ? !['headband', 'headphones'].includes(hatSpec.style)
+    : ['art', 'maritime', 'agriculture', 'angler', 'construction'].includes(classId);
   buildLowPolyHair(char.hairSocket, cust.hairStyle, cust.hairColor, hasFullHat);
 
   if (hatSpec) {
@@ -1426,7 +1417,7 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
   });
 
   const scaleMap: Partial<Record<BeggarType, number>> = {
-    swarmer: 0.86,
+    swarmer: 1.02,
     blocker: 1.12,
     boss_stinky: 1.38,
     boss_smoker: 1.42,
@@ -1445,6 +1436,8 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
   };
   char.baseScale = scaleMap[type] ?? 1.0;
   char.root.scale.setScalar(char.baseScale);
+  // Keep the visual height bonus independent of elite spawn scales and hitboxes.
+  char.bodyGroup.scale.set(1.11, 1.27, 1.11);
 
   // Archetype-specific attire, headgear & props (with zero-clipping offsets)
   if (isNanna) {
@@ -1727,6 +1720,9 @@ export function createStylizedBeggar(type: BeggarType, variant = 0): StylizedRig
   }
 
   animateStylizedCharacter(char, 'idle', 0);
+  if (!char.hairSocket.children.length) {
+    buildLowPolyHair(char.hairSocket, 'buzz', hairColor, char.hatSocket.children.length > 0);
+  }
   return char;
 }
 
@@ -1744,6 +1740,7 @@ export function createStylizedVendor(): StylizedRiggedCharacter {
     facialHair: 'moustache',
     hairColor: 0x1a1512,
   });
+  buildLowPolyHair(char.hairSocket, 'short', 0x1a1512, true);
   attachGearHat(char.hatSocket, 'straw_hat', 0xe5c485, PALETTE.TERRACOTTA);
   attachGearGlasses(char.glassesSocket, 'gold_shades', PALETTE.EURO_GOLD, 0x12151a);
   attachGearOutfitAndJewelry(
@@ -1783,6 +1780,7 @@ export function createStylizedFlowerSeller(): StylizedRiggedCharacter {
     facialHair: 'moustache',
     hairColor: 0xc9cdd4,
   });
+  buildLowPolyHair(char.hairSocket, 'short', 0xc9cdd4, true);
   attachGearHat(char.hatSocket, 'flat_cap', 0x3b3d44, 0x1e2026);
 
   const tie = new THREE.Mesh(

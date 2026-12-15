@@ -142,7 +142,7 @@ export function buildPickupVisualMesh(
   }
 ): THREE.Object3D {
   const dmm = DetailedModelManager.getInstance();
-  const useDetailed = dmm.isEnabled() && dmm.hasModel(kind);
+  const useDetailed = dmm.hasModel(kind);
   const sharedGeoSet = new Set<THREE.BufferGeometry>();
   if (shared?.xpGeo) sharedGeoSet.add(shared.xpGeo);
   if (shared?.pastizziGeo) sharedGeoSet.add(shared.pastizziGeo);
@@ -178,7 +178,7 @@ export function buildPickupVisualMesh(
       const fb = buildFallback();
       container.add(fb);
       dmm.whenLoaded('xp', () => {
-        if (container.userData.disposed || !dmm.isEnabled()) return;
+        if (container.userData.disposed) return;
         const swap = dmm.cloneNormalizedSync('xp', targetSize);
         if (!swap) return;
         swap.position.y -= targetSize * 0.35;
@@ -221,7 +221,7 @@ export function buildPickupVisualMesh(
       const fb = buildFallback();
       container.add(fb);
       dmm.whenLoaded('euro', () => {
-        if (container.userData.disposed || !dmm.isEnabled()) return;
+        if (container.userData.disposed) return;
         const swap = dmm.cloneNormalizedSync('euro', targetSize);
         if (!swap) return;
         swap.position.y -= 0.15;
@@ -463,7 +463,7 @@ export function buildPickupVisualMesh(
     } else {
       attachProceduralSpecial(propGroup);
       dmm.whenLoaded(kind, () => {
-        if (root.userData.disposed || !dmm.isEnabled()) return;
+        if (root.userData.disposed) return;
         const swap = dmm.cloneNormalizedSync(kind, targetSize);
         if (!swap) return;
         const prevChildren = [...propGroup.children];

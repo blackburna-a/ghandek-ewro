@@ -1,3 +1,4 @@
+import { streetDetail } from './StreetDetail';
 import * as THREE from 'three';
 import { PALETTE, createStylizedMaterial } from '../data/artDirection';
 import type { ArenaObstacle, MapId } from '../types';
@@ -336,7 +337,9 @@ export class RahalGdidArena implements GameArena {
     fountainWater.position.set(-14, 0.46, -4);
     const spirePed = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.9, 3.4, 8), stoneTrim);
     spirePed.position.set(-14, 2.1, -4);
-    this.root.add(fountainBase, fountainWater, spirePed);
+    const trim = streetDetail('piazza');
+    trim.position.set(fountainBase.position.x, 0, fountainBase.position.z);
+    this.root.add(fountainBase, fountainWater, spirePed, trim);
     this.staticObstacles.push({
       kind: 'circle',
       x: -14,
@@ -364,7 +367,7 @@ export class RahalGdidArena implements GameArena {
       legL.position.set(-1.1, 0.25, 0);
       const legR = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.5, 0.7), stoneTrim);
       legR.position.set(1.1, 0.25, 0);
-      bench.add(seat, back, legL, legR);
+      bench.add(seat, back, legL, legR, streetDetail('bench'));
       bench.position.set(bx, 0, bz);
       bench.rotation.y = rot;
       this.root.add(bench);

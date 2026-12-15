@@ -462,10 +462,6 @@ export function renderSettingsModal(
             <span>Default Night Mode</span>
             <button type="button" class="btn-secondary" id="btn-settings-night">${engine.nightMode ? '🌙 ON' : '☀️ OFF'}</button>
           </div>
-          <div class="settings-row">
-            <span>Use New Detailed Models</span>
-            <button type="button" class="btn-secondary" id="btn-settings-new-models">${save.useNewModels ? '✨ ON' : 'OFF'}</button>
-          </div>
           <div class="opacity-slider-box" style="margin-top:4px">
             <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;color:#b6c7d9;margin-bottom:4px">
               <span>Player Effect Opacity</span>
@@ -548,10 +544,6 @@ export function renderSettingsModal(
   modal.querySelector('#btn-settings-night')?.addEventListener('click', () => {
     engine.sound.playMenuClick();
     engine.setNightMode(!engine.nightMode);
-  });
-  modal.querySelector('#btn-settings-new-models')?.addEventListener('click', () => {
-    engine.toggleUseNewModels();
-    callbacks.onRefresh();
   });
   const opSlider = modal.querySelector('#range-settings-opacity') as HTMLInputElement | null;
   const opLabel = modal.querySelector('#lbl-settings-opacity');

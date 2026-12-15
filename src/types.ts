@@ -741,7 +741,6 @@ export interface SaveData {
   gameSpeed: 1 | 2 | 3 | 4 | 5;
   effectOpacity: number;
   nightMode: boolean;
-  useNewModels: boolean;
   selectedMap: MapId;
   unlockedMaps: MapId[];
   swapTouchControls: boolean;

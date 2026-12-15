@@ -6,14 +6,24 @@ export interface ChangelogEntry {
   highlights: string[];
 }
 
-export const LATEST_VERSION = 'v2.6';
+export const LATEST_VERSION = 'v2.7';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: LATEST_VERSION,
+    dateLabel: '15 Dec 2026',
+    title: 'Characters & Street Details',
+    badge: 'LATEST',
+    highlights: [
+      'Remodelled characters, made enemies taller and updated all seven hairstyles with full hair colouring.',
+      'Detailed item models are now always on. Benches, fountains and bus shelters have new detailing.',
+      'Refreshed the Malta home screen and Mowbajl animations. Fixed the Customise preview resizing on mobile.',
+    ],
+  },
   {
     version: 'v2.6',
     dateLabel: '13 Dec 2026',
     title: 'Roguelike Depth & Polish Patch',
-    badge: 'LATEST',
     highlights: [
       'Added Transport Malta checkpoint contraband deals and live mid-run Tal-Linja delay mini-objectives.',
       'Expanded item family synergies with four-piece capstone bonuses and Class Mastery progression perks.',
@@ -22,7 +32,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'Added a co-op-only old man selling roses who offers a massive party-wide blessing at a steep cost.',
       'Added L-Aħħar Ċans and Ħajja Żejda survival upgrades to the Level Up menu.',
       'Added two Għal pjaċir dodge-survival modes featuring escalating boss waves of giant fish and towering skyscrapers, passive-only upgrades, and unlockable Angler & Construction Worker classes.',
-      'Reworked 224 pickups, weapons, relics, dishes, gear, tickets & upgrade models in 3D, toggleable via "Use new models" on the main menu.',
+      'Reworked 224 pickups, weapons, relics, dishes, gear, tickets & upgrade models in 3D.',
       'Fixed timed boss extraction pacing, dish selection live sync, and mobile portrait touch button spacing.',
     ],
   },
@@ -30,7 +40,6 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     version: 'v2.5',
     dateLabel: '13 Dec 2026',
     title: 'Mowbajl Overhaul, Park & Ride & Game Modes',
-    badge: 'LATEST',
     highlights: [
       'Added the Marsa Park & Ride bus terminal arena alongside map-by-map campaign progression.',
       'Introduced selectable game modes per map including the brisk Qiegħed/a Tard rush.',

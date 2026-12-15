@@ -4585,57 +4585,8 @@ body.is-touch .hud-bottom {
   transition: width 0.12s linear;
 }
 
-.model-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1.5px solid rgba(255, 255, 255, 0.24);
-  background: rgba(12, 24, 38, 0.84);
-  color: #cddbeb;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
-  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
-}
-
-.model-toggle-btn:hover {
-  transform: translateY(-2px);
-  border-color: rgba(223, 175, 57, 0.72);
-  color: #fff6dc;
-}
-
-.model-toggle-btn.is-on {
-  border-color: #4cc9a7;
-  background: linear-gradient(135deg, rgba(22, 62, 58, 0.92), rgba(14, 32, 48, 0.94));
-  color: #e6fff9;
-}
-
-.model-toggle-pill {
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 0.04em;
-  background: rgba(255, 255, 255, 0.14);
-  color: #b6c7d9;
-}
-
-.model-toggle-btn.is-on .model-toggle-pill {
-  background: #4cc9a7;
-  color: #0b2024;
-}
-
 .detailed-only-thumb {
-  display: none;
   object-fit: contain;
-}
-
-body.use-new-models .detailed-only-thumb {
   display: block;
 }
 
