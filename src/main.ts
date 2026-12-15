@@ -1,4 +1,5 @@
 import './styles.css';
+import './home.css';
 import { GameEngine } from './game/GameEngine';
 import { UIController } from './ui/UIController';
 

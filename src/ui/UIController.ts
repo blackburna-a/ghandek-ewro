@@ -489,6 +489,8 @@ export class UIController {
 
     this.closeHudTooltips();
     this.closeInspectorModal();
+    this.uiRoot.classList.toggle('phone-stays', Boolean(this.uiRoot.querySelector('.mowbajl')));
+    this.uiRoot.classList.toggle('app-stays', Boolean(this.uiRoot.querySelector('.phone-app-shell')));
     this.uiRoot.innerHTML = '';
     this.minimapCanvas = null;
     this.hudHpFill = null;
@@ -672,11 +674,32 @@ export class UIController {
       );
     });
 
-    const closeModal = () => {
+    const finishClose = () => {
       this.engine.sound.playMenuClick();
       this.titleModal = 'none';
       this.resetConfirmPending = false;
       this.renderState('TITLE');
+    };
+
+    const closeModal = () => {
+      const phone = this.uiRoot.querySelector<HTMLElement>('.mowbajl');
+      if (!phone || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        finishClose();
+        return;
+      }
+      if (phone.inert) return;
+      phone.inert = true;
+      phone
+        .animate(
+          [
+            { transform: 'translateY(0)' },
+            { transform: 'translateY(110vh) rotate(5deg)', opacity: 0 },
+          ],
+          { duration: 255, easing: 'cubic-bezier(.55,0,.9,.42)', fill: 'forwards' }
+        )
+        .onfinish = () => {
+          if (phone.isConnected) finishClose();
+        };
     };
 
     const backToPhoneHome = () => {
@@ -725,7 +748,6 @@ export class UIController {
           },
           onToggleMute: () => {
             this.engine.toggleMute();
-            this.renderState('TITLE');
           },
           onOpenPlay: () => {
             this.menuTab = 'play';

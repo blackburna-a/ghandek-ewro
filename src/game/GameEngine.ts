@@ -349,6 +349,7 @@ export class GameEngine {
     this.maltaDiorama.setNightMode(this.nightMode);
     document.body.classList.toggle('night-mode', this.nightMode);
     this.scene.add(this.maltaDiorama.root);
+    this.applyDioramaAtmosphere(this.nightMode);
 
     this.activeArena = this.getOrCreateArena('valletta');
     void AssetRegistry.getInstance().preloadAll();
@@ -1232,6 +1233,12 @@ export class GameEngine {
   }
 
   private applyArenaAtmosphere(isNight: boolean, weather: WeatherEventKind = 'none'): void {
+    this.sunLight.position.set(28, 44, 22);
+    Object.assign(this.sunLight.shadow.camera, { left: -85, right: 85, top: 140, bottom: -115, near: 4, far: 220 });
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0;
+    this.warmRimLight.position.set(55, 22, -75);
     document.body.classList.toggle('night-mode', isNight);
     if (weather === 'powercut' && isNight) {
       this.activeArena.setNightMode(false);
@@ -1311,26 +1318,32 @@ export class GameEngine {
   }
 
   private applyDioramaAtmosphere(isNight: boolean): void {
+    this.sunLight.position.set(16, 19, -28);
+    Object.assign(this.sunLight.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 1, far: 78 });
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.sunLight.shadow.normalBias = 0.018;
+    this.sunLight.shadow.bias = -0.00016;
+    this.warmRimLight.position.set(-32, 14, 24);
     if (isNight) {
       this.scene.background = new THREE.Color(0x10213d);
-      this.scene.fog = new THREE.Fog(0x132647, 115, 560);
+      this.scene.fog = new THREE.Fog(0x1a3459, 56, 192);
       this.hemiLight.intensity = 0.86;
       this.hemiLight.color.setHex(0x8db6ff);
       this.hemiLight.groundColor.setHex(0x324766);
-      this.sunLight.intensity = 1.08;
+      this.sunLight.intensity = 1.1;
       this.sunLight.color.setHex(0xc2dcff);
-      this.warmRimLight.intensity = 0.58;
+      this.warmRimLight.intensity = 0.25;
       this.playerNightLight.intensity = 0;
-      this.renderer.toneMappingExposure = 1.18;
+      this.renderer.toneMappingExposure = 1.08;
     } else {
       this.scene.background = new THREE.Color(0xcce7f7);
-      this.scene.fog = new THREE.Fog(0xd0e9f7, 95, 500);
-      this.hemiLight.intensity = 0.85;
-      this.hemiLight.color.setHex(0xfff6dc);
-      this.hemiLight.groundColor.setHex(0x3b6e8c);
-      this.sunLight.intensity = 1.55;
-      this.sunLight.color.setHex(0xfff1cc);
-      this.warmRimLight.intensity = 0.55;
+      this.scene.fog = new THREE.Fog(0x8db4c5, 65, 217);
+      this.hemiLight.intensity = 1.22;
+      this.hemiLight.color.setHex(0xc1e1ff);
+      this.hemiLight.groundColor.setHex(0x87644a);
+      this.sunLight.intensity = 2.94;
+      this.sunLight.color.setHex(0xffdfaa);
+      this.warmRimLight.intensity = 0.87;
       this.playerNightLight.intensity = 0;
       this.renderer.toneMappingExposure = 1.08;
     }
@@ -2932,8 +2945,16 @@ export class GameEngine {
             ? new THREE.Vector3(-2.4, 0.85, -1.5)
             : new THREE.Vector3(1.6, 0.9, -1.3);
 
-      this.camera.position.lerp(targetCamPos, Math.min(1, dt * 3.0));
-      this.cameraLookCurrent.lerp(targetLook, Math.min(1, dt * 3.0));
+      if (this.state === 'TITLE') {
+        this.maltaDiorama.titleFrame(aspect, targetLook, targetCamPos);
+        targetCamPos.y += swayY * 0.35;
+        if (this.titleSwayTime < 0.12) {
+          this.camera.position.copy(targetCamPos);
+          this.cameraLookCurrent.copy(targetLook);
+        }
+      }
+      this.camera.position.lerp(targetCamPos, Math.min(1, dt * (this.dioramaDragActive ? 15 : 5)));
+      this.cameraLookCurrent.lerp(targetLook, Math.min(1, dt * (this.dioramaDragActive ? 15 : 5)));
       this.camera.lookAt(this.cameraLookCurrent);
       return;
     }
@@ -3630,7 +3651,7 @@ export class GameEngine {
         }
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
-          this.openPlayMenu();
+          document.getElementById('btn-title-play')?.click();
         }
         return;
       }
@@ -3832,7 +3853,7 @@ export class GameEngine {
       if (this.state !== 'TITLE' && this.state !== 'MENU' && this.state !== 'MAP_SELECT') return false;
       const el = target as HTMLElement | null;
       if (!el) return true;
-      if (el.closest('.menu-panel, .map-info-card, .help-modal-overlay, .scratch-modal-overlay, .modal-box, button, input, a, .pill-badge, .help-fab, .bottom-left-euro-pill')) {
+      if (el.closest('.phone-backdrop, .menu-panel, .map-info-card, .help-modal-overlay, .scratch-modal-overlay, .modal-box, button, input, a, .pill-badge, .help-fab, .bottom-left-euro-pill')) {
         return false;
       }
       return true;
@@ -3847,7 +3868,7 @@ export class GameEngine {
         this.dioramaDragDist += Math.abs(dx);
         const deltaYaw = dx * 0.0055;
         this.maltaDiorama.rotateManual(deltaYaw);
-        this.dioramaAngularVel = deltaYaw / 0.016;
+        this.dioramaAngularVel = THREE.MathUtils.clamp(deltaYaw / 0.016, -1.7, 1.7);
         return;
       }
       if (this.state === 'MAP_SELECT') {
@@ -3962,7 +3983,7 @@ export class GameEngine {
           this.dioramaDragDist += Math.abs(dx);
           const deltaYaw = dx * 0.0065;
           this.maltaDiorama.rotateManual(deltaYaw);
-          this.dioramaAngularVel = deltaYaw / 0.016;
+          this.dioramaAngularVel = THREE.MathUtils.clamp(deltaYaw / 0.016, -1.7, 1.7);
           return;
         }
         if (e.touches.length === 2 && this.state === 'PLAYING') {

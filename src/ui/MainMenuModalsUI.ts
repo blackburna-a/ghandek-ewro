@@ -1,6 +1,6 @@
+import { art } from './menuIcons';
 import { CHANGELOG_ENTRIES, LATEST_VERSION } from '../data/changelog';
 import { BEGGARS } from '../data/beggars';
-import { STUDENT_CLASSES } from '../data/config';
 import { GEAR_CATALOG } from '../data/items';
 import { hydrateDetailedModelImages } from '../assets/DetailedModelManager';
 import type { GameEngine } from '../game/GameEngine';
@@ -177,7 +177,6 @@ export function renderPhoneHomeModal(
   }
 ): void {
   const save = engine.saveData;
-  const clsName = STUDENT_CLASSES[engine.selectedClass]?.name.replace(' Student', '') ?? 'Student';
 
   const badgeFor = (id: PhoneAppId): number => {
     if (id === 'gamble') return badges.gambleCount;
@@ -186,14 +185,14 @@ export function renderPhoneHomeModal(
     return 0;
   };
 
-  const appsHtml = PHONE_APP_ORDER.map((id) => {
+  const appsHtml = PHONE_APP_ORDER.map((id, i) => {
     const app = PHONE_APP_META[id];
     const b = badgeFor(id);
     const visual = app.iconImg
-      ? `<img src="${app.iconImg}" alt="${esc(app.label)}" class="phone-app-img" />`
-      : `<span>${app.icon}</span>`;
+      ? `<img src="${app.iconImg}" alt="" class="phone-app-img" />`
+      : `${art[id]}`;
     return `
-      <button type="button" class="phone-app-tile" data-phone-app="${id}" title="${esc(app.subtitle)}">
+      <button type="button" class="phone-app-tile" style="--i:${i}" data-phone-app="${id}" title="${esc(app.subtitle)}">
         <div class="phone-app-squircle" style="background:${app.bg}">
           ${visual}
           ${b > 0 ? `<span class="phone-app-badge">${b}</span>` : ''}
@@ -206,17 +205,17 @@ export function renderPhoneHomeModal(
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-overlay title-modal-overlay phone-backdrop ui-interactive';
   backdrop.innerHTML = `
-    <div class="phone-shell" role="dialog" aria-label="Student Mowbajl Menu">
+    <div class="phone-shell mowbajl" aria-modal="true" role="dialog" aria-label="Student Mowbajl Menu">
       <div class="phone-status-bar">
-        <span>MELITA 5G</span>
+        <span>${getPhoneClockText()}</span>
         <div class="phone-notch" aria-hidden="true"><span></span></div>
-        <span>${getPhoneClockText()} • ${save.muted ? '🔇' : '🔊'} 88%</span>
+        <span class="reception">${art.signal} 5G ${art.battery}</span>
       </div>
 
       <div class="phone-wallet-card">
         <div>
-          <div class="phone-wallet-kicker">MCAST DIGITAL ID • ${esc(clsName)}</div>
-          <div class="phone-wallet-bal">${save.stipendju.toLocaleString('en-US')} 🎓 <span class="phone-wallet-sub">Stipendju</span></div>
+          <div class="phone-wallet-kicker">Stipendju</div>
+          <div class="phone-wallet-bal">${save.stipendju.toLocaleString('en-US')} ${art.school}</div>
         </div>
         <div class="phone-wallet-meta">
           <span>Best Score</span>
@@ -224,23 +223,25 @@ export function renderPhoneHomeModal(
         </div>
       </div>
 
-      <div class="phone-app-grid">${appsHtml}</div>
+      <div class="phone-app-grid">${appsHtml}
+        <button type="button" class="phone-app-tile" style="--i:15" id="btn-phone-settings" title="Game Settings">
+          <div class="phone-app-squircle" style="background:linear-gradient(145deg,#8899b8,#354363)">${art.settings}</div>
+          <span class="phone-app-label">Settings</span>
+        </button>
+      </div>
 
       <div class="phone-dock">
         <button type="button" class="phone-dock-btn ${save.muted ? 'is-muted' : ''}" id="btn-phone-mute" title="Toggle Audio">
-          <span>${save.muted ? '🔇' : '🔊'}</span>
+          <span>${save.muted ? art.silent : art.sound}</span>
           <small>${save.muted ? 'Muted' : 'Audio'}</small>
         </button>
-        <button type="button" class="phone-dock-btn" id="btn-phone-settings" title="Game Settings">
-          <span>⚙️</span>
-          <small>Settings</small>
-        </button>
+
         <button type="button" class="phone-dock-btn is-home" id="btn-phone-putaway" title="Put Away Mowbajl (Esc)">
-          <span>📱</span>
+          <span>${art.down}</span>
           <small>Close</small>
         </button>
         <button type="button" class="phone-dock-btn is-play" id="btn-phone-play" title="Start Commute">
-          <span>🚌</span>
+          <span>${art.play}</span>
           <small>Play</small>
         </button>
       </div>
@@ -248,6 +249,35 @@ export function renderPhoneHomeModal(
     </div>
   `;
   uiRoot.appendChild(backdrop);
+
+  const handset = backdrop.querySelector<HTMLElement>('.mowbajl')!;
+  const handle = handset.querySelector<HTMLElement>('.phone-home-bar')!;
+  let start = 0;
+  handle.onpointerdown = (e) => {
+    start = e.clientY;
+    handle.setPointerCapture(e.pointerId);
+  };
+  handle.onpointermove = (e) => {
+    if (handle.hasPointerCapture(e.pointerId) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      handset.style.translate = '0 ' + Math.max(0, e.clientY - start) * 0.65 + 'px';
+    }
+  };
+  handle.onpointerup = (e) => {
+    handset.style.translate = '';
+    if (e.clientY - start > 44 || Math.abs(e.clientY - start) < 6) callbacks.onClose();
+  };
+  handle.onpointercancel = () => {
+    handset.style.translate = '';
+  };
+  handset.querySelector<HTMLElement>('.phone-app-tile')?.focus({ preventScroll: true });
+  handset.addEventListener('keydown', (e) => {
+    const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: 4, ArrowUp: -4 };
+    if (!(e.key in moves)) return;
+    e.preventDefault();
+    const buttons = Array.from(handset.querySelectorAll('button'));
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[(i + moves[e.key] + buttons.length) % buttons.length].focus();
+  });
 
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) callbacks.onClose();
@@ -259,6 +289,14 @@ export function renderPhoneHomeModal(
   backdrop.querySelectorAll('[data-phone-app]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const appId = (btn as HTMLElement).dataset.phoneApp as PhoneAppId | undefined;
+      const rect = btn.getBoundingClientRect();
+      uiRoot.style.setProperty(
+        '--launch',
+        ((rect.left + rect.width / 2) / innerWidth) * 100 +
+          '% ' +
+          ((rect.top + rect.height / 2) / innerHeight) * 100 +
+          '%'
+      );
       if (appId) callbacks.onOpenApp(appId);
     });
   });

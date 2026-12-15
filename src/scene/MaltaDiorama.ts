@@ -1,3 +1,4 @@
+import { coastalLight, villages } from './Harbour';
 import * as THREE from 'three';
 import type { MapId } from '../types';
 import { PALETTE } from '../data/artDirection';
@@ -166,11 +167,23 @@ export class MaltaDiorama {
   private nightMode = false;
   private elapsed = 0;
 
+  private updateCoast: ReturnType<typeof coastalLight>;
+  private lightWindows: ReturnType<typeof villages>;
   constructor() {
     this.buildSkyAndSun();
     this.buildInfiniteOcean();
     this.buildDistantCountries();
     this.buildIslands();
+    this.islandGroup.rotation.y = innerHeight>innerWidth ? -1.28 : -.47;
+    this.updateCoast = coastalLight(this.seaMat, (x,z)=>{
+      let sd=-5;
+      for(const isl of this.islandsData){
+        if(x<isl.minX-4 || x>isl.maxX+4 || z<isl.minZ-4 || z>isl.maxZ+4)continue;
+        sd=Math.max(sd,this.computeSignedDistance(x,z,isl.contour));
+      }
+      return sd;
+    });
+    this.lightWindows = villages(this.islandGroup,(x,z)=>this.sampleIslandHeight(x,z));
     this.buildLandmarks();
     this.buildCityLights();
     this.buildMapBeacons();
@@ -193,6 +206,22 @@ export class MaltaDiorama {
     });
     const skyDome = new THREE.Mesh(skyGeo, this.skyDomeMat);
     skyDome.rotation.y = Math.PI * 0.25;
+    const skyNight={value:0};
+    skyDome.onBeforeRender=()=>{skyNight.value=Number(this.nightMode)};
+    this.skyDomeMat.onBeforeCompile = shader => {
+      shader.uniforms.skyNight=skyNight;
+      shader.vertexShader = 'varying vec3 skyPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n skyPos=(modelMatrix*vec4(position,1.)).xyz;');
+      shader.fragmentShader = 'uniform float skyNight; varying vec3 skyPos;\n'+shader.fragmentShader.replace('#include <map_fragment>', `
+        #include <map_fragment>
+        vec3 ray=normalize(skyPos-cameraPosition);
+        float h=clamp(ray.y,0.,1.);
+        float glow=distance(ray,normalize(vec3(.24,.065,-1.)));
+        vec3 sky=mix(vec3(1.,.74,.5),vec3(.033,.41,1.22),smoothstep(.0,.098,h));
+        sky=mix(sky,vec3(.038,.24,.81),smoothstep(.2,.62,h));
+        sky+=vec3(1.,.58,.18)*(.19/(.088+glow*4.));
+        diffuseColor.rgb=mix(sky,mix(vec3(.015,.043,.114),diffuseColor.rgb,smoothstep(.0,.117,h)),skyNight);
+      `);
+    };
     this.root.add(skyDome);
 
     const sunTex = getSunGlowTexture();
@@ -207,8 +236,8 @@ export class MaltaDiorama {
         depthWrite: false,
       })
     );
-    this.sunHalo.position.set(240, 145, -520);
-    this.sunHalo.scale.set(210, 210, 1);
+    this.sunHalo.position.set(121, 34, -520);
+    this.sunHalo.scale.set(143, 143, 1);
     this.root.add(this.sunHalo);
 
     this.sunCore = new THREE.Sprite(
@@ -222,7 +251,7 @@ export class MaltaDiorama {
         depthWrite: false,
       })
     );
-    this.sunCore.position.set(240, 145, -520);
+    this.sunCore.position.set(121, 34, -520);
     this.sunCore.scale.set(46, 46, 1);
     this.root.add(this.sunCore);
 
@@ -238,7 +267,7 @@ export class MaltaDiorama {
         depthWrite: false,
       })
     );
-    this.moonHalo.position.set(240, 165, -520);
+    this.moonHalo.position.set(121, 34, -520);
     this.moonHalo.scale.set(140, 140, 1);
     this.moonHalo.visible = false;
     this.root.add(this.moonHalo);
@@ -254,7 +283,7 @@ export class MaltaDiorama {
         depthWrite: false,
       })
     );
-    this.moonCore.position.set(240, 165, -520);
+    this.moonCore.position.set(121, 34, -520);
     this.moonCore.scale.set(32, 32, 1);
     this.moonCore.visible = false;
     this.root.add(this.moonCore);
@@ -324,7 +353,7 @@ export class MaltaDiorama {
     const sunDirAngle = Math.atan2(240, -520);
     this.sunGlintMesh.rotation.y = -sunDirAngle;
     this.sunGlintMesh.position.set(106, -0.3, -230);
-    this.root.add(this.sunGlintMesh);
+    this.sunGlintMesh.visible = false;
   }
 
   private buildInfiniteOcean(): void {
@@ -365,8 +394,8 @@ export class MaltaDiorama {
         const b = a + 1;
         const c = (rIdx + 1) * ringStride + s;
         const d = c + 1;
-        indices.push(a, c, b);
-        indices.push(b, c, d);
+        indices.push(a, b, c);
+        indices.push(b, d, c);
       }
     }
 
@@ -396,8 +425,8 @@ export class MaltaDiorama {
     this.seaMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: this.seaTex,
-      roughness: 0.24,
-      metalness: 0.2,
+      roughness: 0.52,
+      metalness: 0.02,
       flatShading: false,
     });
     this.seaMesh = new THREE.Mesh(seaGeo, this.seaMat);
@@ -457,7 +486,7 @@ export class MaltaDiorama {
     }
     this.distantNightLightsGroup.visible = false;
     backdropGroup.add(this.distantNightLightsGroup);
-    this.root.add(backdropGroup);
+    backdropGroup.scale.set(1.7,.39,1.7);this.root.add(backdropGroup);
 
     // Distant Tunisian / North African Atlas coast silhouette to the South-Southwest
     const tunisiaGroup = new THREE.Group();
@@ -642,8 +671,8 @@ export class MaltaDiorama {
     const colTurq = new THREE.Color(0x35c8be);
     const colWetRock = new THREE.Color(0xccb17e);
     const colCliff = new THREE.Color(0xe8ce92);
-    const colOlive = new THREE.Color(0x7ea055);
-    const colSage = new THREE.Color(0xa4b26d);
+    const colOlive = new THREE.Color(0x629536);
+    const colSage = new THREE.Color(0x96b55e);
     const colOchre = new THREE.Color(0xd6c08a);
     const colSummit = new THREE.Color(0xe4d5a8);
     const outCol = new THREE.Color();
@@ -672,6 +701,14 @@ export class MaltaDiorama {
         }
       }
 
+      // Small, irregular fields with sun-bleached limestone boundaries.
+      if (ny>.84 && sd>.51) {
+        const u=(vx*.92+vz*.35)*2.21+.13*Math.sin(vz*2);
+        const v=(vz*.92-vx*.35)*2.83+.18*Math.cos(vx);
+        const patch=Math.sin(Math.floor(u)*12.81+Math.floor(v)*73.15);
+        outCol.lerp(patch>0?colOlive:colOchre,.34*Math.abs(patch));
+        if (Math.abs(u-Math.round(u))<.055 || Math.abs(v-Math.round(v))<.048) outCol.lerp(colCliff,.27);
+      }
       colors[i * 3] = outCol.r;
       colors[i * 3 + 1] = outCol.g;
       colors[i * 3 + 2] = outCol.b;
@@ -773,7 +810,7 @@ export class MaltaDiorama {
         [-11.4, -0.2],
       ],
       contourSamples: 96,
-      step: 0.28,
+      step: 0.124,
       baseHeight: 0.72,
       hillAmp: 0.22,
       hills: [
@@ -797,7 +834,7 @@ export class MaltaDiorama {
         [-18.2, -4.4],
       ],
       contourSamples: 56,
-      step: 0.28,
+      step: 0.124,
       baseHeight: 0.65,
       hillAmp: 0.18,
       hills: [
@@ -816,7 +853,7 @@ export class MaltaDiorama {
         [-12.1, -2.45],
       ],
       contourSamples: 32,
-      step: 0.24,
+      step: 0.098,
       baseHeight: 0.45,
       hillAmp: 0.12,
       hills: [{ x: -11.4, z: -3.05, rx: 0.9, rz: 0.6, height: 0.22 }],
@@ -870,6 +907,27 @@ export class MaltaDiorama {
   }
 
   private buildLandmarks(): void {
+    // Layer low broken rock shelves below the limestone ledges.
+    const rock=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1),new THREE.MeshStandardMaterial({flatShading:true}),750);
+    const matrix=new THREE.Object3D(), tint=new THREE.Color();
+    rock.count=0;rock.castShadow=true;rock.receiveShadow=true;
+    for(const isl of this.islandsData){
+      const pts=isl.contour;
+      for(let j=0;j<pts.length;j++){
+        const [x,z]=pts[j], [u,v]=pts[(j+1)%pts.length];
+        if(Math.sin(x*1.6-z*2.7)<-.37)continue;
+        for(let k=0;k<3;k++){
+          const a=k/3,px=x+a*(u-x),pz=z+a*(v-z),f=.5+.5*Math.sin(74*px+92*pz);
+          matrix.position.set(px+.082*Math.cos(px*11),-.214+.043*Math.sin(pz*7),pz+.071*Math.sin(px*12));
+          matrix.rotation.set(.34*f,Math.atan2(x-u,z-v)+.39*Math.sin(61*pz),.18);
+          matrix.scale.set(.224+f*.168,.162+f*.26,.298+f*.161);
+          matrix.updateMatrix();
+          rock.setMatrixAt(rock.count,matrix.matrix);
+          rock.setColorAt(rock.count++,tint.setHex(f>.57?0xeac88f:0xd9ab72));
+        }
+      }
+    }
+    this.islandGroup.add(rock);
     const bastionMat = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE, roughness: 0.78 });
     const wallMat = new THREE.MeshStandardMaterial({ color: PALETTE.LIMESTONE_WARM, roughness: 0.78 });
     const facadeMat = new THREE.MeshStandardMaterial({ color: PALETTE.WARM_CREAM, roughness: 0.8 });
@@ -1023,6 +1081,27 @@ export class MaltaDiorama {
     bellA.position.set(-3.62, mdinaY + 0.46, 1.35);
     const bellB = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.32, 0.1), wallMat);
     bellB.position.set(-3.18, mdinaY + 0.46, 1.35);
+    // Crenellated walls, a row of stone townhouses and a lantern over the dome.
+    const details=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),144);
+    let count=0;
+    const block=(x:number,y:number,z:number,w:number,h:number,d:number,a:number,c:number)=>{
+      const part=new THREE.Object3D();
+      part.position.set(x,y,z);part.scale.set(w,h,d);part.rotation.y=a;part.updateMatrix();
+      details.setMatrixAt(count,part.matrix);details.setColorAt(count++,new THREE.Color(c));
+    };
+    for(let i=0;i<32;i++){
+      const a=i*Math.PI/16,u=Math.sin(a),v=Math.cos(a);
+      block(-3.4+.88*u,mdinaY+.314,1.3+.88*v,.119,.076,.087,a,0xf5daa0);
+      if(i%2===0){
+        const h=.12+.126*(.5+.5*Math.cos(i*17));
+        block(-3.4+.56*u,mdinaY+.29+h/2,1.3+.56*v,.202,h,.235,a,0xffe6bc);
+        block(-3.4+.56*u,mdinaY+.298+h,1.3+.56*v,.21,.03,.246,a,i%4?0xb8573a:0xe5b67b);
+        block(-3.4+.68*u,mdinaY+.279+h*.67,1.3+.68*v,.091,.053,.012,a,0x36615c);
+      }
+    }
+    block(-3.4,mdinaY+.79,1.28,.074,.127,.074,0,0xffedc4);
+    block(-3.4,mdinaY+.87,1.28,.086,.041,.086,0,0xbb592f);
+    details.count=count;details.castShadow=details.receiveShadow=true;this.islandGroup.add(details);
     this.islandGroup.add(mdinaWall, mdinaChurch, mdinaDome, bellA, bellB);
 
     // --- Gozo Cittadella & Ta' Pinu Sanctuary Spire ---
@@ -1092,6 +1171,13 @@ export class MaltaDiorama {
         const baseScale = 0.9 + Math.min(1.6, count * 0.11);
         halo.scale.setScalar(baseScale);
         this.cityLightsGroup.add(halo);
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+          map:getSunGlowTexture(),color:0xff9a32,transparent:true,opacity:.48,
+          blending:THREE.AdditiveBlending,depthWrite:false
+        }));
+        glow.position.set(cx,hy+.41,cz);
+        glow.scale.set(2.2,1.22,1);
+        this.cityLightsGroup.add(glow);
         this.cityLightHalos.push({ mesh: halo, baseScale, phase: seedOffset * 0.7 });
       }
 
@@ -1293,6 +1379,9 @@ export class MaltaDiorama {
       { cx: 1.85, cz: -3.15, rx: 0.72, rz: 0.48, kind: 'yacht', speed: -0.32 }, // Marsamxett / Manoel Yacht
       { cx: 2.95, cz: -3.25, rx: 0.65, rz: 0.42, kind: 'luzzu', speed: 0.36 }, // Sliema Creek Luzzu
       { cx: 5.35, cz: -1.55, rx: 0.85, rz: 0.52, kind: 'yacht', speed: -0.27 }, // Outside Grand Harbour Cruiser
+      {cx:-5,cz:6.81,rx:1.55,rz:.58,kind:'yacht',speed:.21},
+      {cx:.4,cz:7.22,rx:2.86,rz:.81,kind:'ferry',speed:.19},
+      {cx:-8.4,cz:4.54,rx:1.38,rz:.68,kind:'luzzu',speed:.21},
       // Coastal & Gozo Channel boats
       { cx: 7.4, cz: 2.6, rx: 1.0, rz: 0.75, kind: 'yacht', speed: 0.25 }, // Marsaxlokk bay yacht
       { cx: 6.2, cz: 3.1, rx: 0.7, rz: 0.5, kind: 'luzzu', speed: -0.35 }, // Marsaxlokk Luzzu
@@ -1324,7 +1413,14 @@ export class MaltaDiorama {
         const sail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.42, 3), whiteMat);
         sail.scale.set(0.15, 1, 1);
         sail.position.set(-0.02, 0.24, 0);
-        boat.add(hull, sail);
+        const mast=new THREE.Mesh(new THREE.CylinderGeometry(.009,.009,.65,6),ferryMat);
+        mast.position.set(.03,.307,0);
+        const sailCloth=new THREE.BufferGeometry();
+        sailCloth.setAttribute('position',new THREE.Float32BufferAttribute([.044,.57,0,.044,.094,0,.256,.094,0,-.268,.094,0,.012,.094,0,.012,.61,0],3));
+        sailCloth.computeVertexNormals();
+        const canvas=new THREE.Mesh(sailCloth,new THREE.MeshStandardMaterial({color:0xfff6df,side:THREE.DoubleSide}));
+        sail.position.set(.028,.561,0);sail.scale.set(.39,.21,.46);sail.material=redMat;
+        boat.add(hull,sail,mast,canvas);
       } else if (sp.kind === 'ferry') {
         const hull = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.2), whiteMat);
         const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.04, 0.21), ferryMat);
@@ -1358,7 +1454,7 @@ export class MaltaDiorama {
       boat.add(wake);
 
       boat.position.set(sp.cx, SEA_LEVEL + 0.09, sp.cz);
-      this.islandGroup.add(boat);
+      boat.scale.setScalar(1.32);this.islandGroup.add(boat);
       this.boats.push({
         group: boat,
         wake,
@@ -1609,27 +1705,28 @@ export class MaltaDiorama {
 
   private buildClouds(): void {
     // Near drifting mid-sky Mediterranean clouds
+    // Drift behind the coast, independent of manual rotation and the island pivot.
     const localLayout: [number, number, number, number][] = [
-      [-22, 8.2, -16, 1.15],
-      [18, 9.4, -22, 1.3],
-      [-11, 10.6, 14, 1.0],
-      [25, 8.8, 11, 1.2],
-      [-32, 11.2, -28, 1.5],
-      [34, 10.2, -32, 1.45],
+      [-49, 9.2, -48, 3.2], [-31, 6.3, -60, 2.45],
+      [-16, 8.3, -43, 2.4], [-4, 5.3, -53, 1.65],
+      [10, 9.1, -56, 2.85], [26, 6.1, -49, 2.3],
+      [45, 10.1, -53, 3.6], [65, 7.8, -58, 2.4],
+      [-68, 6.6, -55, 2.9],
     ];
     for (let i = 0; i < localLayout.length; i++) {
       const [x, y, z, sc] = localLayout[i];
       const g = this.createCloudCluster(sc, i % 2 === 1, 0.86);
       g.position.set(x, y, z);
-      this.islandGroup.add(g);
+      g.scale.y = .79;
+      this.root.add(g);
       this.clouds.push({
         group: g,
-        speed: 0.42 + (i % 3) * 0.16,
+        speed: 0.48,
         orbitAngle: 0,
         orbitRadius: 0,
         y,
         distant: false,
-        limit: 48,
+        limit: 88,
       });
     }
 
@@ -1637,13 +1734,13 @@ export class MaltaDiorama {
     for (let i = 0; i < 8; i++) {
       const angle = (i / 8) * Math.PI * 2 + 0.25;
       const radius = 145 + (i % 3) * 52;
-      const y = 16 + (i % 4) * 5.2;
-      const sc = 8.5 + (i % 3) * 3.8;
+      const y = 11 + (i % 4) * 2.4;
+      const sc = 3.8 + (i % 3) * 1.65;
       const warmTowardSun = Math.cos(angle - Math.atan2(-520, 240)) > 0.1;
       const g = this.createCloudCluster(sc, warmTowardSun, 0.76);
       g.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
       g.rotation.y = -angle + Math.PI / 2;
-      this.islandGroup.add(g);
+      g.scale.y*=.52; this.root.add(g);
       this.clouds.push({
         group: g,
         speed: 0.008 + (i % 2) * 0.004,
@@ -1658,6 +1755,7 @@ export class MaltaDiorama {
 
   setNightMode(enabled: boolean): void {
     this.nightMode = enabled;
+    this.lightWindows(enabled);
     if (enabled) {
       this.skyDomeMat.map = getMediterraneanNightSkyTexture();
       this.skyDomeMat.color.setHex(0xffffff);
@@ -1694,7 +1792,65 @@ export class MaltaDiorama {
 
     for (const c of this.cloudMats) {
       c.mat.color.setHex(enabled ? 0x263b5e : c.warmTint ? 0xfff5e4 : 0xffffff);
-      c.mat.opacity = enabled ? c.baseOpacity * 0.48 : c.baseOpacity;
+      c.mat.emissive.setHex(enabled ? 0x1c3455 : 0xa39a90);
+      c.mat.opacity = enabled ? c.baseOpacity * 0.76 : c.baseOpacity;
+    }
+  }
+
+  // Bound the rotating coastline in camera space. Account for perspective foreshortening
+  // so Gozo stays on screen as it passes in front of the camera.
+  titleFrame(aspect:number, target:THREE.Vector3, camera:THREE.Vector3) {
+    const yaw=this.islandGroup.rotation.y, c=Math.cos(yaw), s=Math.sin(yaw);
+    const tall=aspect<=1, pitch=tall ? .185 : .224, cp=Math.cos(pitch), sp=Math.sin(pitch);
+    const halfWidth=aspect*Math.tan(23*Math.PI/180);
+    let far=-Infinity, near=Infinity, left=Infinity, right=-Infinity;
+    for(const island of this.islandsData){
+      for(const [x,z] of island.contour){
+        const u=x*c+z*s, v=z*c-x*s;
+        far=Math.max(far,v); near=Math.min(near,v);
+        left=Math.min(left,u);right=Math.max(right,u);
+      }
+    }
+    const mid=(near+far)/2;
+    const minScreen=.08, maxScreen=.92;
+    let dist=Math.max(tall?25:22, (far-mid)*(cp+sp/(tall ? .24 : .189))+2);
+    let lo=0, hi=0;
+    for(let i=0;i<2;i++){
+      lo=-Infinity;hi=Infinity;
+      for(const island of this.islandsData)for(const [x,z] of island.contour){
+        const u=x*c+z*s, v=z*c-x*s-mid;
+        lo=Math.max(lo,u-(dist-v*cp)*halfWidth*(maxScreen*2-1));
+        hi=Math.min(hi,u-(dist-v*cp)*halfWidth*(minScreen*2-1));
+      }
+      dist+=Math.max(0,lo-hi)/(2*(maxScreen-minScreen)*halfWidth);
+    }
+    let pivot=(left+right)/2;
+    // Center the projected shoreline, compensating for the nearer coast appearing larger.
+    for(let i=0;i<3;i++){
+      let min=Infinity, max=-Infinity;
+      for(const island of this.islandsData)for(const [x,z] of island.contour){
+        const screen=(x*c+z*s-pivot)/(dist-(z*c-x*s-mid)*cp);
+        min=Math.min(min,screen);
+        max=Math.max(max,screen);
+      }
+      pivot=THREE.MathUtils.clamp(pivot+(min+max)*dist*.43,lo,hi);
+    }
+    target.set(pivot,tall ? 1.08 : innerHeight<500 ? -1.26 : -.55,mid);
+    camera.set(pivot,target.y+sp*dist,mid+cp*dist);
+
+    // Keep the cloud base above the physical horizon even during portrait pullbacks.
+    for (const cloud of this.clouds) {
+      if (!cloud.distant) {
+        const range = camera.z - cloud.group.position.z;
+        cloud.group.position.y = camera.y + range * (.042 + (cloud.y-5)*.015);
+        cloud.group.scale.setScalar(range / 83);
+        cloud.group.scale.y *= .87;
+      }
+    }
+    const skyX = tall ? Math.min(115,aspect*139) : 121;
+    for (const body of [this.sunCore,this.sunHalo,this.moonCore,this.moonHalo]) {
+      body.position.x = pivot + skyX;
+      body.position.y = camera.y + 32;
     }
   }
 
@@ -1710,6 +1866,7 @@ export class MaltaDiorama {
   update(dt: number, rotationSpeed: number): void {
     this.elapsed += dt;
     this.islandGroup.rotation.y += rotationSpeed * dt;
+    this.updateCoast(this.elapsed,this.islandGroup.rotation.y,this.nightMode);
 
     // Gentle living Mediterranean swell near islands, fading smoothly toward the horizon
     const pos = this.seaMesh.geometry.attributes.position as THREE.BufferAttribute;
@@ -1719,8 +1876,8 @@ export class MaltaDiorama {
       const vx = pos.getX(i);
       const vz = pos.getZ(i);
       const wave =
-        (Math.sin(vx * 0.22 + this.elapsed * 1.35) * 0.08 +
-          Math.cos(vz * 0.24 + this.elapsed * 1.08) * 0.065) *
+        (Math.sin(vx * 0.22 + this.elapsed * 1.35) * 0.018 +
+          Math.cos(vz * 0.24 + this.elapsed * 1.08) * 0.014) *
         w;
       pos.setY(i, this.seaBaseY[i] + wave);
     }
@@ -1754,7 +1911,7 @@ export class MaltaDiorama {
 
     for (let i = 0; i < this.foamMeshes.length; i++) {
       const foam = this.foamMeshes[i];
-      const pulse = 0.42 + Math.sin(this.elapsed * 1.9 + i * 0.7) * 0.1;
+      const pulse = 0.12 + Math.sin(this.elapsed * 1.9 + i * 0.7) * 0.06;
       (foam.material as THREE.MeshBasicMaterial).opacity = pulse;
       foam.position.y = Math.sin(this.elapsed * 1.9 + i * 0.7) * 0.012;
     }
@@ -1827,6 +1984,7 @@ export class MaltaDiorama {
     }
 
     for (const c of this.clouds) {
+      c.group.position.y = c.y;
       if (c.distant) {
         c.orbitAngle += c.speed * dt;
         c.group.position.set(
@@ -1888,8 +2046,8 @@ export class MaltaDiorama {
     // Looping Festa fireworks above Malta
     this.fireworkSpawnTimer -= dt;
     if (this.fireworkSpawnTimer <= 0) {
-      this.fireworkSpawnTimer = this.nightMode ? 1.15 : 1.95;
-      this.launchNextFirework();
+      this.fireworkSpawnTimer = this.nightMode ? 2.4 : 9;
+      if (this.nightMode) this.launchNextFirework();
     }
     for (const fw of this.fireworks) {
       if (fw.age >= fw.ascentDur + fw.burstDur) continue;
@@ -1931,3 +2089,5 @@ export class MaltaDiorama {
     }
   }
 }
+
+
