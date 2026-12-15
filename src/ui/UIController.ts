@@ -1,3 +1,5 @@
+import { isMonster, MONSTER_FLAVOURS } from '../data/monster';
+import { createPreviewFraming } from '../scene/PreviewFraming';
 import * as THREE from 'three';
 import type {
   BeggarType,
@@ -1180,25 +1182,6 @@ export class UIController {
       </div>
     `;
 
-    const activeMutators = isClient ? this.engine.net.hostMutators : this.engine.selectedMutators;
-    const mutFx = computeMutatorEffects(activeMutators);
-    const mutBonusPct = Math.round((mutFx.stipendjuMult - 1) * 100);
-    const mutCards = (Object.keys(RUN_MUTATORS) as MutatorId[])
-      .map((mid) => {
-        const m = RUN_MUTATORS[mid];
-        const on = activeMutators.includes(mid);
-        return `
-          <div class="mutator-card ${on ? 'selected' : ''}" data-mutator="${mid}" style="${isClient ? 'opacity:0.72;cursor:default' : ''}">
-            <div class="card-title-row">
-              <span class="card-title" style="font-size:13px">${m.icon} ${this.esc(m.name)}</span>
-              <span class="card-tag" style="color:${on ? '#ffd94a' : '#8da6bf'}">+${m.stipendjuBonusPct}% 🎓</span>
-            </div>
-            <div class="card-desc" style="margin-top:3px">${this.esc(m.description)}</div>
-          </div>
-        `;
-      })
-      .join('');
-
     const unlockedMods = this.engine.saveData.unlockedCardMods ?? [];
     const equippedMods = this.engine.saveData.equippedCardMods ?? [];
     const modCards = (Object.keys(TAL_LINJA_MODS) as TalLinjaModId[])
@@ -1239,8 +1222,6 @@ export class UIController {
       <div class="grid-3">${classCards}</div>
       <div class="section-label" style="margin-top:14px">💳 Tal-Linja Card Mods (${equippedMods.length}/2 Equipped)</div>
       <div class="card-mod-grid">${modCards}</div>
-      <div class="section-label" style="margin-top:14px">🔥 Xirokk Heat — Run Mutators ${mutBonusPct > 0 ? `(+${mutBonusPct}% 🎓 • +${Math.round(mutFx.luckBonus * 100)}% Luck)` : '(Optional Challenge)'}</div>
-      <div class="mutator-grid">${mutCards}</div>
     `;
 
     container.querySelectorAll('[data-card-mod]').forEach((el) => {
@@ -1276,12 +1257,6 @@ export class UIController {
       container.querySelector('#card-night-toggle')?.addEventListener('click', () => {
         this.engine.sound.playMenuClick();
         this.engine.setNightMode(!this.engine.nightMode);
-      });
-      container.querySelectorAll('[data-mutator]').forEach((el) => {
-        el.addEventListener('click', () => {
-          const mid = (el as HTMLElement).dataset.mutator as MutatorId | undefined;
-          if (mid) this.engine.toggleMutator(mid);
-        });
       });
     }
     container.querySelectorAll('[data-class]').forEach((el) => {
@@ -1350,14 +1325,6 @@ export class UIController {
         (id) =>
           `<button class="speed-pill-btn ${activeDiff === id ? 'active' : ''}" data-room-diff="${id}" ${isClient ? 'disabled' : ''}>${DIFFICULTIES[id].name}</button>`
       )
-      .join('');
-
-    const roomMutators = isClient ? net.hostMutators : this.engine.selectedMutators;
-    const roomMutBtns = (Object.keys(RUN_MUTATORS) as MutatorId[])
-      .map((mid) => {
-        const m = RUN_MUTATORS[mid];
-        return `<button class="speed-pill-btn ${roomMutators.includes(mid) ? 'active' : ''}" data-room-mutator="${mid}" ${isClient ? 'disabled' : ''}>${m.icon} ${this.esc(m.name)}</button>`;
-      })
       .join('');
 
     const classOpts = this.engine.saveData.unlockedClasses
@@ -1452,8 +1419,6 @@ export class UIController {
         <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(105px,1fr))">${modeBtns}</div>
         <div class="card-sub" style="margin-top:6px">Difficulty</div>
         <div class="speed-pill-row" style="grid-template-columns:repeat(4,1fr)">${diffBtns}</div>
-        <div class="card-sub" style="margin-top:6px">Xirokk Mutators</div>
-        <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">${roomMutBtns}</div>
         <div class="card-sub" style="margin-top:6px">Your MCAST Course</div>
         <div class="speed-pill-row" style="grid-template-columns:repeat(auto-fit,minmax(95px,1fr))">${classOpts}</div>
         <div class="coop-class-preview">
@@ -1540,14 +1505,6 @@ export class UIController {
       if (isClient) return;
       this.engine.sound.playMenuClick();
       this.engine.setNightMode(!this.engine.nightMode);
-    });
-
-    container.querySelectorAll('[data-room-mutator]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (isClient) return;
-        const mid = (btn as HTMLElement).dataset.roomMutator as MutatorId | undefined;
-        if (mid) this.engine.toggleMutator(mid);
-      });
     });
 
     container.querySelectorAll('[data-room-class]').forEach((btn) => {
@@ -1774,9 +1731,6 @@ export class UIController {
     window.addEventListener('keydown', onKeyDown, true);
 
     const stage = modal.querySelector('#codex-3d-stage') as HTMLDivElement;
-    const rect = stage.getBoundingClientRect();
-    const w = Math.max(120, Math.round(rect.width || 240));
-    const h = Math.max(120, Math.round(rect.height || 240));
     let renderer: THREE.WebGLRenderer | null = null;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -1787,13 +1741,11 @@ export class UIController {
 
     if (renderer) {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h);
       stage.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 30);
-      camera.position.set(0, def.isBoss ? 2.4 : 1.9, def.isBoss ? 5.2 : 3.9);
-      camera.lookAt(0, def.isBoss ? 1.25 : 0.9, 0);
+      const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 30);
+      const frame = createPreviewFraming(stage, renderer, camera);
 
       scene.add(new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 1.0));
       const key = new THREE.DirectionalLight(0xfff1cc, 1.45);
@@ -1850,6 +1802,7 @@ export class UIController {
         if (autoSpin) yaw += dt * 0.65;
         actor.bodyGroup.rotation.y = yaw;
         if (actor.bossRing) actor.bossRing.rotation.z += dt * 1.4;
+        frame(actor);
         renderer!.render(scene, camera);
         rafId = requestAnimationFrame(animate);
       };
@@ -2272,7 +2225,7 @@ export class UIController {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
             <div class="map-chip-bar">${chipsHtml}</div>
             <button class="btn-gold" id="btn-map-launch" ${selectedUnlocked ? '' : 'disabled'}>
-              Prepare for Commute →
+              Mutators & Meals →
             </button>
           </div>
         </div>
@@ -2305,6 +2258,26 @@ export class UIController {
   private renderDishSelectScreen(): void {
     const save = this.engine.saveData;
     const isClient = this.engine.net.role === 'client';
+    const activeMutators = isClient ? this.engine.net.hostMutators : this.engine.selectedMutators;
+    const mutFx = computeMutatorEffects(activeMutators);
+    const mutBonusPct = Math.round((mutFx.stipendjuMult - 1) * 100);
+    const mutCards = (Object.keys(RUN_MUTATORS) as MutatorId[])
+      .filter(mid => mid !== 'crowd_surge' || !isFunSurvivalMode(this.engine.selectedGameMode))
+      .map((mid) => {
+        const m = RUN_MUTATORS[mid];
+        const on = activeMutators.includes(mid);
+        return `
+          <button type="button" aria-pressed="${on}" ${isClient ? 'disabled' : ''} class="mutator-card ${on ? 'selected' : ''}" data-mutator="${mid}" style="text-align:left;color:inherit;font:inherit;${isClient ? 'opacity:0.72;cursor:default' : ''}">
+            <div class="card-title-row">
+              <span class="card-title" style="font-size:13px">${m.icon} ${this.esc(m.name)}</span>
+              <span class="card-tag" ${m.stipendjuBonusPct ? '' : 'hidden'} style="color:${on ? '#ffd94a' : '#8da6bf'}">+${m.stipendjuBonusPct}% 🎓</span>
+            </div>
+            <div class="card-desc" style="margin-top:3px">${this.esc(m.description)}</div>
+          </button>
+        `;
+      })
+      .join('');
+
     const selectedDish = this.engine.pendingDishSelection;
     const mapCfg = MAP_CONFIGS[this.engine.selectedMap];
     const modeCfg = GAME_MODES[this.engine.selectedGameMode];
@@ -2395,12 +2368,15 @@ export class UIController {
         <div class="menu-header">
           <div style="display:flex;align-items:center;gap:10px">
             <button class="icon-btn" id="btn-dish-back" ${isClient ? 'disabled' : ''}>← Maps</button>
-            <span class="menu-brand">🍽️ Pre-Commute Meal</span>
+            <span class="menu-brand">Run Setup</span>
           </div>
           <span class="pill-badge">${this.esc(mapCfg.name)} • ${this.esc(modeCfg.label)}</span>
         </div>
         <div class="menu-body">
           ${matesHtml}
+      <div class="section-label" style="margin-top:14px">🔥 Xirokk Heat — Run Mutators ${mutBonusPct > 0 ? `(+${mutBonusPct}% 🎓 • +${Math.round(mutFx.luckBonus * 100)}% Luck)` : '(Optional Challenge)'}</div>
+      <div class="mutator-grid">${mutCards}</div>
+
           ${
             dishes.length === 0
               ? `<div class="card-desc" style="margin-bottom:10px;color:#b6c7d9">Your kitchen pantry is empty — cook Maltese dishes inside Mowbajl → Kċina!</div>`
@@ -2420,6 +2396,16 @@ export class UIController {
     `;
     this.uiRoot.appendChild(wrap);
 
+    if (!isClient) {
+      wrap.querySelectorAll<HTMLButtonElement>('[data-mutator]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const scroll = wrap.querySelector('.menu-body')?.scrollTop ?? 0;
+          this.engine.toggleMutator(btn.dataset.mutator as MutatorId);
+          const body = this.uiRoot.querySelector('.dish-select-panel .menu-body');
+          if (body) body.scrollTop = scroll;
+        });
+      });
+    }
     wrap.querySelector('#btn-dish-back')?.addEventListener('click', () => {
       if (!isClient) this.engine.openMapSelect();
     });
@@ -2668,6 +2654,12 @@ export class UIController {
 
     if (this.hudBuffsWrap) {
       const buffEntries: Array<{ key: string; icon: string; desc: string; border?: string; badge?: string }> = [];
+      if (run.monster.flavour) {
+        const boost = MONSTER_FLAVOURS[run.monster.flavour];
+        const seconds = Math.ceil(run.monster.seconds);
+        buffEntries.push({ key: 'monster', icon: '⚡', badge: seconds + 's',
+          border: '#' + boost.color.toString(16), desc: 'Monster ' + boost.name + ' · ' + boost.speed + '× attack speed · ' + seconds + 's' });
+      }
       if (run.scooterSpeedTimer > 0) {
         buffEntries.push({ key: 'scooter', icon: '🛴', desc: `E-Scooter: +85% Speed (${Math.ceil(run.scooterSpeedTimer)}s)` });
       }
@@ -3152,9 +3144,10 @@ export class UIController {
           ctx.fill();
           ctx.stroke();
         } else {
-          // Special power-ups (carrot, brick, fireworks_box, skateboard, cigarette)
-          ctx.fillStyle =
-            pk.kind === 'fireworks_box'
+          // Special power-ups
+          ctx.fillStyle = isMonster(pk.kind)
+            ? '#' + MONSTER_FLAVOURS[pk.kind].color.toString(16)
+            : pk.kind === 'fireworks_box'
               ? '#ff4d6d'
               : pk.kind === 'brick'
                 ? '#f5b851'

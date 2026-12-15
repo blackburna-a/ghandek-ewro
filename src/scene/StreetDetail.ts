@@ -1,8 +1,14 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+interface CantileveredBay {
+  length: number;
+  postOffsets: number[];
+  slope: number;
+}
+
 // Additional visible trim only. Existing obstacles and positions are unchanged.
-export function streetDetail(kind:'bench'|'stoneSeat'|'shelter'|'triton'|'piazza') {
+export function streetDetail(kind:'bench'|'stoneSeat'|'shelter'|'triton'|'piazza', bay?: CantileveredBay) {
   const parts:T.BufferGeometry[]=[];
   const brass=0xeaa74a, green=0x125651, timber=0xbb6f3a, pale=0xffebbe, iron=0x223342;
   function add(b:T.BufferGeometry, color:number,x:number,y:number,z:number) {
@@ -35,19 +41,50 @@ export function streetDetail(kind:'bench'|'stoneSeat'|'shelter'|'triton'|'piazza
     }
     if(!stone) for(let j=0;j<3;j++) box(timber,0,.703+j*.126,-.25,2.77,.111,.024);
   } else if(kind==='shelter'){
-    box(iron,0,2.97,0,10.96,.14,3.54);
-    for(let j=-10;j<=10;j++) box(green,j*.52,3.34,0,.036,.055,3.59);
-    for(const k of [-1,1]){
-      box(brass,0,3.04,k*1.801,10.98,.058,.018);
-      box(green,k*4.6,.33,0,.34,.66,.36);
-      box(brass,k*4.6,.65,0,.346,.083,.365);
-      box(green,k*4.6,2.68,0,.22,.46,2.63);
-      box(iron,k*3.59,1.72,0,1.65,1.67,.11);
-      box(pale,k*3.59,1.72,.071,1.51,1.52,.04);
-      box(green,k*3.59,2.3,.102,1.43,.284,.03);
-      for(let j=0;j<5;j++){
-        box(j%2?brass:green,k*3.59-.546,2-j*.218,.102,.22,.117,.027);
-        box(iron,k*3.59+.19,2-j*.218,.102,.91-j*.073,.04,.027);
+    // Local X follows the bay and +Z faces passengers. The roof pitches
+    // independently of the vertical columns and timetable boards.
+    const length = bay?.length ?? 11;
+    const depth = bay ? 3.4 : 3.6;
+    const posts = bay?.postOffsets ?? [-4.6, 4.6];
+    const postZ = bay ? -0.4 : 0;
+    const roofY = bay ? 3.25 : 3.15;
+    const roofZ = bay ? 0.9 : 0;
+    const halfThickness = bay ? 0.09 : 0.175;
+    function roofBox(color:number,x:number,y:number,z:number,w:number,h:number,d:number) {
+      const geo = new T.BoxGeometry(w,h,d);
+      geo.translate(x,y,z).rotateX(bay?.slope ?? 0);
+      add(geo,color,0,roofY,roofZ);
+    }
+    const ribs = Math.round(length / 0.52);
+    for(let i=0;i<ribs;i++) {
+      const x = ((i+0.5)/ribs-0.5)*length;
+      roofBox(green,x,halfThickness+0.015,0,0.036,0.055,depth-0.01);
+    }
+    for(const side of [-1,1]) {
+      roofBox(brass,0,-0.05,side*depth/2,length-0.02,0.058,0.018);
+      if (bay) roofBox(iron,0,-halfThickness-0.043,side*(depth/2-0.09),length-0.04,0.09,0.14);
+    }
+    for(const x of posts) {
+      box(green,x,0.33,postZ,0.34,0.66,0.36);
+      box(brass,x,0.65,postZ,0.346,0.083,0.365);
+      if (bay) {
+        roofBox(green,x,-0.18,0,0.22,0.2,3.18);
+        roofBox(iron,x,-0.24,0.38,0.13,0.15,2.26);
+      } else {
+        box(green,x,2.68,0,0.22,0.46,2.63);
+      }
+    }
+    if (!bay) box(iron,0,2.97,0,10.96,0.14,3.54);
+    for(const side of [-1,1]) {
+      const postX = posts[side < 0 ? 0 : posts.length - 1];
+      const x = postX - side * 1.01;
+      for (const y of [1.1, 2.34]) box(iron, postX - side * 0.13, y, postZ, 0.2, 0.074, 0.08);
+      box(iron,x,1.72,postZ,1.65,1.67,0.11);
+      box(pale,x,1.72,postZ+0.071,1.51,1.52,0.04);
+      box(green,x,2.3,postZ+0.102,1.43,0.284,0.03);
+      for(let j=0;j<5;j++) {
+        box(j%2?brass:green,x-0.546,2-j*0.218,postZ+0.102,0.22,0.117,0.027);
+        box(iron,x+0.19,2-j*0.218,postZ+0.102,0.91-j*0.073,0.04,0.027);
       }
     }
   } else if(kind==='triton'){

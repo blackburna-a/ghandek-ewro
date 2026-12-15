@@ -1,3 +1,4 @@
+import { MonsterBoost, MONSTER_FLAVOURS, MONSTER_SECONDS, isMonster } from '../data/monster';
 import * as THREE from 'three';
 import type {
   ArenaObstacle,
@@ -36,7 +37,7 @@ import { COOP_CALLOUTS, ELITE_MODIFIERS } from '../data/roguelike';
 import { WEAPONS } from '../data/upgrades';
 import type { GameArena } from '../scene/ArenaTypes';
 import { createOzSofraStallMesh } from '../scene/ArenaProps';
-import { createBeggarMesh, createFlowerSellerMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
+import { enemyLabelHeight, createBeggarMesh, createFlowerSellerMesh, createStudentMesh, createSunglassesVendorMesh, disposeCharacterVisual } from '../scene/CharacterMeshes';
 import { EffectsManager, applyObjectOpacity, buildTallinjaCardMesh } from '../scene/EffectsManager';
 import { SoundEngine } from '../audio/sound';
 import { saveProgress } from '../utils/storage';
@@ -99,6 +100,7 @@ export interface CoopPeerState {
   cigSpeedTimer: number;
   skateSpeedTimer: number;
   scooterSpeedTimer: number;
+  monster: MonsterBoost;
   fishSplashCooldown: number;
   smokePuffTimer: number;
   skateTrailTimer: number;
@@ -514,6 +516,7 @@ export class CombatSystem {
         cigSpeedTimer: 0,
         skateSpeedTimer: 0,
         scooterSpeedTimer: 0,
+        monster: new MonsterBoost(),
         fishSplashCooldown: 0,
         smokePuffTimer: 0,
         skateTrailTimer: 0,
@@ -867,6 +870,8 @@ export class CombatSystem {
         cigTimer: run.cigSpeedTimer,
         skateTimer: run.skateSpeedTimer,
         scooterTimer: run.scooterSpeedTimer,
+        monster: run.monster.flavour ?? undefined,
+        monsterSeconds: run.monster.seconds || undefined,
         orbitCount: !this.playerDowned && hostOrbitSpec ? hostOrbitSpec.count : 0,
         orbitRadius: hostOrbitSpec ? hostOrbitSpec.range : 0,
         orbitAngle: this.orbitAngle,
@@ -901,6 +906,8 @@ export class CombatSystem {
         cigTimer: p.cigSpeedTimer,
         skateTimer: p.skateSpeedTimer,
         scooterTimer: p.scooterSpeedTimer,
+        monster: p.monster.flavour ?? undefined,
+        monsterSeconds: p.monster.seconds || undefined,
         orbitCount: !p.downed && pOrbitSpec ? pOrbitSpec.count : 0,
         orbitRadius: pOrbitSpec ? pOrbitSpec.range : 0,
         orbitAngle: p.orbitAngle,
@@ -1009,7 +1016,7 @@ export class CombatSystem {
     this.emitNetEvent({ kind: 'telegraph', x, z, radius, duration, color });
   }
 
-  spawnBeggar(type: BeggarType, x: number, z: number, run: RunState): BeggarEntity {
+  spawnBeggar(type: BeggarType, x: number, z: number, run: RunState, regularOnly = false): BeggarEntity {
     const def = BEGGARS[type];
     const diff = DIFFICULTIES[run.difficultyId];
     const mapDuration = run.targetDurationSec > 0 ? run.targetDurationSec : MAP_CONFIGS[run.mapId].durationSec;
@@ -1024,7 +1031,7 @@ export class CombatSystem {
       (1 + (run.waveNumber - 1) * 0.1) *
       (run.endlessMode ? Math.pow(1.26, endlessMins) * Math.pow(1.16, run.endlessWave) : 1);
     const visual = createBeggarMesh(type);
-    const isElite = !def.isBoss && run.elapsedSec >= 45 && run.rng.chance(0.11 * run.eliteChanceMult);
+    const isElite = !regularOnly && !def.isBoss && run.elapsedSec >= 45 && run.rng.chance(0.11 * run.eliteChanceMult);
     const eliteMod: EliteModifierId | undefined = isElite
       ? run.rng.pick(['enraged', 'armoured', 'siphoning', 'volatile'] as const)
       : undefined;
@@ -1105,7 +1112,7 @@ export class CombatSystem {
     if (def.isBoss) {
       this.sound.playBossHorn();
       this.emitNetEvent({ kind: 'sfx', sound: 'bossHorn' });
-      this.emitSpeech(x, 2.8, z, def.phrases[0], false, 3.4);
+      this.emitSpeech(x, enemyLabelHeight(visual), z, def.phrases[0], false, 3.4);
     }
     return entity;
   }
@@ -2427,7 +2434,7 @@ export class CombatSystem {
                 progress: 0,
                 targetBeggarId: b.id,
               };
-              this.emitSpeech(b.x, 2.6, b.z, 'Tickets please! Catch me if you can!', false, 2.8);
+              this.emitSpeech(b.x, b.y + enemyLabelHeight(b.visual), b.z, 'Tickets please! Catch me if you can!', false, 2.8);
               this.callbacks.onAnnouncement('🎟️ ROGUE INSPECTOR!', 'Defeat the gold-ringed Inspector before he escapes!');
             }
             break;
@@ -2715,6 +2722,7 @@ export class CombatSystem {
       if (p.hitInvuln > 0) p.hitInvuln = Math.max(0, p.hitInvuln - dt);
       if (p.cigSpeedTimer > 0) p.cigSpeedTimer = Math.max(0, p.cigSpeedTimer - dt);
       if (p.skateSpeedTimer > 0) p.skateSpeedTimer = Math.max(0, p.skateSpeedTimer - dt);
+      p.monster.tick(dt);
       if (p.scooterSpeedTimer > 0) p.scooterSpeedTimer = Math.max(0, p.scooterSpeedTimer - dt);
       if (p.fishSplashCooldown > 0) p.fishSplashCooldown = Math.max(0, p.fishSplashCooldown - dt);
 
@@ -2804,7 +2812,7 @@ export class CombatSystem {
 
         // Fire peer's weapons
         if (!isFunSurvivalMode(run.gameMode) && p.input.firing) {
-          this.fireWeaponSet(dt, p.weapons, p.weaponTimers, p.x, p.z, p.facingAngle, p.damageMult, p.cooldownMult, run, false, p.id, p.y);
+          this.fireWeaponSet(dt * p.monster.speed, p.weapons, p.weaponTimers, p.x, p.z, p.facingAngle, p.damageMult, p.cooldownMult, run, false, p.id, p.y);
         }
       } else {
         p.input.dash = false;
@@ -2963,7 +2971,7 @@ export class CombatSystem {
 
   private updateWeapons(dt: number, run: RunState): void {
     this.fireWeaponSet(
-      dt,
+      dt * run.monster.speed,
       run.weapons,
       this.weaponTimers,
       this.playerX,
@@ -3410,7 +3418,7 @@ export class CombatSystem {
 
   private updateTallinjaOrbit(dt: number, run: RunState): void {
     this.orbitAngle = this.updateOrbitForPlayer(
-      dt,
+      dt * run.monster.speed,
       run,
       run.weapons.get('tallinja_orbit') ?? 0,
       this.playerDowned,
@@ -3427,7 +3435,7 @@ export class CombatSystem {
 
     for (const peer of this.coopPeers.values()) {
       peer.orbitAngle = this.updateOrbitForPlayer(
-        dt,
+        dt * peer.monster.speed,
         run,
         peer.weapons.get('tallinja_orbit') ?? 0,
         peer.downed,
@@ -3704,7 +3712,7 @@ export class CombatSystem {
           const phrase = run.rng.chance(0.45)
             ? run.rng.pick(SHARED_BUS_PHRASES)
             : run.rng.pick(b.def.phrases);
-          this.emitSpeech(b.x, b.def.isBoss ? 3.2 : 2.25, b.z, phrase, false, 2.2);
+          this.emitSpeech(b.x, b.y + enemyLabelHeight(b.visual), b.z, phrase, false, 2.2);
           if (run.rng.chance(0.45)) this.sound.playBeggarMutter();
         }
       }
@@ -3937,8 +3945,10 @@ export class CombatSystem {
         const other = this.beggars[j];
         const sx = b.x - other.x;
         const sz = b.z - other.z;
-        const sd = Math.hypot(sx, sz);
         const minSep = b.radius + other.radius + 0.12;
+        // Reject distant pairs before computing the distance in dense waves.
+        if (Math.abs(sx) >= minSep || Math.abs(sz) >= minSep) continue;
+        const sd = Math.hypot(sx, sz);
         if (sd > 0.001 && sd < minSep) {
           const push = (minSep - sd) / minSep;
           sepX += (sx / sd) * push * 5.0;
@@ -4056,7 +4066,7 @@ export class CombatSystem {
     this.sound.playHitEnemy();
     this.emitFloatText(
       b.x,
-      b.y + (b.def.isBoss ? 2.9 : 2.1),
+      b.y + enemyLabelHeight(b.visual),
       b.z,
       isCrit ? `${dmg}!` : `${dmg}`,
       isCrit ? 'crit' : 'dmg'
@@ -4099,7 +4109,7 @@ export class CombatSystem {
       }
       this.effects.spawnPickup('ingredient', b.x - 0.8, b.z, 2, b.y);
       this.effects.spawnPickup('lottery_ticket', b.x + 0.8, b.z, 1, b.y);
-      this.emitFloatText(b.x, 2.5, b.z, '🎟️ INSPECTOR CAUGHT!', 'euro');
+      this.emitFloatText(b.x, b.y + enemyLabelHeight(b.visual), b.z, '🎟️ INSPECTOR CAUGHT!', 'euro');
       this.callbacks.onMiniObjectiveCompleted?.('catch_inspector');
     }
     run.score += b.def.scoreValue;
@@ -4114,14 +4124,14 @@ export class CombatSystem {
 
     if (b.def.isBoss || run.rng.chance(0.24)) {
       const quip = run.rng.pick(b.def.defeatPhrases);
-      this.emitSpeech(b.x, b.y + 2.0, b.z, quip, false, 1.6);
+      this.emitSpeech(b.x, b.y + enemyLabelHeight(b.visual), b.z, quip, false, 1.6);
     }
 
     if (b.eliteMod) {
       run.elitesKilledInRun += 1;
       const spec = ELITE_MODIFIERS[b.eliteMod];
       this.emitRing(b.x, b.z, spec.ringColor, 0.7, 3.8, 0.36);
-      this.emitFloatText(b.x, b.y + 2.5, b.z, `★ ELITE ${spec.tag}!`, 'euro');
+      this.emitFloatText(b.x, b.y + enemyLabelHeight(b.visual), b.z, `★ ELITE ${spec.tag}!`, 'euro');
       this.effects.spawnPickup('xp', b.x + 0.35, b.z - 0.35, b.def.xpValue * 2, b.y);
       if (run.rng.chance(Math.min(1, 0.75 * run.euroDropMult))) {
         this.effects.spawnPickup('euro', b.x - 0.45, b.z + 0.3, Math.max(1, b.def.euroAmount * 2), b.y);
@@ -4182,6 +4192,12 @@ export class CombatSystem {
     const scooterCount = this.effects.pickups.filter((pk) => pk.kind === 'e_scooter').length;
     if (scooterCount < 1 && run.rng.chance((b.def.isBoss ? 0.14 : 0.0022 + run.stats.luck * 0.005) * pMult)) {
       this.effects.spawnPickup('e_scooter', b.x + 0.42, b.z - 0.42, 1, b.y);
+    }
+    if (run.rng.chance((b.def.isBoss ? 0.25 : 0.006) * pMult) &&
+        this.effects.pickups.filter(pk => isMonster(pk.kind)).length < 2) {
+      const roll = run.rng.next();
+      const flavour = roll < 0.55 ? 'monster_original' : roll < 0.85 ? 'monster_ultra' : 'monster_mango';
+      this.effects.spawnPickup(flavour, b.x - 0.42, b.z + 0.42, 1, b.y);
     }
     const bcrsCount = this.effects.pickups.filter((pk) => pk.kind === 'bcrs_ticket').length;
     if (bcrsCount < 2 && run.rng.chance((b.def.isBoss ? 0.28 : 0.006 + run.stats.luck * 0.012) * pMult)) {
@@ -4432,6 +4448,14 @@ export class CombatSystem {
           this.emitShake(0.45);
           this.emitFloatText(nearest.x, 2.4, nearest.z, '🛹 SKATEBOARD!', 'crit');
           this.emitPickupBanner('🛹 SKATEBOARD!', '', 'skate');
+        } else if (isMonster(pk.kind)) {
+          const boost = nearest.peer?.monster ?? run.monster;
+          boost.collect(pk.kind);
+          this.sound.playActiveSkill();
+          this.emitNetEvent({ kind: 'sfx', sound: 'skill' });
+          const label = 'Monster ' + MONSTER_FLAVOURS[boost.flavour ?? pk.kind].name;
+          this.emitFloatText(nearest.x, 2.6, nearest.z, '⚡ ' + boost.speed + '×', 'crit');
+          this.emitPickupBanner(label, boost.speed + '× attack speed for ' + MONSTER_SECONDS + 's', 'skate');
         } else if (pk.kind === 'e_scooter') {
           this.sound.playActiveSkill();
           this.emitNetEvent({ kind: 'sfx', sound: 'skill' });

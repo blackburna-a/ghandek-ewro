@@ -1052,7 +1052,7 @@ export function getKioskBannerTexture(title: string, bgHex: string, textHex = '#
       ctx.font = '900 32px Outfit, Segoe UI, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(title, w / 2, h / 2 + 2);
+      ctx.fillText(title, w / 2, h / 2 + 2, w - 24);
     },
     1,
     1

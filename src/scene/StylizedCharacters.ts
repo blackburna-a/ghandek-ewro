@@ -10,6 +10,7 @@ import type {
   FaceStyleId,
   FacialHairId,
   HairStyleId,
+  WeaponId,
 } from '../types';
 import { PALETTE, disposeObject3D } from '../data/artDirection';
 import { DetailedModelManager } from '../assets/DetailedModelManager';
@@ -335,10 +336,13 @@ function buildLowPolyHair(
       for (let j=-2;j<=2;j++) lock(0,covered ? .264:.355-j*j*.012,j*.067-.025,.041,covered ? .048:.105,.047,0,j*.22);
       lock(0,.164,-.17,.039,.096,.039);
     } else if (style === 'afro') {
-      lock(0,covered ? .204:.321,-.054,.211,covered ? .109:.197,.196);
+      // Tuck curls behind the temples under a hat, keeping eyes and glasses clear.
+      if (covered) lock(0, .205, -.092, .19, .103, .14);
+      else lock(0, .321, -.054, .211, .197, .196);
       for (let j=0;j<10;j++) {
         const a=j*Math.PI/5;
-        lock(.165*Math.sin(a),covered ? .206:.308,.152*Math.cos(a)-.053,.066,covered ? .074:.102,.069);
+        if (covered && Math.cos(a) > .5) continue;
+        lock(.165*Math.sin(a), covered ? .206 : .308, .152*Math.cos(a)-.053, .066, covered ? .074 : .102, .069);
       }
     }
     const merged = mergeGeometries(pieces);
@@ -857,6 +861,20 @@ function attachGearGlasses(glassesSocket: THREE.Group, style: string, primary: n
   }
 }
 
+const packLabels = new Map<string, THREE.MeshBasicMaterial>();
+function packLabel(brand: string): THREE.MeshBasicMaterial {
+  let label = packLabels.get(brand);
+  if (!label) {
+    const map = new THREE.TextureLoader().load('./models/detailed/gear/' + brand + '.png');
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.userData.shared = true;
+    label = new THREE.MeshBasicMaterial({ map });
+    label.userData.shared = true;
+    packLabels.set(brand, label);
+  }
+  return label;
+}
+
 function attachGearBackpack(
   chest: THREE.Group,
   dims: ChestDims,
@@ -883,14 +901,18 @@ function attachGearBackpack(
     const crimp = makeTaperedPrism(0.32, 0.08, 0.38, 0.08, 0.06, flatMat(accent), 6);
     crimp.position.set(0, 0.16, zBack - packD * 0.45);
     chest.add(shell, crimp);
-  } else if (style === 'kinnie_cooler') {
+  } else if (style === 'kinnie_cooler' || style === 'bcrs_cooler') {
     const packD = 0.17;
     const zBack = -(dims.d * 0.5 + packD * 0.5 + 0.008);
     const box = makeTaperedPrism(0.32, packD, 0.32, packD, 0.26, flatMat(primary), 6);
     box.position.set(0, 0.13, zBack);
     const lid = makeTaperedPrism(0.34, packD + 0.02, 0.34, packD + 0.02, 0.05, flatMat(accent), 6);
     lid.position.set(0, 0.265, zBack);
-    chest.add(box, lid);
+    const logo = new THREE.Mesh(sharedGeo('coolerBadge', () => new THREE.PlaneGeometry(.154, .154)),
+      packLabel(style === 'bcrs_cooler' ? 'bcrs' : 'kinnie'));
+    logo.rotation.y = Math.PI;
+    logo.position.set(0, .13, zBack - packD / 2 - .002);
+    chest.add(box, lid, logo);
   } else {
     const packD = 0.14;
     const zBack = -(dims.d * 0.5 + packD * 0.5 + 0.008);
@@ -1085,6 +1107,20 @@ function attachProceduralWeapon(target: THREE.Group, classId: ClassId): void {
   }
 }
 
+// Points on the display meshes, in units of their largest dimension, relative
+// to the bottom-centred origin returned by cloneNormalizedSync.
+const handAnchors: Partial<Record<WeaponId, [number, number, number]>> = {
+  baseball_bat: [0, 0.13, 0],
+  slingshot: [0, 0.15, 0],
+  brush_off: [-0.095, 0.5, 0],
+  hoe: [0, 0.12, -0.112],
+  coin_toss: [0, 0.17, -0.07],
+  maritime_hook: [-0.132, 0.12, 0],
+  noise_pulse: [-0.4, 0.16, 0],
+  fishing_rod: [-0.084, 0.105, 0.016],
+  jackhammer: [-0.28, 0.914, 0],
+};
+
 function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
   const dmm = DetailedModelManager.getInstance();
   const wId = STUDENT_CLASSES[classId].startingWeapon;
@@ -1096,15 +1132,18 @@ function attachClassWeapon(weaponSocket: THREE.Group, classId: ClassId): void {
   const isLong = ['baseball_bat', 'hoe', 'maritime_hook', 'fishing_rod', 'jackhammer'].includes(wId);
   const targetSize = isLong ? 0.92 : 0.34;
   const mountDetailed = (clone: THREE.Group) => {
-    const holder = new THREE.Group();
-    if (isLong) {
-      clone.rotation.x = Math.PI / 2 - 0.35;
-      clone.position.set(0, -0.04, 0.14);
+    const anchor = handAnchors[wId];
+    if (anchor) {
+      // Transform the anchor with the model before aligning it to the palm.
+      if (wId === 'jackhammer') clone.rotation.x = -0.45;
+      else if (isLong) clone.rotation.x = Math.PI / 2 - 0.35;
+      else if (wId === 'slingshot' || wId === 'coin_toss') clone.rotation.x = 0.7;
+      clone.position.set(...anchor).multiplyScalar(-targetSize).applyQuaternion(clone.quaternion);
+      clone.position.z -= 0.016;
     } else {
       clone.position.set(0, -0.06, 0.08);
     }
-    holder.add(clone);
-    weaponSocket.add(holder);
+    weaponSocket.add(clone);
   };
 
   const immediate = dmm.cloneNormalizedSync(wId, targetSize);

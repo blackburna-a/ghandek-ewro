@@ -264,6 +264,14 @@ export const RUN_MUTATORS: Record<MutatorId, RunMutatorDef> = {
     stipendjuBonusPct: 25,
     luckBonusPct: 20,
   },
+  crowd_surge: {
+    id: 'crowd_surge',
+    name: 'Standing Room Only',
+    icon: '👥',
+    description: 'Regular enemies start at +200% and rise to +500% at 15 minutes. Boss counts stay the same.',
+    stipendjuBonusPct: 0,
+    luckBonusPct: 0,
+  },
   glass_commuter: {
     id: 'glass_commuter',
     name: 'Glass Commuter',
@@ -273,6 +281,10 @@ export const RUN_MUTATORS: Record<MutatorId, RunMutatorDef> = {
     luckBonusPct: 12,
   },
 };
+
+export function regularCrowdMultiplier(seconds: number): number {
+  return 3 + 3 * Math.min(1, Math.max(0, seconds) / 900);
+}
 
 export function computeMutatorEffects(mutators: readonly MutatorId[]) {
   const set = new Set(mutators);

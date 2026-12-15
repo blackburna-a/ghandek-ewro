@@ -1,3 +1,4 @@
+import { createPreviewFraming } from '../scene/PreviewFraming';
 import * as THREE from 'three';
 import type {
   ClassCustomisation,
@@ -666,32 +667,20 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
 
   const mountStudentStage = (): (() => void) => {
     try {
-      const w = Math.max(240, host.clientWidth || 460);
-      const h = Math.max(200, host.clientHeight || 260);
       const scene = new THREE.Scene();
 
-      const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 30);
-      const framingBySlot: Record<EquipSlot, { pos: [number, number, number]; look: [number, number, number]; startYaw: number }> = {
-        hat: { pos: [0, 1.56, 2.3], look: [0, 1.48, 0], startYaw: 0.35 },
-        glasses: { pos: [0, 1.48, 2.1], look: [0, 1.42, 0], startYaw: 0.2 },
-        jewelry: { pos: [0, 1.24, 2.2], look: [0, 1.15, 0], startYaw: 0.25 },
-        outfit: { pos: [0, 1.05, 3.05], look: [0, 0.92, 0], startYaw: 0.4 },
-        backpack: { pos: [0, 1.16, 2.65], look: [0, 1.02, 0], startYaw: Math.PI * 0.85 },
-        footwear: { pos: [0, 0.46, 2.3], look: [0, 0.25, 0], startYaw: 0.45 },
+      const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 30);
+      const startYaw: Record<EquipSlot, number> = {
+        hat: 0.35, glasses: 0.2, jewelry: 0.25, outfit: 0.4,
+        backpack: Math.PI * 0.85, footwear: 0.45,
       };
-      const framing = framingBySlot[gear.slot];
-      camera.position.set(...framing.pos);
-      camera.lookAt(...framing.look);
 
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h);
+      const frame = createPreviewFraming(host, renderer, camera, gear.slot);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.08;
       host.appendChild(renderer.domElement);
-      renderer.domElement.style.display = 'block';
-      renderer.domElement.style.width = '100%';
-      renderer.domElement.style.height = '100%';
 
       const hemi = new THREE.HemisphereLight(0xfff4df, 0x294462, 1.3);
       const key = new THREE.DirectionalLight(0xfff0cc, 1.55);
@@ -716,7 +705,7 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
 
       const studentVisual = createStudentMesh(engine.selectedClass, previewCustom);
       if (studentVisual.aimIndicator) studentVisual.aimIndicator.visible = false;
-      let yaw = framing.startYaw;
+      let yaw = startYaw[gear.slot];
       studentVisual.bodyGroup.rotation.y = yaw;
       scene.add(studentVisual.root);
 
@@ -765,6 +754,7 @@ export function openTerranovaItemModal(gearId: string, engine: GameEngine, onBou
         }
         studentVisual.bodyGroup.rotation.y = yaw;
         pedestalGroup.rotation.y += dt * 0.38;
+        frame(studentVisual);
         renderer.render(scene, camera);
         rafId = requestAnimationFrame(animate);
       };

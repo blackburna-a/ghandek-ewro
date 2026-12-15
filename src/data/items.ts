@@ -857,7 +857,7 @@ export const GEAR_CATALOG: Record<string, GearItemDef> = {
     source: 'quest',
     unlockHint: 'Complete 30 Faċendi quests',
     description: 'High-capacity chilled recycler rig humming with pristine €0.10 bottle vibes.',
-    visual: { slot: 'backpack', style: 'kinnie_cooler', primaryColor: 0x317c9c, accentColor: 0xdfaf39 },
+    visual: { slot: 'backpack', style: 'bcrs_cooler', primaryColor: 0x317c9c, accentColor: 0xdfaf39 },
   },
   cos_quest_sovereign_crown: {
     id: 'cos_quest_sovereign_crown',

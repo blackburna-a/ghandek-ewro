@@ -1,3 +1,4 @@
+import { regularCrowdMultiplier } from '../data/roguelike';
 import type { BeggarType, RunCheckpoint } from '../types';
 import { BEGGARS } from '../data/beggars';
 import { BOSS_INTERVAL_SEC, DIFFICULTIES, GAME_MODES, ZONES, isFunSurvivalMode } from '../data/config';
@@ -42,6 +43,13 @@ function buildDynamicBossSchedule(run: RunState): BossScheduleEntry[] {
 
 export class WaveDirector {
   private spawnTimer = 0;
+  private spawnFraction = 0;
+
+  private scaleBatch(count: number, multiplier: number): number {
+    const exact = count * multiplier + this.spawnFraction;
+    this.spawnFraction = exact - Math.floor(exact);
+    return Math.floor(exact);
+  }
   private surgeTimer = 42;
   private nextBossScheduleIdx = 0;
   private nextEndlessBossAt = 0;
@@ -94,6 +102,7 @@ export class WaveDirector {
     run.waveNumber = 1;
     run.endlessMode = isEndless;
     run.endlessWave = isEndless ? 1 : 0;
+    this.spawnFraction = 0;
     this.spawnTimer = 0.6;
     this.surgeTimer = run.gameMode === 'late_5m' ? 28 : 42;
     this.nextBossScheduleIdx = 0;
@@ -197,6 +206,7 @@ export class WaveDirector {
     this.extractionUnlocked = Boolean(cp.extractionUnlocked);
     this.activeBossOpensZone = Boolean(cp.activeBossOpensZone);
     this.zoneTransitionPending = false;
+    this.spawnFraction = 0;
     this.spawnTimer = 0.6;
     this.surgeTimer = run.gameMode === 'late_5m' ? 28 : 42;
 
@@ -426,10 +436,12 @@ export class WaveDirector {
       ? (run.nightMode ? 125 : 95)
       : (run.nightMode ? 195 : 145);
     const mobileDensityMult = this.isMobile ? 0.72 : 1.0;
+    // Scale normal batches and capacity once, leaving boss schedules and pacing alone.
+    const crowd = run.mutators.includes('crowd_surge') ? regularCrowdMultiplier(run.elapsedSec) : 1;
     const cap = Math.min(
       maxLiveCap,
       Math.round((46 + run.waveNumber * 4.5 + run.endlessWave * 8 + endlessMins * 3) * enemyMult * mobileDensityMult)
-    );
+    ) * crowd;
 
     if (this.spawnTimer <= 0 && this.combat.beggars.length < cap) {
       const interval = Math.max(
@@ -441,8 +453,9 @@ export class WaveDirector {
       const baseBatch = run.waveNumber >= 5 ? 3 : run.waveNumber >= 2 ? 2 : 1;
       const maxBatch = this.isMobile ? 6 : 10;
       const batch = Math.max(1, Math.min(maxBatch, Math.round(baseBatch * enemyMult * mobileDensityMult * (run.gameMode === 'late_5m' ? 1.2 : 1))));
-      for (let i = 0; i < batch; i++) {
-        this.spawnWaveBeggar(run);
+      const count = this.scaleBatch(batch, crowd);
+      for (let i = 0; i < count; i++) {
+        this.spawnWaveBeggar(run, i >= batch);
       }
     }
 
@@ -450,7 +463,8 @@ export class WaveDirector {
     if (this.surgeTimer <= 0 && this.combat.beggars.length < cap + surgeHeadroom) {
       this.surgeTimer = run.endlessMode ? 35 : run.gameMode === 'late_5m' ? 32 : 46;
       const maxRing = this.isMobile ? 22 : 34;
-      const ringCount = Math.min(maxRing, Math.round((10 + Math.min(6, run.waveNumber)) * enemyMult * mobileDensityMult));
+      const baseRing = Math.min(maxRing, Math.round((10 + Math.min(6, run.waveNumber)) * enemyMult * mobileDensityMult));
+      const ringCount = this.scaleBatch(baseRing, crowd);
       const pool = mapCfg.enemyTypes;
       for (let i = 0; i < ringCount; i++) {
         const ang = (i / ringCount) * Math.PI * 2;
@@ -461,7 +475,7 @@ export class WaveDirector {
           run.zoneIndex
         );
         if (run.mapId === 'valletta' && Math.hypot(pos.x, pos.z + 14) <= 7.2) continue;
-        this.combat.spawnBeggar(pool[i % pool.length], pos.x, pos.z, run);
+        this.combat.spawnBeggar(pool[i % pool.length], pos.x, pos.z, run, i >= baseRing);
       }
       const surgeTitle =
         run.mapId === 'rabat'
@@ -481,7 +495,7 @@ export class WaveDirector {
     }
   }
 
-  private spawnWaveBeggar(run: RunState): void {
+  private spawnWaveBeggar(run: RunState, regularOnly: boolean): void {
     const type = this.pickBeggarType(run);
     let sx = this.combat.playerX;
     let sz = this.combat.playerZ;
@@ -501,7 +515,7 @@ export class WaveDirector {
       if (farFromPlayer && clearFountain) break;
     }
 
-    this.combat.spawnBeggar(type, sx, sz, run);
+    this.combat.spawnBeggar(type, sx, sz, run, regularOnly);
   }
 
   private pickBeggarType(run: RunState): BeggarType {

@@ -181,6 +181,7 @@ export function createStudentMesh(
     rightArm: char.rightUpperArm,
     leftLeg: char.leftThigh,
     rightLeg: char.rightThigh,
+    weaponSocket: char.weaponSocket,
     aimIndicator,
     skateboardGroup: char.skateboardGroup,
     skateboardWheels: char.skateboardWheels,
@@ -194,6 +195,11 @@ export function createStudentMesh(
 }
 
 let beggarVariantCounter = 0;
+const headHeights = new Map<string, number>();
+
+export function enemyLabelHeight(visual: CharacterVisualHandle): number {
+  return (visual.headHeight ?? 2.1) * visual.root.scale.y + 0.22;
+}
 
 /**
  * Scratch-modeled Quaternius-style articulated beggar or boss mesh with rotating
@@ -203,6 +209,14 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
   const def = BEGGARS[type];
   const variant = beggarVariantCounter++ % 3;
   const char = createStylizedBeggar(type, variant);
+  // Cache the head and hat height before elite and event-specific scaling.
+  const key = type + ':' + variant;
+  let headHeight = headHeights.get(key);
+  if (headHeight === undefined) {
+    char.head.updateWorldMatrix(true, true);
+    headHeight = new THREE.Box3().setFromObject(char.head).max.y / char.root.scale.y;
+    headHeights.set(key, headHeight);
+  }
   disableShadowsIfMobile(char.root);
 
   const s = def.isBoss ? Math.min(1.5, char.baseScale) : 1.0;
@@ -215,6 +229,7 @@ export function createBeggarMesh(type: BeggarType): CharacterVisualHandle {
     rightArm: char.rightUpperArm,
     leftLeg: char.leftThigh,
     rightLeg: char.rightThigh,
+    headHeight,
     bossRing: char.ringMesh,
     flashMaterials: char.flashMaterials,
     baseEmissives: char.baseEmissives,

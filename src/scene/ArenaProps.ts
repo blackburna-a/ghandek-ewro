@@ -1,3 +1,4 @@
+import { kioskDetails } from './KioskDetails';
 import * as THREE from 'three';
 import { AssetRegistry, TREE_ASSET_KEYS } from '../assets/AssetRegistry';
 import { PALETTE, createStylizedMaterial } from '../data/artDirection';
@@ -999,15 +1000,28 @@ export function createKioskWithCashier(
   const signBoard = new THREE.Mesh(new THREE.BoxGeometry(w * 0.85, 0.68, 0.14), signMat);
   signBoard.position.set(0, 3.62, d * 0.5 + 0.05);
 
-  const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.18, 1.6), awningMat);
-  awning.position.set(0, 2.55, d * 0.5 + 0.7);
-  awning.rotation.x = 0.24;
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.14, 1.35), awningMat);
+  awning.position.set(0, 2.88, d * 0.5 + 0.59);
+  awning.rotation.x = 0.14;
   awning.castShadow = true;
 
+  g.name = 'Kiosk · ' + bannerTitle;
   g.add(baseWall, backWall, pillarL, pillarR, ledge, roof, signBoard, awning);
+  g.add(kioskDetails(w, d, stripeA, stripeB, bannerTitle));
 
   const cashier = createSimpleNpcMesh(shirtColor, 0x222933, true);
-  cashier.group.position.set(0, 0.35, 0.05);
+  cashier.group.position.set(0, 0.35, d * 0.5 - 0.36);
+  const capMat = createStylizedMaterial({ color: new THREE.Color(stripeA).getHex() });
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(.166, .2, .109, 12), capMat);
+  cap.position.y = .142;
+  const brim = new THREE.Mesh(new THREE.BoxGeometry(.278,.033,.157), capMat);
+  brim.position.set(0,.098,.155);
+  cashier.head.add(cap,brim);
+  for (const side of [-1,1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(.023, 6, 4), trimMat);
+    eye.position.set(side*.065, .008, .173);
+    cashier.head.add(eye);
+  }
   g.add(cashier.group);
 
   return { group: g, npcs: [cashier] };

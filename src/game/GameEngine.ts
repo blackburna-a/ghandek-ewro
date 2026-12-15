@@ -1870,6 +1870,8 @@ export class GameEngine {
         this.run.cigSpeedTimer = me.cigTimer ?? 0;
         this.run.skateSpeedTimer = me.skateTimer ?? 0;
         this.run.scooterSpeedTimer = me.scooterTimer ?? 0;
+        this.run.monster.flavour = me.monster ?? null;
+        this.run.monster.seconds = me.monsterSeconds ?? 0;
       }
 
       const openArena = s.endlessMode || isFunSurvivalMode(this.run.gameMode);
@@ -3662,6 +3664,7 @@ export class GameEngine {
         if (e.code === 'Escape' && this.net.role !== 'client') {
           this.openMapSelect();
         } else if (e.code === 'Enter' && this.net.role !== 'client') {
+          if (e.target instanceof Element && e.target.closest('.mutator-card')) return;
           e.preventDefault();
           this.confirmStartRunFromDishSelect();
         }

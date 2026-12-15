@@ -1,3 +1,4 @@
+import type { MonsterFlavour } from './data/monster';
 import type * as THREE from 'three';
 
 export type GameState =
@@ -25,6 +26,7 @@ export type MutatorId =
   | 'double_boss'
   | 'drought'
   | 'elite_surge'
+  | 'crowd_surge'
   | 'glass_commuter';
 
 export type SetTagId = 'festa' | 'street_food' | 'harbour' | 'campus_tech' | 'brawler';
@@ -800,6 +802,8 @@ export interface CharacterVisualHandle {
   rightArm: THREE.Object3D;
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
+  weaponSocket?: THREE.Group;
+  headHeight?: number;
   aimIndicator?: THREE.Object3D;
   bossRing?: THREE.Object3D;
   skateboardGroup?: THREE.Group;
@@ -946,6 +950,8 @@ export interface SnapshotPlayer {
   cigTimer?: number;
   skateTimer?: number;
   scooterTimer?: number;
+  monster?: MonsterFlavour;
+  monsterSeconds?: number;
   orbitCount?: number;
   orbitRadius?: number;
   orbitAngle?: number;
@@ -1004,6 +1010,7 @@ export interface SnapshotPickup {
     | 'cigarette'
     | 'skateboard'
     | 'e_scooter'
+    | MonsterFlavour
     | 'carrot'
     | 'brick'
     | 'fireworks_box'

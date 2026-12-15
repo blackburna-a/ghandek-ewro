@@ -1,3 +1,4 @@
+import { createPreviewFraming } from '../scene/PreviewFraming';
 import * as THREE from 'three';
 import type {
   CharacterVisualHandle,
@@ -500,9 +501,6 @@ function createCharacterStage(
   initialClassId: ClassId,
   initialCustomisation: ClassCustomisation
 ): StageController {
-  let width = host.clientWidth || 270;
-  let height = host.clientHeight || 270;
-
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -515,15 +513,13 @@ function createCharacterStage(
     };
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 30);
-  camera.position.set(0, 1.55, 3.9);
-  camera.lookAt(0, 1.04, 0);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 30);
+  const frame = createPreviewFraming(host, renderer, camera);
 
   const hemiLight = new THREE.HemisphereLight(0xfff6dc, 0x3b6e8c, 1.05);
   scene.add(hemiLight);
@@ -644,16 +640,7 @@ function createCharacterStage(
     pedestalGroup.rotation.y += dt * 0.42;
 
     if (!contextLost) {
-      // CSS owns the layout. Resize only the drawing buffer, outside layout callbacks.
-      const w = host.clientWidth;
-      const h = host.clientHeight;
-      if (w && h && (w !== width || h !== height)) {
-        width = w;
-        height = h;
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h, false);
-      }
+      frame(studentVisual);
       renderer.render(scene, camera);
     }
     rafId = requestAnimationFrame(animate);

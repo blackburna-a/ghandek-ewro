@@ -1,3 +1,4 @@
+import { isMonster, MONSTER_FLAVOURS, type MonsterFlavour } from '../data/monster';
 import * as THREE from 'three';
 import type { ArenaObstacle, WeatherEventKind } from '../types';
 import { AssetRegistry } from '../assets/AssetRegistry';
@@ -84,6 +85,7 @@ export type PickupKind =
   | 'cigarette'
   | 'skateboard'
   | 'e_scooter'
+  | MonsterFlavour
   | 'carrot'
   | 'brick'
   | 'fireworks_box'
@@ -115,6 +117,9 @@ const SPECIAL_PICKUP_BEACON_COLORS: Record<Exclude<PickupKind, 'xp' | 'euro'>, n
   cigarette: 0xd9f7ff,
   skateboard: 0xff5a36,
   e_scooter: 0x39ff88,
+  monster_original: MONSTER_FLAVOURS.monster_original.color,
+  monster_ultra: MONSTER_FLAVOURS.monster_ultra.color,
+  monster_mango: MONSTER_FLAVOURS.monster_mango.color,
   carrot: 0xff8c2b,
   brick: 0xf5b851,
   fireworks_box: 0xff4d6d,
@@ -292,6 +297,11 @@ export function buildPickupVisualMesh(
         target.add(w);
       }
       target.add(deck, grip);
+    } else if (isMonster(kind)) {
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.55, 12),
+        new THREE.MeshStandardMaterial({ color: MONSTER_FLAVOURS[kind].color }));
+      can.position.y = 0.22;
+      target.add(can);
     } else if (kind === 'e_scooter') {
       const deck = new THREE.Mesh(
         new THREE.BoxGeometry(0.92, 0.075, 0.28),

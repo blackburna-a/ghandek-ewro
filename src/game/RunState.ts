@@ -1,3 +1,4 @@
+import { MonsterBoost } from '../data/monster';
 import type {
   ActiveMealBuff,
   BeggarType,
@@ -106,6 +107,7 @@ export class RunState implements RunSnapshotMutator {
   cigSpeedTimer = 0;
   skateSpeedTimer = 0;
   scooterSpeedTimer = 0;
+  readonly monster = new MonsterBoost();
 
   damageDealt = 0;
   damageTaken = 0;
@@ -330,6 +332,7 @@ export class RunState implements RunSnapshotMutator {
   }
 
   tickConsumableBuffs(dt: number): void {
+    this.monster.tick(dt);
     let changed = false;
     if (this.cigSpeedTimer > 0) {
       this.cigSpeedTimer = Math.max(0, this.cigSpeedTimer - dt);

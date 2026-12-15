@@ -20,7 +20,6 @@ import {
   updateHazardBlinkers,
 } from './ArenaProps';
 import {
-  getAwningTexture,
   getBastionStoneTexture,
   getBaySignTexture,
   getBurgerKingArcadeSignTexture,
@@ -1549,31 +1548,10 @@ export class VallettaArena implements GameArena {
   }
 
   private addKiosk(x: number, z: number, w: number, d: number, stripeA: string, stripeB: string, label: string): void {
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xefe1c4, roughness: 0.8 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b2f28, roughness: 0.75 });
-    const glowMat = new THREE.MeshStandardMaterial({
-      color: 0xffd578,
-      emissive: 0xd68920,
-      emissiveIntensity: 0.45,
-      roughness: 0.45,
-    });
-    const awningMat = new THREE.MeshStandardMaterial({ map: getAwningTexture(stripeA, stripeB), roughness: 0.78 });
-
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, 3.0, d), wallMat);
-    body.position.y = 1.5;
-    body.castShadow = true;
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.3, d + 0.35), trimMat);
-    roof.position.y = 3.12;
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 1.05, d + 0.08), glowMat);
-    counter.position.y = 1.65;
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.22, 1.55), awningMat);
-    awning.position.set(0, 2.45, d * 0.5 + 0.65);
-    awning.rotation.x = 0.24;
-    awning.castShadow = true;
-    g.add(body, roof, counter, awning);
-    this.root.add(g);
+    const kiosk = createKioskWithCashier(w, d, stripeA, stripeB, label);
+    kiosk.group.position.set(x, 0, z);
+    this.root.add(kiosk.group);
+    this.animatedNpcs.push(...kiosk.npcs);
 
     this.staticObstacles.push({
       kind: 'box',
@@ -1610,7 +1588,7 @@ export class VallettaArena implements GameArena {
 
   private addCantileveredBayCanopy(x: number, z: number, length: number, faceEast: boolean, bayLabel: string, highlight = false): void {
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x3f4c58, metalness: 0.55, roughness: 0.4 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: highlight ? 0x4fd1b5 : 0xe9eef2, roughness: 0.5 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: highlight ? 0x4fd1b5 : 0x168055, roughness: 0.5 });
     const signMat = new THREE.MeshBasicMaterial({ map: getBaySignTexture(bayLabel, highlight) });
 
     const dir = faceEast ? 1 : -1;
@@ -1623,16 +1601,27 @@ export class VallettaArena implements GameArena {
     roof.castShadow = true;
     g.add(roof);
 
+    const postOffsets: number[] = [];
     const posts = Math.max(3, Math.round(length / 7));
     for (let i = 0; i < posts; i++) {
       const pz = -length * 0.45 + (i / (posts - 1)) * (length * 0.9);
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 3.2, 8), frameMat);
+      postOffsets.push(pz);
       post.position.set(-dir * 0.4, 1.6, pz);
       g.add(post);
     }
 
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.0, 1.5), signMat);
-    sign.position.set(dir * 1.4, 2.8, 0);
+    const trim = streetDetail('shelter', { length, postOffsets, slope: -dir * roof.rotation.z });
+    trim.rotation.y = dir * Math.PI / 2;
+    g.add(trim);
+
+    // Mount the code on the passenger-facing fascia, clear of the pitched roof.
+    const signGeo = new THREE.BoxGeometry(0.16, 1.0, 1.5);
+    signGeo.clearGroups();
+    signGeo.addGroup(0, 12, 0); // Both X faces display the bay code.
+    signGeo.addGroup(12, 24, 1);
+    const sign = new THREE.Mesh(signGeo, [signMat, frameMat]);
+    sign.position.set(dir * 2.51, 2.5, 0);
     g.add(sign);
     this.root.add(g);
   }

@@ -1,3 +1,4 @@
+import { createPreviewResize } from '../scene/PreviewFraming';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PALETTE, disposeObject3D } from '../data/artDirection';
@@ -356,21 +357,15 @@ export class DetailedModelManager {
     let onPtrUp: (() => void) | null = null;
 
     try {
-      const w = Math.max(200, host.clientWidth || 360);
-      const h = Math.max(180, host.clientHeight || 220);
-
-      const camera = new THREE.PerspectiveCamera(34, w / h, 0.08, 40);
+      const camera = new THREE.PerspectiveCamera(34, 1, 0.08, 40);
       camera.position.set(1.55, 1.38, 2.15);
       camera.lookAt(0, 0.55, 0);
 
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h);
+      const resize = createPreviewResize(host, renderer, camera);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.1;
-      renderer.domElement.style.display = 'block';
-      renderer.domElement.style.width = '100%';
-      renderer.domElement.style.height = '100%';
       host.appendChild(renderer.domElement);
 
       const hemi = new THREE.HemisphereLight(0xfff5df, 0x294462, 1.65);
@@ -458,6 +453,10 @@ export class DetailedModelManager {
         }
         modelGroup.rotation.y = yaw;
         pedestalGroup.rotation.y += dt * 0.35;
+        if (resize()) {
+          camera.zoom = Math.min(1, camera.aspect);
+          camera.updateProjectionMatrix();
+        }
         renderer.render(scene, camera);
         rafId = requestAnimationFrame(animate);
       };
