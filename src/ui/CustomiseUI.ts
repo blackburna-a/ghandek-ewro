@@ -197,6 +197,12 @@ function ensureCustomiseStyles(): void {
       touch-action: none;
       position: relative;
     }
+    .cust-canvas-wrap > canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
     .cust-canvas-wrap:active {
       cursor: grabbing;
     }
@@ -494,9 +500,8 @@ function createCharacterStage(
   initialClassId: ClassId,
   initialCustomisation: ClassCustomisation
 ): StageController {
-  const rect = host.getBoundingClientRect();
-  const width = Math.max(180, Math.round(rect.width || 270));
-  const height = Math.max(180, Math.round(rect.height || 270));
+  let width = host.clientWidth || 270;
+  let height = host.clientHeight || 270;
 
   let renderer: THREE.WebGLRenderer;
   try {
@@ -510,7 +515,7 @@ function createCharacterStage(
     };
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(width, height);
+  renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
   host.appendChild(renderer.domElement);
@@ -622,21 +627,6 @@ function createCharacterStage(
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
 
-  let resizeObserver: ResizeObserver | null = null;
-  if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver((entries) => {
-      if (disposed) return;
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.max(160, Math.round(entry.contentRect.width));
-      const h = Math.max(160, Math.round(entry.contentRect.height));
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    });
-    resizeObserver.observe(host);
-  }
-
   let lastT = performance.now();
   const animate = (now: number) => {
     if (disposed) return;
@@ -654,6 +644,16 @@ function createCharacterStage(
     pedestalGroup.rotation.y += dt * 0.42;
 
     if (!contextLost) {
+      // CSS owns the layout. Resize only the drawing buffer, outside layout callbacks.
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (w && h && (w !== width || h !== height)) {
+        width = w;
+        height = h;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      }
       renderer.render(scene, camera);
     }
     rafId = requestAnimationFrame(animate);
@@ -674,7 +674,6 @@ function createCharacterStage(
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(rafId);
-      resizeObserver?.disconnect();
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       canvas.removeEventListener('pointerdown', onPointerDown);
