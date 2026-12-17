@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0b2138" />
+    <title>Għandek Ewro? – Free Maltese Survival Game | Solo &amp; Co-op</title>
+    <link rel="canonical" href="https://ghandekewro.xyz/" />
+    <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
+    <meta property="og:locale" content="en_MT" />
+    <meta name="twitter:image:alt" content="Għandek Ewro? at the Triton Fountain in Valletta, Malta" />
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://ghandekewro.xyz/#website",
+      "url": "https://ghandekewro.xyz/",
+      "name": "Għandek Ewro?",
+      "alternateName": "Ghandek Ewro",
+      "inLanguage": "en"
+    },
+    {
+      "@type": "VideoGame",
+      "@id": "https://ghandekewro.xyz/#game",
+      "name": "Għandek Ewro?",
+      "alternateName": [
+        "Ghandek Ewro",
+        "Għandek Ewro? — Mediterranean Mayhem"
+      ],
+      "url": "https://ghandekewro.xyz/",
+      "description": "Play Għandek Ewro? in your browser. Survive the commute through Malta solo or with up to 8 players, dodge falling fish and try Il-Ġostra and Il-Boċċi.",
+      "genre": [
+        "Survival",
+        "Action"
+      ],
+      "gamePlatform": "Web browser",
+      "applicationCategory": "GameApplication",
+      "operatingSystem": "Web",
+      "inLanguage": "en",
+      "isAccessibleForFree": true,
+      "playMode": [
+        "https://schema.org/SinglePlayer",
+        "https://schema.org/CoOp"
+      ],
+      "numberOfPlayers": {
+        "@type": "QuantitativeValue",
+        "minValue": 1,
+        "maxValue": 8
+      },
+      "image": "https://ghandekewro.xyz/og-share.png",
+      "screenshot": [
+        "https://ghandekewro.xyz/pwa/game-wide.jpg",
+        "https://ghandekewro.xyz/pwa/game-mobile.jpg"
+      ],
+      "isPartOf": {
+        "@id": "https://ghandekewro.xyz/#website"
+      }
+    }
+  ]
+}
+    </script>
+    <meta
+      name="description"
+      content="Play Għandek Ewro? in your browser. Survive the commute through Malta solo or with up to 8 players, dodge falling fish and try Il-Ġostra and Il-Boċċi."
+    />
+
+    <!-- Open Graph / Social Sharing Metadata -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Għandek Ewro?" />
+    <meta property="og:title" content="Għandek Ewro? — Mediterranean Mayhem" />
+    <meta
+      property="og:description"
+      content="Survive Malta's commute in solo or 8-player co-op! Cook Maltese dishes, scratch Malta lottery cards, customise your student &amp; dodge Valletta beggars."
+    />
+    <meta property="og:url" content="https://ghandekewro.xyz/" />
+    <meta property="og:image" content="https://ghandekewro.xyz/og-share.png" />
+    <meta property="og:image:secure_url" content="https://ghandekewro.xyz/og-share.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Għandek Ewro? — Mediterranean Mayhem key art showing a Valletta student battling beggars by Triton Fountain" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Għandek Ewro? — Mediterranean Mayhem" />
+    <meta
+      name="twitter:description"
+      content="Survive Malta's commute in solo or 8-player co-op! Cook pastizzi &amp; fenek, scratch cards, customise students &amp; conquer Aldo Moro Road."
+    />
+    <meta name="twitter:image" content="https://ghandekewro.xyz/og-share.png" />
+
+    <meta name="apple-mobile-web-app-title" content="Għandek Ewro?" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./pwa/icon-180.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./pwa/icon-16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./pwa/icon-32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="./pwa/icon-48.png" />
+    <link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./pwa/launch-1170.png" />
+    <link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./pwa/launch-1179.png" />
+    <link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./pwa/launch-1290.png" />
+    <link rel="apple-touch-startup-image" media="(device-width: 820px) and (device-height: 1180px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="./pwa/launch-1640.png" />
+    <script>
+      // Capture before the module graph, WebGL and fonts finish loading.
+      window.addEventListener('beforeinstallprompt', event => {
+        event.preventDefault();
+        window.ewroInstall = event;
+      });
+      window.addEventListener('appinstalled', () => {
+        window.ewroInstall = undefined;
+        window.ewroInstalled = true;
+      });
+      if (navigator.standalone || matchMedia('(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)').matches)
+        document.documentElement.classList.add('app-launch');
+      if (navigator.standalone) document.documentElement.classList.add('ios-standalone');
+    </script>
+    <link rel="stylesheet" href="./pwa/fonts.css" />
+    <style>
+      #launch {display:none}
+      body {margin:0;background:#0b2138}
+      #introduction {max-width:48rem;margin:auto}
+      #introduction p {margin:1rem 0}
+      #introduction h1 {color:#ffd878}
+      .app-launch #launch {position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;z-index:99999;background:radial-gradient(ellipse at 50% 35%,#135773,#0b2138 68%);color:#fff1ce;font:700 28px Georgia,serif;transition:opacity .32s;pointer-events:none}
+      #launch img {width:min(112px,26vmin);border-radius:24%;box-shadow:0 12px 40px #001c3d99;animation:busRide 1.8s ease-in-out infinite alternate}
+      #launch small {font:600 14px system-ui;color:#a6e9e3}
+      @keyframes busRide {to {transform:translateY(-4px) rotate(1.5deg)}}
+      @media(prefers-reduced-motion:reduce){#launch img{animation:none}.app-launch #launch{transition:none}}
+    </style>
+    <script type="module" crossorigin src="./assets/index-BqWLTmdr.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-4baL7Gkf.css">
+  <meta name="game-release" content="e1cb20f54b88153607bc"></head>
+  <body>
+    <div id="launch" role="status"><img src="./pwa/icon-192.png" alt="" />Għandek Ewro?<small>Loading Malta…</small></div>
+    <div id="app">
+      <main id="introduction" style="position:absolute;inset:0;overflow:auto;background:#0b2138;color:#fff4db;font:1rem/1.5 system-ui;padding:8vh 8vw">
+        <h1 lang="mt">Għandek Ewro?</h1>
+        <p>Survive Malta’s commute without losing your €1. Play this free 3D survival game on mobile or desktop, solo or in online co-op with up to eight players.</p>
+        <p>Choose a student, dodge a fish storm in Valletta or take a break with the Maltese minigames Il-Ġostra and Il-Boċċi.</p>
+        <a style="color:#ffd878" href="./guide.html">How to play Għandek Ewro?</a>
+        <noscript><p>Enable JavaScript and WebGL to play.</p></noscript>
+      </main>
+    </div>
+    <!-- Cloudflare Web Analytics -->
+    <script
+      async
+      src="https://static.cloudflareinsights.com/beacon.min.js"
+      data-cf-beacon='{"token": "debbf4caae424272adde6561132b2b76"}'
+    ></script>
+    <!-- End Cloudflare Web Analytics -->
+  </body>
+</html>

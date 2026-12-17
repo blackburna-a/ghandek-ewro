@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#173345"/><stop offset="100%" stop-color="#0f6960"/></linearGradient></defs>
+  <rect width="128" height="128" rx="18" fill="url(#g)"/>
+  <rect x="24" y="20" width="80" height="88" rx="10" fill="#fcf7eb" stroke="#169c84" stroke-width="4"/>
+  <rect x="24" y="20" width="80" height="24" rx="6" fill="#169c84"/>
+  <text x="64" y="37" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="15" fill="#ffffff">ROUTE 82</text>
+  <text x="64" y="64" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="14" fill="#1a2f42">VALLETTA</text>
+  <text x="64" y="82" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="13" fill="#0f7a6c">↓ PAOLA</text>
+  <text x="64" y="99" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="14" fill="#1a2f42">MCAST</text>
+</svg>

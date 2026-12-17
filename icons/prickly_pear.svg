@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#285932"/>
+      <stop offset="100%" stop-color="#142d1a"/>
+    </linearGradient>
+    <linearGradient id="pear" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f57c2e"/>
+      <stop offset="65%" stop-color="#e3a634"/>
+      <stop offset="100%" stop-color="#5da844"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <ellipse cx="32" cy="34" rx="14" ry="18" fill="url(#pear)" stroke="#f9e2a0" stroke-width="2"/>
+  <g stroke="#fff3c4" stroke-width="2.2" stroke-linecap="round">
+    <line x1="18" y1="28" x2="12" y2="25"/>
+    <line x1="46" y1="28" x2="52" y2="25"/>
+    <line x1="19" y1="40" x2="12" y2="42"/>
+    <line x1="45" y1="40" x2="52" y2="42"/>
+    <line x1="32" y1="16" x2="32" y2="10"/>
+  </g>
+  <circle cx="28" cy="29" r="1.6" fill="#522c10"/>
+  <circle cx="36" cy="33" r="1.6" fill="#522c10"/>
+  <circle cx="30" cy="41" r="1.6" fill="#522c10"/>
+</svg>
